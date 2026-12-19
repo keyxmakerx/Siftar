@@ -75,6 +75,7 @@ def rules_version(path: Path) -> str:
 def check_rules(r: Rules) -> dict[str, int]:
     return {
         "rules": len(r.rules),
+        "rules_off": sum(1 for x in r.rules if not x.enabled),
         "albums": len({x.then.album for x in r.rules if x.then.album}),
         "archive_rules": sum(1 for x in r.rules if x.then.archive is not None),
         "favorite_rules": sum(1 for x in r.rules if x.then.favorite is not None),

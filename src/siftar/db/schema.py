@@ -168,4 +168,20 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE assets ADD COLUMN taken_at TEXT
     """,
+    # 6: saves of the rules file from the web page. The old file is kept as a
+    # backup in the data folder; rows hold hashes and counts only.
+    """
+    CREATE TABLE rules_saves (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          TEXT NOT NULL,
+        kind        TEXT NOT NULL,                  -- save or undo
+        before_sha  TEXT,                           -- the file replaced (NULL: there was none)
+        after_sha   TEXT NOT NULL,                  -- the file written
+        backup      TEXT,                           -- backup file name in the data folder
+        rules_before INTEGER NOT NULL DEFAULT 0,
+        rules_after  INTEGER NOT NULL DEFAULT 0,
+        undone_by   INTEGER REFERENCES rules_saves(id),
+        job_id      INTEGER REFERENCES jobs(id)     -- the dry run it led into
+    )
+    """,
 ]

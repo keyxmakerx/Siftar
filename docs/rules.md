@@ -17,6 +17,32 @@ an optional `type` (`image` or `video`). `then` takes `album`, `archive`,
 `favorite`, `rating` (0 to 5), `stack` and `trash` (see below). Rules run
 in order. When two rules set the
 same field differently, the first wins and the conflict is counted.
+`enabled = false` keeps a rule in the file but switches it off.
+
+## Editing rules on the web page
+
+The Rules page can add, change, reorder, switch off and delete rules. Tag
+boxes suggest only the tag paths in your own mapping file, and a tag whose
+group isn't in the mapping is refused. Saving:
+
+1. checks the rules (the same checks as `siftar rules check`) and shows what
+   would change, in counts, before anything is written;
+2. refuses to save if the file changed on disk since the page loaded it, so
+   hand edits are never lost;
+3. copies the old file to `rules-backups/` in the data folder, then writes
+   the new one in a single step, and records the save (hashes and counts
+   only) in the database and the audit log;
+4. goes straight into a dry run on the chosen server.
+
+**Undo** under *Recent saves* puts the old file back, as long as the file is
+still the one that save wrote. An undo is a save too, so it can be undone.
+Undoing a save doesn't change Immich: if the rules were already written for
+real, undo that job in History as well.
+
+The page writes the file in its own plain layout, so comments in a
+hand-written file are not kept (the backup still has them). The rules file
+and its folder must be writable by Siftar for this to work. A new or
+changed trash rule can't be saved while `allow_trash` is off.
 
 ## Dry run first, always
 

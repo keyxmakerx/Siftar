@@ -221,17 +221,44 @@ def models(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"models": out}
 
 
-def rules(cfg: Config) -> dict[str, Any]:
-    """The operator's own rules, as written. The one place names appear."""
+def rules(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """The operator's own rules, as written. The one place names appear.
+
+    With ``conn``, also what the editor needs: the file's version (sent back
+    on save), tag paths from the operator's mapping, and recent saves.
+    """
+    from ..rules import edit
     from ..rules.model import load_rules
 
     path = cfg.rules.file
+    extra: dict[str, Any] = {}
+    if conn is not None:
+        data = path.read_bytes() if path.exists() else None
+        extra = {
+            "version": edit.version_of(data),
+            "vocab": edit.vocab(cfg),
+            "saves": edit.saves(conn, cfg),
+        }
     if not path.exists():
-        return {"rules": [], "present": False}
-    r = load_rules(path)
+        return {"rules": [], "present": False, "allow_trash": cfg.rules.allow_trash, **extra}
+    try:
+        r = load_rules(path)
+    except (OSError, ValueError):
+        if conn is None:
+            raise
+        # A hand edit broke the file: the page says so and offers undo of the last save.
+        return {
+            "rules": [],
+            "present": True,
+            "invalid": True,
+            "allow_trash": cfg.rules.allow_trash,
+            **extra,
+        }
     return {
         "present": True,
         "allow_trash": cfg.rules.allow_trash,
         "stack_within_s": r.stack_within_s,
+        "album_prefix": r.album_prefix,
         "rules": [x.model_dump(exclude_none=True) for x in r.rules],
+        **extra,
     }
