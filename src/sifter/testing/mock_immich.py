@@ -42,10 +42,12 @@ def _asset(i: int, kind: str) -> dict[str, Any]:
         "isTrashed": False,
         "isOffline": False,
         "visibility": "timeline",
-        "exifInfo": {"description": CANARY, "city": CANARY, "make": CANARY},
+        "exifInfo": {"description": CANARY, "city": CANARY, "make": CANARY, "rating": None},
         "tags": [dict(USER_TAG)],
     }
 
+
+USER_ALBUM_ID = "a1b00000-0000-4000-8000-00000000aaaa"
 
 # A tag the user made themselves, on every asset. Sifter must never read its
 # name, store it or remove it.
@@ -100,6 +102,10 @@ class MockImmich:
         }
         self.tags[USER_TAG["id"]]["parentId"] = "7a6a0000-0000-4000-8000-00000000aaab"
         self._by_id = {a["id"]: a for a in self.assets}
+        # A user's own album, holding every asset. Sifter must never touch it.
+        self.albums: dict[str, dict[str, Any]] = {
+            USER_ALBUM_ID: {"id": USER_ALBUM_ID, "albumName": CANARY, "assets": set(self._by_id)}
+        }
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -246,6 +252,53 @@ class MockImmich:
             if self.garbage_search:
                 return httpx.Response(200, content=f"<html>{CANARY}</html>".encode())
             return self._search(json.loads(request.content or b"{}"))
+        if path == "/api/albums" and method == "GET":
+            aid = request.url.params.get("assetId")
+            out = [
+                {"id": a["id"], "albumName": a["albumName"], "assetCount": len(a["assets"])}
+                for a in self.albums.values()
+                if aid is None or aid in a["assets"]
+            ]
+            return httpx.Response(200, json=out)
+        if path == "/api/albums" and method == "POST":
+            body = json.loads(request.content)
+            new = str(uuid.uuid4())
+            self.albums[new] = {"id": new, "albumName": body["albumName"], "assets": set()}
+            self.writes += 1
+            return httpx.Response(201, json={"id": new, "albumName": body["albumName"]})
+        m = re.fullmatch(r"/api/albums/([0-9a-f-]{36})/assets", path)
+        if m and method in ("PUT", "DELETE"):
+            alb = self.albums.get(m.group(1))
+            if alb is None:
+                return self._err(400)
+            out = []
+            for aid in json.loads(request.content)["ids"]:
+                if aid in self.tag_write_status:
+                    return self._err(self.tag_write_status[aid])
+                if method == "PUT":
+                    ok = aid not in alb["assets"]
+                    alb["assets"].add(aid)
+                else:
+                    ok = aid in alb["assets"]
+                    alb["assets"].discard(aid)
+                out.append({"id": aid, "success": ok})
+            self.writes += 1
+            return httpx.Response(200, json=out)
+        if path == "/api/assets" and method == "PUT":
+            body = json.loads(request.content)
+            for aid in body["ids"]:
+                if aid in self.tag_write_status:
+                    return self._err(self.tag_write_status[aid])
+                a = self._by_id[aid]
+                if "isFavorite" in body:
+                    a["isFavorite"] = body["isFavorite"]
+                if "visibility" in body:
+                    a["visibility"] = body["visibility"]
+                    a["isArchived"] = body["visibility"] == "archive"
+                if "rating" in body:
+                    a["exifInfo"]["rating"] = body["rating"]
+            self.writes += 1
+            return httpx.Response(204)
         if method == "GET" and path == "/api/tags":
             return httpx.Response(200, json=list(self.tags.values()))
         if method == "PUT" and path == "/api/tags":

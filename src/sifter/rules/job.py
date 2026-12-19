@@ -1,0 +1,357 @@
+"""The rules job: apply the operator's rules to every asset.
+
+Per asset, rules see only Sifter's own tags. What they want is compared with
+what Sifter did before:
+
+* **Albums.** Sifter adds the asset to the rule's Sifter-owned album, and
+  removes it later only if Sifter added it. Albums Sifter did not create are
+  never touched.
+* **Fields** (archive, favourite, rating). Sifter remembers the value it
+  found (the original) and the value it set (a hold). When no rule wants the
+  field any more, the original comes back, but only if the value is still
+  the one Sifter set. If the user changed it, their value stays and Sifter
+  lets go.
+
+A live run needs a recent dry run of the same rules, and pauses before any
+write if more than ``large_change_ratio`` of assets would change.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+
+from ..config import Config
+from ..db import tx, utcnow
+from ..failures import ErrorCode, SifterError
+from ..immich.client import AssetState, ImmichClient
+from ..instances import ensure_row, verify
+from ..jobs import (
+    JobKind,
+    JobMode,
+    JobResult,
+    JobRunner,
+    RunnerLimits,
+    create_job,
+    recent_dry_run,
+)
+from ..ledger import Action, Change, current_targets, record
+from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
+from ..tagging import registry
+from .model import FIELDS, Rules, desired, load_rules
+
+LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
+
+
+class DryRunRequired(SifterError):
+    code = ErrorCode.DRY_RUN_REQUIRED
+
+
+def rules_version(path: Path) -> str:
+    return "rules-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def check_rules(r: Rules) -> dict[str, int]:
+    return {
+        "rules": len(r.rules),
+        "albums": len({x.then.album for x in r.rules if x.then.album}),
+        "archive_rules": sum(1 for x in r.rules if x.then.archive is not None),
+        "favorite_rules": sum(1 for x in r.rules if x.then.favorite is not None),
+        "rating_rules": sum(1 for x in r.rules if x.then.rating is not None),
+    }
+
+
+def _albums_cached(conn: sqlite3.Connection, instance: str) -> dict[str, str]:
+    rows = conn.execute("SELECT value, album_id FROM album_ids WHERE instance = ?", (instance,))
+    return {r["value"]: r["album_id"] for r in rows}
+
+
+def _holds(conn: sqlite3.Connection, instance: str, asset_id: str) -> dict[str, tuple]:
+    rows = conn.execute(
+        "SELECT field, original, value FROM holds WHERE instance = ? AND asset_id = ?",
+        (instance, asset_id),
+    )
+    return {r["field"]: (json.loads(r["original"]), json.loads(r["value"])) for r in rows}
+
+
+class _State:
+    """Asset state, read lazily, once per asset."""
+
+    def __init__(self, client: ImmichClient, asset_id: str) -> None:
+        self.client = client
+        self.asset_id = asset_id
+        self._st: AssetState | None = None
+        self._albums: set[str] | None = None
+
+    def field(self, name: str) -> object:
+        if self._st is None:
+            self._st = self.client.asset_state(self.asset_id)
+        return {
+            "favorite": self._st.favorite,
+            "visibility": self._st.visibility,
+            "rating": self._st.rating,
+        }[name]
+
+    def albums(self) -> set[str]:
+        if self._albums is None:
+            self._albums = self.client.album_ids(self.asset_id)
+        return self._albums
+
+
+def run_rules_job(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    instance: str,
+    client: ImmichClient,
+    *,
+    live: bool = False,
+    rules: Rules | None = None,
+    rules_path: Path | None = None,
+    job_id: int | None = None,
+    confirm_large: bool = False,
+    sleep=None,  # noqa: ANN001 - injectable for tests
+    clock=None,  # noqa: ANN001
+) -> tuple[int, JobResult]:
+    path = rules_path or cfg.rules.file
+    if rules is None:
+        try:
+            rules = load_rules(path)
+        except (OSError, ValueError):
+            raise SifterError(ErrorCode.MAPPING) from None
+    version = rules_version(path) if path.exists() else "rules-inline"
+    parent = cfg.sifter.parent_tag
+    with tx(conn):
+        ensure_row(conn, instance)
+    if job_id is None:
+        if live and not recent_dry_run(
+            conn, JobKind.REORGANIZE, instance, version, cfg.tagging.dry_run_max_age_h
+        ):
+            raise DryRunRequired()
+        job_id = create_job(
+            conn,
+            JobKind.REORGANIZE,
+            JobMode.LIVE if live else JobMode.DRY_RUN,
+            instance=instance,
+            rules_version=version,
+        )
+
+    kwargs = {}
+    if sleep is not None:
+        kwargs["sleep"] = sleep
+    if clock is not None:
+        kwargs["clock"] = clock
+    runner = JobRunner(
+        conn,
+        job_id,
+        kill=KillSwitch(Path(cfg.sifter.data_dir), conn),
+        breaker=client.breaker,
+        limits=RunnerLimits(retry_schedule_s=tuple(cfg.retry.schedule_s)),
+        before_batch=lambda: verify(conn, instance, client),
+        probe=client.ping,
+        **kwargs,
+    )
+    budget = WriteBudget(
+        WriteLimits(
+            per_minute=cfg.rails.writes_per_minute,
+            per_run=cfg.rails.max_writes_per_run,
+            tags_per_asset=cfg.rails.max_tags_per_asset,
+        ),
+        **kwargs,
+    )
+    rep = runner.report
+    names = registry.reverse(conn, instance)
+
+    def sifter_tags(asset_id: str) -> set[str]:
+        ids = current_targets(conn, instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE)
+        out = set()
+        for t in ids:
+            p = names.get(t)
+            if p and p.startswith(parent + "/"):
+                out.add(p[len(parent) + 1 :])
+        return out
+
+    def plan(asset_id: str, asset_type: str):  # noqa: ANN202
+        titles, fields, conflicts = desired(rules, sifter_tags(asset_id), asset_type)
+        have_albums = current_targets(
+            conn, instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
+        )
+        return titles, fields, conflicts, have_albums, _holds(conn, instance, asset_id)
+
+    def changes(asset_id: str, asset_type: str) -> int:
+        titles, fields, _, have, holds = plan(asset_id, asset_type)
+        cached = _albums_cached(conn, instance)
+        want = {cached.get(t, "new:" + t) for t in titles}
+        n = len(want ^ have)
+        n += sum(1 for f, v in fields.items() if f not in holds or holds[f][1] != v)
+        n += sum(1 for f in holds if f not in fields)
+        return n
+
+    def all_assets() -> list[tuple[str, str]]:
+        rows = conn.execute(
+            "SELECT asset_id, type FROM assets WHERE instance = ? AND type IN ('image', 'video')"
+            " ORDER BY asset_id",
+            (instance,),
+        )
+        return [(r["asset_id"], r["type"]) for r in rows]
+
+    fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
+    if live and fresh:
+        try:
+            cached = runner.guard(lambda: client.album_ids())
+            with tx(conn):
+                for title, aid in _albums_cached(conn, instance).items():
+                    if aid not in cached:
+                        conn.execute(
+                            "DELETE FROM album_ids WHERE instance = ? AND value = ?",
+                            (instance, title),
+                        )
+            everyone = all_assets()
+            changed = sum(1 for a, t in everyone if changes(a, t))
+            if (
+                not confirm_large
+                and changed >= LARGE_MIN_ASSETS
+                and changed > cfg.rails.large_change_ratio * max(1, len(everyone))
+            ):
+                raise RailTripped(PauseReason.CONFIRM_LARGE)
+        except RailTripped as trip:
+            return job_id, runner.pause(trip.reason)
+
+    kinds: dict[str, str] = {}
+    size = cfg.sifter.batch_size
+
+    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        rows = conn.execute(
+            "SELECT asset_id, type FROM assets WHERE instance = ? AND type IN ('image', 'video')"
+            " AND asset_id > ? ORDER BY asset_id LIMIT ?",
+            (instance, cursor or "", size),
+        ).fetchall()
+        kinds.clear()
+        kinds.update((r["asset_id"], r["type"]) for r in rows)
+        ids = [r["asset_id"] for r in rows]
+        return ids, (ids[-1] if len(ids) == size else None)
+
+    def album_id(title: str, batch: int) -> str:
+        cached = _albums_cached(conn, instance)
+        if title in cached:
+            return cached[title]
+        aid = client.create_album(rules.album_prefix + title)
+        now = utcnow()
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO album_ids(instance, value, album_id, created_at) VALUES (?, ?, ?, ?)",
+                (instance, title, aid, now),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO owned(instance, kind, object_id, job_id, created_at)"
+                " VALUES (?, 'album', ?, ?, ?)",
+                (instance, aid, job_id, now),
+            )
+            record(conn, job_id, batch, Change(instance, None, Action.ALBUM_CREATE, aid))
+        rep.add("albums_created")
+        return aid
+
+    def work(asset_id: str, batch: int) -> None:
+        titles, fields, conflicts, have, holds = plan(asset_id, kinds.get(asset_id, "image"))
+        rep.add("rule_conflicts", conflicts)
+        n = changes(asset_id, kinds.get(asset_id, "image"))
+        if n == 0:
+            rep.add("assets_unchanged")
+            return
+        rep.add("assets_changed")
+        if not live:
+            cached = _albums_cached(conn, instance)
+            want = {cached.get(t, "new:" + t) for t in titles}
+            rep.add("album_adds", len(want - have))
+            rep.add("album_removes", len(have - want))
+            rep.add(
+                "fields_set",
+                sum(1 for f, v in fields.items() if f not in holds or holds[f][1] != v),
+            )
+            rep.add("fields_restored", sum(1 for f in holds if f not in fields))
+            return
+
+        budget.acquire()
+        st = _State(client, asset_id)
+        want = {album_id(t, batch) for t in titles}
+        for aid in sorted(want - have):
+            if aid in st.albums():
+                rep.add("album_already_in")  # the user put it there; not claimed
+                continue
+            with tx(conn):
+                client.add_to_album(aid, asset_id)
+                record(
+                    conn,
+                    job_id,
+                    batch,
+                    Change(instance, asset_id, Action.ALBUM_ADD, aid, before=False, after=True),
+                )
+            rep.add("album_adds")
+        for aid in sorted(have - want):
+            on = aid in st.albums()
+            with tx(conn):
+                if on:
+                    client.remove_from_album(aid, asset_id)
+                record(
+                    conn,
+                    job_id,
+                    batch,
+                    Change(instance, asset_id, Action.ALBUM_REMOVE, aid, before=on, after=False),
+                )
+            rep.add("album_removes" if on else "album_gone_already")
+
+        for f, v in sorted(fields.items()):
+            held = holds.get(f)
+            if held is not None and held[1] == v:
+                continue
+            cur = st.field(f)
+            if held is None and cur == v:
+                continue  # already so; not Sifter's doing, so not held
+            if held is not None and cur != held[1]:
+                _drop_hold(conn, instance, asset_id, f)
+                rep.add("fields_user_changed")
+                continue
+            original = cur if held is None else held[0]
+            with tx(conn):
+                client.update_asset(asset_id, **{FIELDS[f]: v})
+                record(
+                    conn,
+                    job_id,
+                    batch,
+                    Change(instance, asset_id, Action.ASSET_UPDATE, f, before=cur, after=v),
+                )
+                conn.execute(
+                    "INSERT INTO holds(instance, asset_id, field, original, value, job_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(instance, asset_id, field)"
+                    " DO UPDATE SET value = excluded.value, job_id = excluded.job_id",
+                    (instance, asset_id, f, json.dumps(original), json.dumps(v), job_id),
+                )
+            rep.add("fields_set")
+        for f, (original, value) in sorted(holds.items()):
+            if f in fields:
+                continue
+            cur = st.field(f)
+            if cur != value:
+                _drop_hold(conn, instance, asset_id, f)
+                rep.add("fields_user_changed")
+                continue
+            with tx(conn):
+                client.update_asset(asset_id, **{FIELDS[f]: original})
+                record(
+                    conn,
+                    job_id,
+                    batch,
+                    Change(instance, asset_id, Action.ASSET_UPDATE, f, before=cur, after=original),
+                )
+                _drop_hold(conn, instance, asset_id, f)
+            rep.add("fields_restored")
+
+    return job_id, runner.run(fetch, work)
+
+
+def _drop_hold(conn: sqlite3.Connection, instance: str, asset_id: str, field: str) -> None:
+    conn.execute(
+        "DELETE FROM holds WHERE instance = ? AND asset_id = ? AND field = ?",
+        (instance, asset_id, field),
+    )

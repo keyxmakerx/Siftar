@@ -33,6 +33,7 @@ services:
       - ./data:/data
       - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
       - ./config/mapping.toml:/etc/sifter/mapping.toml:ro   # your own mapping
+      - ./config/rules.toml:/etc/sifter/rules.toml:ro       # your own rules
       - ./secrets:/run/secrets/sifter:ro
       - ./models:/models:ro
     networks: [sifter_internal]

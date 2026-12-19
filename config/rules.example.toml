@@ -1,0 +1,26 @@
+# Example rules. Copy to the path set in [rules] file (by default
+# /etc/sifter/rules.toml), keep it outside the repository, and edit it.
+#
+# Rules look only at Sifter's own tags, written without the parent tag
+# ("Scene/Beach" means "Sifter/Scene/Beach"). They run in order; if two
+# rules set the same thing, the first one wins.
+#
+# Actions: album (a Sifter album, named with album_prefix in front),
+# archive, favorite, and rating (0 to 5).
+
+album_prefix = "Sifter: "
+
+[[rules]]
+title = "Beach days"
+when = { all = ["Scene/Beach"], none = ["Style/Screenshot"], type = "image" }
+then = { album = "Beach", favorite = true }
+
+[[rules]]
+title = "Screenshots out of the timeline"
+when = { any = ["Style/Screenshot"] }
+then = { archive = true }
+
+[[rules]]
+title = "Mountains"
+when = { any = ["Scene/Mountains"] }
+then = { album = "Mountains", rating = 4 }

@@ -141,4 +141,23 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX tag_ids_by_id ON tag_ids(instance, tag_id)
     """,
+    # 3: albums Sifter made for rules, and the asset fields rules hold
+    """
+    CREATE TABLE album_ids (
+        instance   TEXT NOT NULL,
+        value      TEXT NOT NULL,                   -- the rule's album title
+        album_id   TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (instance, value)
+    );
+    CREATE TABLE holds (
+        instance   TEXT NOT NULL,
+        asset_id   TEXT NOT NULL,
+        field      TEXT NOT NULL,                   -- favorite, visibility or rating
+        original   TEXT,                            -- JSON: the value before Sifter
+        value      TEXT,                            -- JSON: the value Sifter set
+        job_id     INTEGER REFERENCES jobs(id),
+        PRIMARY KEY (instance, asset_id, field)
+    )
+    """,
 ]

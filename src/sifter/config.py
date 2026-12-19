@@ -99,6 +99,11 @@ class AccelConfig(_Strict):
     llama_cpp: dict[Literal["cpu", "vulkan", "rocm"], Path] = Field(default_factory=dict)
 
 
+class RulesConfig(_Strict):
+    # The operator's own rules file. Kept outside the repository.
+    file: Path = Path("/etc/sifter/rules.toml")
+
+
 class VideoConfig(_Strict):
     enabled: bool = True
     frames: int = Field(6, ge=1, le=64)  # evenly spaced through the video
@@ -134,6 +139,7 @@ class Config(_Strict):
     accel: AccelConfig = Field(default_factory=AccelConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
+    rules: RulesConfig = Field(default_factory=RulesConfig)
 
     @field_validator("instances")
     @classmethod

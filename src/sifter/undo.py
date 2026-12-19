@@ -1,0 +1,232 @@
+"""Undo a live job: put back exactly what it changed, newest change first.
+
+Works for tag jobs and rule jobs. A change is reversed only if nothing else
+has touched the same thing since: a later job's change to the same tag,
+album or field on the same asset is left alone and counted as a conflict,
+and so is a field the user has changed by hand. Undo is a dry run unless it
+is asked to go live.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import defaultdict
+from pathlib import Path
+
+from .config import Config
+from .db import tx
+from .failures import ErrorCode, SifterError
+from .immich.client import AssetState, ImmichClient
+from .instances import verify
+from .jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
+from .ledger import Action, Change, Entry, entries, inverse, mark_undone, record
+from .rails import KillSwitch, WriteBudget, WriteLimits
+
+UNDOABLE = {
+    Action.TAG_ADD,
+    Action.TAG_REMOVE,
+    Action.ALBUM_ADD,
+    Action.ALBUM_REMOVE,
+    Action.ASSET_UPDATE,
+}
+_FAMILY = {
+    Action.TAG_ADD: "tag",
+    Action.TAG_REMOVE: "tag",
+    Action.ALBUM_ADD: "album",
+    Action.ALBUM_REMOVE: "album",
+    Action.ASSET_UPDATE: "field",
+}
+
+
+class CannotUndo(SifterError):
+    code = ErrorCode.INVARIANT
+
+
+def _later_touch(conn: sqlite3.Connection, e: Entry) -> bool:
+    acts = [a.value for a, f in _FAMILY.items() if f == _FAMILY[e.action]]
+    marks = ",".join("?" * len(acts))
+    row = conn.execute(
+        "SELECT 1 FROM ledger WHERE instance = ? AND asset_id = ? AND target = ? AND id > ?"  # noqa: S608
+        f" AND undone_by IS NULL AND job_id != ? AND action IN ({marks}) LIMIT 1",
+        (e.instance, e.asset_id, e.target, e.id, e.job_id, *acts),
+    ).fetchone()
+    return row is not None
+
+
+def _field_value(st: AssetState, field: str) -> object:
+    return {"favorite": st.favorite, "visibility": st.visibility, "rating": st.rating}[field]
+
+
+def _rehold(conn: sqlite3.Connection, e: Entry, job_id: int) -> None:
+    """Keep the holds table in step after a field change is undone."""
+    field = e.target or ""
+    row = conn.execute(
+        "SELECT original FROM holds WHERE instance = ? AND asset_id = ? AND field = ?",
+        (e.instance, e.asset_id, field),
+    ).fetchone()
+    if row is not None:
+        if json.loads(row["original"]) == e.before:
+            conn.execute(
+                "DELETE FROM holds WHERE instance = ? AND asset_id = ? AND field = ?",
+                (e.instance, e.asset_id, field),
+            )
+        else:
+            conn.execute(
+                "UPDATE holds SET value = ? WHERE instance = ? AND asset_id = ? AND field = ?",
+                (json.dumps(e.before), e.instance, e.asset_id, field),
+            )
+    else:
+        # Undoing a release: Sifter holds the field again.
+        conn.execute(
+            "INSERT INTO holds(instance, asset_id, field, original, value, job_id)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (e.instance, e.asset_id, field, json.dumps(e.after), json.dumps(e.before), job_id),
+        )
+
+
+def run_undo(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    instance: str,
+    client: ImmichClient,
+    target_job: int,
+    *,
+    live: bool = False,
+    sleep=None,  # noqa: ANN001 - injectable for tests
+    clock=None,  # noqa: ANN001
+) -> tuple[int, JobResult]:
+    try:
+        row = job_row(conn, target_job)
+    except KeyError:
+        raise CannotUndo() from None
+    if (
+        row["kind"] not in (JobKind.TAG.value, JobKind.REORGANIZE.value)
+        or row["mode"] != JobMode.LIVE.value
+        or row["instance"] != instance
+    ):
+        raise CannotUndo()
+
+    todo = [e for e in entries(conn, target_job) if e.action in UNDOABLE and e.asset_id]
+    by_asset: dict[str, list[Entry]] = defaultdict(list)
+    for e in todo:
+        by_asset[e.asset_id or ""].append(e)
+    order = sorted(by_asset)
+
+    job_id = create_job(
+        conn, JobKind.UNDO, JobMode.LIVE if live else JobMode.DRY_RUN, instance=instance
+    )
+    kwargs = {}
+    if sleep is not None:
+        kwargs["sleep"] = sleep
+    if clock is not None:
+        kwargs["clock"] = clock
+    runner = JobRunner(
+        conn,
+        job_id,
+        kill=KillSwitch(Path(cfg.sifter.data_dir), conn),
+        breaker=client.breaker,
+        limits=RunnerLimits(retry_schedule_s=tuple(cfg.retry.schedule_s)),
+        before_batch=lambda: verify(conn, instance, client),
+        probe=client.ping,
+        **kwargs,
+    )
+    budget = WriteBudget(
+        WriteLimits(
+            per_minute=cfg.rails.writes_per_minute,
+            per_run=cfg.rails.max_writes_per_run,
+            tags_per_asset=cfg.rails.max_tags_per_asset,
+        ),
+        **kwargs,
+    )
+    rep = runner.report
+    size = cfg.sifter.batch_size
+
+    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        start = int(cursor or 0)
+        ids = order[start : start + size]
+        nxt = str(start + size) if start + size < len(order) else None
+        return ids, nxt
+
+    def count(c: Change) -> None:
+        rep.add(
+            {
+                Action.TAG_ADD: "tags_added",
+                Action.TAG_REMOVE: "tags_removed",
+                Action.ALBUM_ADD: "album_adds",
+                Action.ALBUM_REMOVE: "album_removes",
+                Action.ASSET_UPDATE: "fields_set",
+            }[c.action]
+        )
+
+    def work(asset_id: str, batch: int) -> None:
+        # Entries already undone by an earlier, interrupted run of this undo are gone.
+        pending = [
+            (e, c)
+            for e, c in inverse(by_asset[asset_id])
+            if conn.execute("SELECT undone_by FROM ledger WHERE id = ?", (e.id,)).fetchone()[0]
+            is None
+        ]
+        ready: list[tuple[Entry, Change]] = []
+        for e, c in pending:
+            if _later_touch(conn, e):
+                rep.add("undo_conflicts")
+            else:
+                ready.append((e, c))
+        if not ready:
+            rep.add("assets_unchanged")
+            return
+        rep.add("assets_changed")
+        if not live:
+            for _, c in ready:
+                count(c)
+            return
+        budget.acquire()
+        tags: set[str] | None = None
+        albums: set[str] | None = None
+        state: AssetState | None = None
+        for e, c in ready:
+            target = c.target or ""
+            with tx(conn):
+                if c.action in (Action.TAG_ADD, Action.TAG_REMOVE):
+                    if tags is None:
+                        tags = client.asset_tags(asset_id)[1]
+                    want_on = c.action is Action.TAG_ADD and bool(c.after)
+                    if want_on != (target in tags):
+                        if want_on:
+                            client.add_tags(asset_id, [target])
+                        else:
+                            client.remove_tag(asset_id, target)
+                        record(conn, job_id, batch, c)
+                        count(c)
+                    else:
+                        rep.add("already_right")
+                elif c.action in (Action.ALBUM_ADD, Action.ALBUM_REMOVE):
+                    if albums is None:
+                        albums = client.album_ids(asset_id)
+                    want_in = c.action is Action.ALBUM_ADD and bool(c.after)
+                    if want_in != (target in albums):
+                        if want_in:
+                            client.add_to_album(target, asset_id)
+                        else:
+                            client.remove_from_album(target, asset_id)
+                        record(conn, job_id, batch, c)
+                        count(c)
+                    else:
+                        rep.add("already_right")
+                else:
+                    if state is None:
+                        state = client.asset_state(asset_id)
+                    from .rules.model import FIELDS
+
+                    if _field_value(state, target) != e.after:
+                        # The user changed it since; leave their value.
+                        rep.add("undo_conflicts")
+                        continue
+                    client.update_asset(asset_id, **{FIELDS[target]: e.before})
+                    record(conn, job_id, batch, c)
+                    _rehold(conn, e, job_id)
+                    count(c)
+                mark_undone(conn, e.id, job_id)
+
+    return job_id, runner.run(fetch, work)

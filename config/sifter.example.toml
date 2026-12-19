@@ -64,3 +64,6 @@ min_agree = 2                           # a label must show on this many frames
 max_bytes = 419430400                   # 400 MB; bigger videos are skipped and counted
 max_duration_s = 14400
 # tmp_dir = "/tmp"                      # where a video waits while frames are read
+
+[rules]
+file = "/etc/sifter/rules.toml"         # your own rules (see rules.example.toml)

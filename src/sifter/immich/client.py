@@ -70,6 +70,33 @@ class _AssetWithTags(AssetRef):
     tags: list[_TagId] = []
 
 
+class _Exif(_Lenient):
+    rating: int | None = None
+
+
+class _AssetState(AssetRef):
+    isFavorite: bool = False  # noqa: N815
+    visibility: str = "timeline"
+    exifInfo: _Exif | None = None  # noqa: N815 - only the rating is read
+
+
+@dataclass(frozen=True)
+class AssetState:
+    """The few fields rules may change. Read fresh before every write."""
+
+    favorite: bool
+    visibility: str
+    rating: int | None
+
+
+class _AlbumId(_Lenient):
+    id: str
+
+
+class _AlbumList(_Lenient):
+    items: list[_AlbumId]
+
+
 class TagRef(_Lenient):
     """A tag: its id and full path. Only tags under Sifter's parent are kept."""
 
@@ -273,6 +300,47 @@ class ImmichClient:
         if too_big or written == 0:
             raise AssetFault(ErrorCode.BAD_RESPONSE)
         return written
+
+    def asset_state(self, asset_id: str) -> AssetState:
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        a = self._parse(_AssetState, body, asset_scoped=True)
+        rating = a.exifInfo.rating if a.exifInfo is not None else None
+        return AssetState(favorite=a.isFavorite, visibility=a.visibility, rating=rating)
+
+    def update_asset(self, asset_id: str, **fields: Any) -> None:
+        """Set isFavorite, visibility or rating on one asset."""
+        allowed = {"isFavorite", "visibility", "rating"}
+        if not fields or set(fields) - allowed:
+            raise ValueError("unsupported field")
+        body = {"ids": [_uuid(asset_id)], **fields}
+        self._request("PUT", "/assets", asset_scoped=True, json=body)
+
+    def album_ids(self, asset_id: str | None = None) -> set[str]:
+        """Ids of all albums (or of those holding ``asset_id``). Names are never read."""
+        params = {"assetId": _uuid(asset_id)} if asset_id else None
+        raw = self._request("GET", "/albums", asset_scoped=asset_id is not None, params=params)
+        items = self._parse(_AlbumList, {"items": raw}, asset_scoped=False).items
+        return {a.id for a in items}
+
+    def create_album(self, title: str) -> str:
+        raw = self._request("POST", "/albums", asset_scoped=False, json={"albumName": title})
+        return self._parse(_AlbumId, raw, asset_scoped=False).id
+
+    def add_to_album(self, album_id: str, asset_id: str) -> None:
+        self._request(
+            "PUT",
+            f"/albums/{_uuid(album_id)}/assets",
+            asset_scoped=True,
+            json={"ids": [_uuid(asset_id)]},
+        )
+
+    def remove_from_album(self, album_id: str, asset_id: str) -> None:
+        self._request(
+            "DELETE",
+            f"/albums/{_uuid(album_id)}/assets",
+            asset_scoped=True,
+            json={"ids": [_uuid(asset_id)]},
+        )
 
     def asset_tags(self, asset_id: str) -> tuple[AssetRef, set[str]]:
         """The asset and the ids of the tags on it now (ids only, never names)."""

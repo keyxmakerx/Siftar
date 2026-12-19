@@ -14,7 +14,6 @@ leave the database.
 
 from __future__ import annotations
 
-import datetime as _dt
 import hashlib
 import sqlite3
 from collections.abc import Mapping as MappingT
@@ -25,7 +24,15 @@ from ..db import tx
 from ..failures import ErrorCode, SifterError
 from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
-from ..jobs import JobKind, JobMode, JobResult, JobRunner, JobState, RunnerLimits, create_job
+from ..jobs import (
+    JobKind,
+    JobMode,
+    JobResult,
+    JobRunner,
+    RunnerLimits,
+    create_job,
+    recent_dry_run,
+)
 from ..models import store as mstore
 from ..rails import (
     KillSwitch,
@@ -92,20 +99,6 @@ def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[st
             continue
         out[name] = cats
     return out
-
-
-def _recent_dry_run(
-    conn: sqlite3.Connection, instance: str, rules_version: str, max_age_h: float
-) -> bool:
-    row = conn.execute(
-        "SELECT updated_at FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND rules_version = ? ORDER BY id DESC LIMIT 1",
-        (JobKind.TAG.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, rules_version),
-    ).fetchone()
-    if row is None:
-        return False
-    at = _dt.datetime.fromisoformat(row["updated_at"])
-    return _dt.datetime.now(_dt.UTC) - at <= _dt.timedelta(hours=max_age_h)
 
 
 class _Planner:
@@ -181,8 +174,8 @@ def run_tag_job(
 
     mode = JobMode.LIVE if live else JobMode.DRY_RUN
     if job_id is None:
-        if live and not _recent_dry_run(
-            conn, instance, rules_version, cfg.tagging.dry_run_max_age_h
+        if live and not recent_dry_run(
+            conn, JobKind.TAG, instance, rules_version, cfg.tagging.dry_run_max_age_h
         ):
             raise DryRunRequired()
         job_id = create_job(

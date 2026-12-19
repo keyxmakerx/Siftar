@@ -70,4 +70,6 @@ probe is treated as a bad asset, not an outage.
 | `scoring.scorer`, `scoring.job` | Run a tagging model; the score job |
 | `scoring.video` | Frames from videos with ffmpeg, frame agreement |
 | `scoring.selftest` | A model's self-test before it can be switched on |
+| `rules.model`, `rules.job` | The operator's rules, and applying them (albums, fields, holds) |
+| `undo` | Undo for tag and rules jobs |
 | `testing.mock_immich` | In-memory Immich with fault injection and a privacy canary |

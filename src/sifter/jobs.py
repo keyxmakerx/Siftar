@@ -103,6 +103,21 @@ def set_state(
     )
 
 
+def recent_dry_run(
+    conn: sqlite3.Connection, kind: JobKind, instance: str, rules_version: str, max_age_h: float
+) -> bool:
+    """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``."""
+    row = conn.execute(
+        "SELECT updated_at FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
+        " AND rules_version = ? ORDER BY id DESC LIMIT 1",
+        (kind.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, rules_version),
+    ).fetchone()
+    if row is None:
+        return False
+    at = _dt.datetime.fromisoformat(row["updated_at"])
+    return _dt.datetime.now(_dt.UTC) - at <= _dt.timedelta(hours=max_age_h)
+
+
 def job_row(conn: sqlite3.Connection, job_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if row is None:

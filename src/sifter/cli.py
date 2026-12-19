@@ -235,6 +235,38 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
+    from .rules.job import DryRunRequired as RulesDryRun
+    from .rules.job import check_rules, run_rules_job
+    from .rules.model import load_rules
+
+    sc = args.rules_command
+    if sc == "check":
+        _out(check_rules(load_rules(args.file or cfg.rules.file)))
+        return 0
+    conn = _open(cfg)
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        if sc == "undo":
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+            return _job_out(job_id, result)
+        try:
+            job_id, result = run_rules_job(
+                conn,
+                cfg,
+                inst.name,
+                client,
+                live=sc == "apply",
+                rules_path=args.file,
+                job_id=args.resume,
+                confirm_large=getattr(args, "confirm_large", False),
+            )
+        except RulesDryRun:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
+
+
 def cmd_score(cfg: Config, args: argparse.Namespace) -> int:
     from .scoring.job import run_score_job
 
@@ -335,6 +367,23 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--runs", type=int, default=5)
     ab.add_argument("--backends", default=None, help="e.g. cpu,vulkan,rocm")
     ab.add_argument("--save", action="store_true", help="remember the pick for this model")
+    sr = sub.add_parser("rules", help="Sifter albums, archive, favourite and rating")
+    rsub = sr.add_subparsers(dest="rules_command", required=True)
+    rc = rsub.add_parser("check", help="validate the rules file (counts only)")
+    rc.add_argument("--file", type=Path, default=None)
+    rp = rsub.add_parser("plan", help="dry run: count what would change (writes nothing)")
+    ra = rsub.add_parser("apply", help="apply the rules (needs a recent dry run)")
+    for x in (rp, ra):
+        x.add_argument("--instance", required=True)
+        x.add_argument("--file", type=Path, default=None)
+        x.add_argument("--resume", type=int, default=None, help="job id to resume")
+    ra.add_argument(
+        "--confirm-large", action="store_true", help="go ahead although many assets change"
+    )
+    ru = rsub.add_parser("undo", help="reverse a rules job (dry run unless --live)")
+    ru.add_argument("job", type=int)
+    ru.add_argument("--instance", required=True)
+    ru.add_argument("--live", action="store_true")
     sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
     sc.add_argument("--instance", required=True)
     sc.add_argument("--model", required=True, help="model name; its active version is used")
@@ -371,6 +420,7 @@ _COMMANDS = {
     "accel": cmd_accel,
     "tag": cmd_tag,
     "score": cmd_score,
+    "rules": cmd_rules,
 }
 
 
