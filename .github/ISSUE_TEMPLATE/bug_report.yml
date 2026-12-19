@@ -21,7 +21,7 @@ body:
     attributes:
       label: Siftar version
       description: "Output of `docker compose run --rm siftar --version`"
-      placeholder: "2.0.0"
+      placeholder: "0.1.0-beta.1"
     validations:
       required: true
   - type: dropdown
