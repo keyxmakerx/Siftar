@@ -1,6 +1,6 @@
 # Models
 
-Sifter runs models locally. Each model is described by a small manifest file
+Siftar runs models locally. Each model is described by a small manifest file
 that pins it to one commit of a Hugging Face repository and lists every file
 with its SHA-256. Only ONNX and GGUF weights are accepted: pickle-based
 formats (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl` and similar) are refused
@@ -9,11 +9,11 @@ before any download, because loading them can run code.
 ## Adding a model
 
 ```sh
-sifter models add my-model.toml        # validate and add the manifest
-sifter models lock my-model@1.0.0      # fill in hashes from the pinned commit (network)
-sifter models fetch my-model@1.0.0     # download, verify, promote (network)
-sifter models sync                     # re-verify and record it as verified
-sifter models list
+siftar models add my-model.toml        # validate and add the manifest
+siftar models lock my-model@1.0.0      # fill in hashes from the pinned commit (network)
+siftar models fetch my-model@1.0.0     # download, verify, promote (network)
+siftar models sync                     # re-verify and record it as verified
+siftar models list
 ```
 
 `lock` takes each large file's SHA-256 from Hugging Face's listing at the
@@ -36,11 +36,11 @@ mount the models folder read-only on an internal network with no route out.
 
 A model version moves through `staged → verified → tested → active`. A version
 that fails its self-test is `held`. Activating a version retires the previous
-one, which stays on disk, so `sifter models rollback <name>` is instant.
+one, which stays on disk, so `siftar models rollback <name>` is instant.
 
 ## Self-test
 
-`sifter models test name@version` must pass before a version can be switched
+`siftar models test name@version` must pass before a version can be switched
 on. It checks every file's fingerprint again, loads the model, and runs it on
 generated pictures (flat colours, a gradient, noise, very tall and very wide
 shapes): one score per label, all between 0 and 1, the same answer twice.
@@ -109,11 +109,11 @@ category_names = { "0" = "general", "4" = "character" }
 
 ## Scoring
 
-`sifter score --instance main --model <name>` fetches each photo's preview
+`siftar score --instance main --model <name>` fetches each photo's preview
 from Immich, decodes it in memory, scores it with the model's active version
 and stores the scores in the local database. It writes nothing to Immich and
 never saves the picture. Photos already scored by that version are skipped,
-so it can be stopped and resumed. Then `sifter tag plan` and `sifter tag
+so it can be stopped and resumed. Then `siftar tag plan` and `siftar tag
 apply` turn the scores into tags (see [tagging.md](tagging.md)).
 
 ### Videos
@@ -128,4 +128,4 @@ Videos over `max_bytes` or `max_duration_s` are skipped and counted. Without
 ffmpeg, Immich's own preview frame is used instead.
 
 The backend is `[accel] backend`; with `auto`, the pick saved by
-`sifter accel bench --save` is used, otherwise the CPU.
+`siftar accel bench --save` is used, otherwise the CPU.

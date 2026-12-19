@@ -7,15 +7,15 @@ from starlette.testclient import TestClient
 from test_rules import REnv
 from test_tagging import _cfg
 
-from sifter.api.app import create_app
-from sifter.config import Config
-from sifter.jobs import JobState
-from sifter.rails import PauseReason
-from sifter.rules.job import ConfirmRequired
-from sifter.rules.model import Rules
-from sifter.testing.mock_immich import MockImmich
-from sifter.undo import run_undo
-from sifter.worker import run_one
+from siftar.api.app import create_app
+from siftar.config import Config
+from siftar.jobs import JobState
+from siftar.rails import PauseReason
+from siftar.rules.job import ConfirmRequired
+from siftar.rules.model import Rules
+from siftar.testing.mock_immich import MockImmich
+from siftar.undo import run_undo
+from siftar.worker import run_one
 
 KEY = "k" * 24
 AUTH = {"authorization": f"Bearer {KEY}"}
@@ -45,7 +45,7 @@ def tenv(cfg, conn, breaker, clock, tmp_path):
     e = REnv(_cfg(cfg), conn, breaker, clock, tmp_path, MockImmich(n_images=10))
     for i in range(10):
         e.score(i, {"sky": 0.9, "beach": 0.8 if i % 2 else 0.1, "dog": 0.6 if i < 3 else 0.0})
-    e.dry_then_live()  # Sifter tags: Sky on all, Beach on odd, Dog on 0-2
+    e.dry_then_live()  # Siftar tags: Sky on all, Beach on odd, Dog on 0-2
     e.rules_path.write_text(TRASH_RULES)
     e.cfg = _with(e.cfg, e.rules_path, allow=True)
     e.asset(2)["isFavorite"] = True  # a favourite is never trashed
@@ -95,9 +95,9 @@ def test_trash_once_then_undo_restores(tenv):
     job, res = tenv.rules(True, confirm_trash=True)
     assert res.state is JobState.DONE
     assert res.report["trashed"] == 2 and _trashed(tenv) == {0, 1}
-    assert tenv.sifter_album()["assets"] >= {tenv.ids[i] for i in (3, 5)}
+    assert tenv.siftar_album()["assets"] >= {tenv.ids[i] for i in (3, 5)}
 
-    # The user takes one back out of the trash: Sifter leaves it out.
+    # The user takes one back out of the trash: Siftar leaves it out.
     tenv.asset(0)["isTrashed"] = False
     tenv.rules(False)
     _, again = tenv.rules(True, confirm_trash=True)

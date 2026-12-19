@@ -1,6 +1,6 @@
 # Architecture
 
-Sifter is a small controller plus single-purpose workers. Workers never write
+Siftar is a small controller plus single-purpose workers. Workers never write
 to Immich on their own: they return results, and the controller writes,
 through every safety rail.
 
@@ -32,7 +32,7 @@ with the role chosen at start.
 | Asset | unreadable file, a 404 on that asset, bad model output | Fail that asset only; retry after 5 min, 30 min, 3 h, then park |
 | Service | Immich 5xx or 429, timeout, refused connection | Circuit breaker opens after 5 in a row, waits 300 s, probes once |
 | Auth | missing, wrong or expired key | Pause the job, waiting for a key |
-| Sifter | broken invariant, full disk, a bug | Stop the job, keep its state, alert |
+| Siftar | broken invariant, full disk, a bug | Stop the job, keep its state, alert |
 
 An asset that keeps causing server errors while the server answers a health
 probe is treated as a bad asset, not an outage.
@@ -43,8 +43,8 @@ probe is treated as a bad asset, not an outage.
   25 tags per asset.
 - Same-tag stop: pause if one tag lands on more than 90% of assets after 200.
 - Shift check: pause if a re-plan would change more than 30% of existing tags.
-- Kill switch: `SIFTER_PAUSE=1`, a `PAUSE` file in the data folder, or
-  `sifter pause`. Checked before every asset.
+- Kill switch: `SIFTAR_PAUSE=1`, a `PAUSE` file in the data folder, or
+  `siftar pause`. Checked before every asset.
 - Pinned identity: each instance's server version and key owner are pinned;
   a change pauses the job.
 

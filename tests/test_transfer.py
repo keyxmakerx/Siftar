@@ -6,17 +6,17 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from sifter.api.app import create_app
-from sifter.config import Config
-from sifter.db import connect, migrate
-from sifter.health import BreakerConfig, CircuitBreaker
-from sifter.instances import make_client
-from sifter.jobs import JobState
-from sifter.rails import PauseReason
-from sifter.testing.mock_immich import CANARY, USER_ALBUM_ID, MockImmich
-from sifter.transfer import DryRunRequired, RolesMismatch, TransferSpec, run_transfer_job
-from sifter.undo import run_undo
-from sifter.worker import run_one
+from siftar.api.app import create_app
+from siftar.config import Config
+from siftar.db import connect, migrate
+from siftar.health import BreakerConfig, CircuitBreaker
+from siftar.instances import make_client
+from siftar.jobs import JobState
+from siftar.rails import PauseReason
+from siftar.testing.mock_immich import CANARY, USER_ALBUM_ID, MockImmich
+from siftar.transfer import DryRunRequired, RolesMismatch, TransferSpec, run_transfer_job
+from siftar.undo import run_undo
+from siftar.worker import run_one
 
 ALBUM = "a1b00000-0000-4000-8000-00000000bbbb"
 KEY = "k" * 24
@@ -42,7 +42,7 @@ def two(cfg, secrets_dir, clock, logbuf):
             "roles": ["target"],
         },
     ]
-    raw["sifter"]["batch_size"] = 3
+    raw["siftar"]["batch_size"] = 3
     c2 = Config.model_validate(raw)
     src = MockImmich(n_images=6, owner_id="0b0b0b0b-0000-4000-8000-0000000000a1")
     dst = MockImmich(n_images=0, owner_id="0b0b0b0b-0000-4000-8000-0000000000b2")
@@ -157,7 +157,7 @@ def test_copy_carry_and_undo(two, clock, logbuf):
     _, again = run(c2, conn, client, sp, clock, live=True)
     assert again.report["copied"] == 0 and again.report["already_there"] == 4
 
-    # Undo: dry run, then live. Only Sifter's three copies go to the trash.
+    # Undo: dry run, then live. Only Siftar's three copies go to the trash.
     _, u = run_undo(conn, c2, "backup", client("backup"), job, sleep=clock.sleep, clock=clock)
     assert u.report["copies_trashed"] == 3 and not any(a["isTrashed"] for a in dst.assets)
     _, u = run_undo(
@@ -170,7 +170,7 @@ def test_copy_carry_and_undo(two, clock, logbuf):
     assert src.writes == 0
 
     # Nothing from the libraries reached the logs or the database.
-    db = b"".join(p.read_bytes() for p in c2.sifter.data_dir.glob("sifter.db*"))
+    db = b"".join(p.read_bytes() for p in c2.siftar.data_dir.glob("siftar.db*"))
     assert CANARY.encode() not in db
     assert CANARY not in logbuf.getvalue()
     assert b"Holiday copies" in db  # the operator's own album title, in the job's params
@@ -231,10 +231,10 @@ def test_pauses_after_a_batch_of_bytes_and_continues(two, clock):
     assert n == 3 and len(dst.assets) == 4
 
 
-def test_pick_by_sifter_tags(two, clock):
+def test_pick_by_siftar_tags(two, clock):
     c2, conn, src, dst, client = two
     ids = src.asset_ids()
-    sky = src._upsert(["Sifter/Scene/Sky"])[0]
+    sky = src._upsert(["Siftar/Scene/Sky"])[0]
     for aid in ids[4:6]:
         src._by_id[aid]["tags"].append(dict(sky))
     sp = TransferSpec(source="main", target="backup", tags=["Scene/Sky"])
@@ -337,7 +337,7 @@ def test_undo_of_a_move_needs_the_source(two, clock):
     sp = spec(mode="move")
     run(c2, conn, client, sp, clock)
     job, _ = run(c2, conn, client, sp, clock, live=True)
-    from sifter.undo import CannotUndo
+    from siftar.undo import CannotUndo
 
     with pytest.raises(CannotUndo):
         run_undo(conn, c2, "backup", client("backup"), job, sleep=clock.sleep, clock=clock)

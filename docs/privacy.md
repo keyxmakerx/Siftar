@@ -1,6 +1,6 @@
 # Privacy
 
-Sifter organises private libraries. Nobody, human or AI, should have to see a
+Siftar organises private libraries. Nobody, human or AI, should have to see a
 library's content to build, run, debug or support it. These rules make that
 true by construction, and the test suite enforces them.
 
@@ -12,7 +12,7 @@ model fetcher has internet access, and only to Hugging Face.
 
 ## Previews
 
-To score a photo, Sifter asks Immich for its preview, decodes it in memory,
+To score a photo, Siftar asks Immich for its preview, decodes it in memory,
 runs the model and drops it. Pictures are never written to disk, and their
 metadata (EXIF, comments) is never read. Only the model's label scores are
 kept, in the local database.
@@ -25,20 +25,20 @@ output discarded.
 ## What logs, metrics and reports may hold
 
 - Counts, ratios, durations and sizes.
-- Error classes and error codes defined in Sifter's code.
+- Error classes and error codes defined in Siftar's code.
 - Opaque ids: Immich asset UUIDs, job ids, instance slugs.
 - Code locations (`module:line`) in crash reports.
 
-Nothing else. `sifter.safelog` refuses any plain string as a field value, never
+Nothing else. `siftar.safelog` refuses any plain string as a field value, never
 reads exception messages, and strips the message from third-party log
-records. In strict mode (`SIFTER_LOG_STRICT=1`, always on in CI) a violation
+records. In strict mode (`SIFTAR_LOG_STRICT=1`, always on in CI) a violation
 fails the test; in production it is redacted and counted.
 
 ## What the database holds
 
 Ids, scores, plans, the ledger and history. No table has a column for a file
 name, path, caption or description. Immich responses are parsed into models
-that keep only the fields Sifter needs, so the rest never exists in memory
+that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 
 ## How it is tested
@@ -61,9 +61,9 @@ local file the operator writes and keeps out of the repository.
 
 ## Content that is never tagged
 
-Before planning, Sifter checks every model label against a fixed list of words
+Before planning, Siftar checks every model label against a fixed list of words
 that suggest a minor. If one scores 0.2 or more on an asset, the asset is
-skipped completely: nothing is planned or written, Sifter's earlier tags on
+skipped completely: nothing is planned or written, Siftar's earlier tags on
 it are removed, and only a count is kept. A tag path that names a minor is
 never written. There is no setting to turn this off. See
 [tagging.md](tagging.md).

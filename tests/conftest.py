@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-os.environ["SIFTER_LOG_STRICT"] = "1"
+os.environ["SIFTAR_LOG_STRICT"] = "1"
 
-from sifter import safelog  # noqa: E402
-from sifter.config import Config  # noqa: E402
-from sifter.db import connect, migrate  # noqa: E402
-from sifter.health import BreakerConfig, CircuitBreaker  # noqa: E402
-from sifter.testing.mock_immich import MockImmich  # noqa: E402
+from siftar import safelog  # noqa: E402
+from siftar.config import Config  # noqa: E402
+from siftar.db import connect, migrate  # noqa: E402
+from siftar.health import BreakerConfig, CircuitBreaker  # noqa: E402
+from siftar.testing.mock_immich import MockImmich  # noqa: E402
 
 
 class FakeClock:
@@ -62,7 +62,7 @@ def secrets_dir(tmp_path: Path) -> Path:
 def cfg(data_dir: Path, secrets_dir: Path) -> Config:
     return Config.model_validate(
         {
-            "sifter": {"data_dir": str(data_dir), "secrets_dir": str(secrets_dir)},
+            "siftar": {"data_dir": str(data_dir), "secrets_dir": str(secrets_dir)},
             "instances": [
                 {"name": "main", "url": "http://immich-server:2283", "key_file": "main.key"}
             ],

@@ -1,8 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from sifter.config import Config, UrlPolicyError, check_instance_url, load
-from sifter.secrets import SecretMissing, SecretStore
+from siftar.config import Config, UrlPolicyError, check_instance_url, load
+from siftar.secrets import SecretMissing, SecretStore
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,7 @@ def test_refused_urls(url):
 def test_example_config_loads():
     from pathlib import Path
 
-    cfg = load(Path(__file__).parent.parent / "config" / "sifter.example.toml")
+    cfg = load(Path(__file__).parent.parent / "config" / "siftar.example.toml")
     assert cfg.instances and cfg.rails.max_writes_per_run == 2000
 
 
@@ -59,7 +59,7 @@ def test_instance_names_are_slugs():
 
 def test_missing_config_gives_defaults(tmp_path):
     cfg = load(tmp_path / "nope.toml")
-    assert cfg.sifter.parent_tag == "Sifter"
+    assert cfg.siftar.parent_tag == "Siftar"
 
 
 def test_secrets(tmp_path):

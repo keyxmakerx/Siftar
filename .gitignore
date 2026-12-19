@@ -15,5 +15,5 @@ build/
 config/mapping.local.toml
 config/mapping.toml
 config/rules.toml
-config/sifter.toml
+config/siftar.toml
 deploy/private/

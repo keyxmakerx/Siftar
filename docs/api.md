@@ -1,8 +1,8 @@
 # Control API and worker
 
-The web page talks to a small control API, `sifter api`. Jobs it queues are
-run by `sifter worker`. In the example compose file, `web` runs the API and
-`sifter` runs the worker. The web page itself is described in [web.md](web.md).
+The web page talks to a small control API, `siftar api`. Jobs it queues are
+run by `siftar worker`. In the example compose file, `web` runs the API and
+`siftar` runs the worker. The web page itself is described in [web.md](web.md).
 
 ## Access
 
@@ -12,7 +12,7 @@ run by `sifter worker`. In the example compose file, `web` runs the API and
   file `[api] admin_key_file` (default `admin.key`) in the secrets folder,
   at least 16 characters, mode 0600.
 - No CORS headers are sent, so other websites can't read its answers.
-- The API reads only Sifter's database and config. It never talks to Immich,
+- The API reads only Siftar's database and config. It never talks to Immich,
   so nothing from your library can reach an answer. Tag and album names show
   up only in `/api/rules`, which returns the rules you wrote.
 

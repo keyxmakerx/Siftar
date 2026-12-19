@@ -13,15 +13,15 @@ from pathlib import Path
 import pytest
 from test_scoring import NAME, install_model
 
-from sifter.config import Config
-from sifter.db import tx, utcnow
-from sifter.instances import make_client
-from sifter.inventory import run_inventory
-from sifter.jobs import JobState
-from sifter.scoring import video
-from sifter.scoring.job import run_score_job
-from sifter.tagging import scores
-from sifter.testing.mock_immich import CANARY, MockImmich
+from siftar.config import Config
+from siftar.db import tx, utcnow
+from siftar.instances import make_client
+from siftar.inventory import run_inventory
+from siftar.jobs import JobState
+from siftar.scoring import video
+from siftar.scoring.job import run_score_job
+from siftar.tagging import scores
+from siftar.testing.mock_immich import CANARY, MockImmich
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -64,7 +64,7 @@ def test_aggregate_two_frame_agreement():
 def venv(cfg, conn, breaker, clock, tmp_path):
     raw = cfg.model_dump(mode="json")
     raw["models"]["dir"] = str(tmp_path / "models")
-    raw["sifter"]["batch_size"] = 10
+    raw["siftar"]["batch_size"] = 10
     vt = tmp_path / "vtmp"
     vt.mkdir()
     raw["video"] = {"frames": 4, "min_agree": 2, "tmp_dir": str(vt)}

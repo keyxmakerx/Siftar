@@ -7,7 +7,7 @@ trash once its copy checks out (see [Moving](#moving)).
 
 ## Setting up
 
-Give each server a role in `sifter.toml`:
+Give each server a role in `siftar.toml`:
 
 ```toml
 [[instances]]
@@ -34,9 +34,9 @@ and, for undo, taking them back out.
 
 - **An album**: open it in Immich on the source and copy its address. The
   web page takes the link; the command line takes the album's id.
-- **Sifter tags**: items that have all the given Sifter tags
+- **Siftar tags**: items that have all the given Siftar tags
   (command line and API).
-- Optionally, name an album on the target for the copies (`--into`). Sifter
+- Optionally, name an album on the target for the copies (`--into`). Siftar
   makes it and owns it.
 
 ## What happens
@@ -45,7 +45,7 @@ Every transfer starts as a dry run. It counts what would be copied, what is
 already on the target (same file, by checksum), the size, and the target's
 free space. Nothing is copied.
 
-When you write it for real, for each item Sifter:
+When you write it for real, for each item Siftar:
 
 1. skips it if the target already holds the same file (it is linked into
    the album, if you named one, but not copied again);
@@ -68,7 +68,7 @@ with it). Each is counted on the result page.
 
 ## Undo
 
-Undo moves Sifter's copies to the target's trash, where Immich keeps them
+Undo moves Siftar's copies to the target's trash, where Immich keeps them
 for a while. Items that were already on the target are left alone.
 
 ## Moving
@@ -81,7 +81,7 @@ outright, and Immich keeps trashed items for a while (30 days by default).
 - The dry run counts the originals that would go to the trash.
 - Writing it for real asks you to type the target's name
   (`--confirm-target` on the command line, `confirm_target` in the API).
-- Sifter lists everything it will move before it starts, so trashing
+- Siftar lists everything it will move before it starts, so trashing
   originals can't shift what comes next.
 - It pauses after `rails.destructive_cap` originals in one run, so you can
   look before it goes on.
@@ -93,10 +93,10 @@ outright, and Immich keeps trashed items for a while (30 days by default).
 ## Command line
 
 ```sh
-sifter transfer plan  --from main --to backup --album <album id> [--into "Holiday"] [--move]
-sifter transfer apply --from main --to backup --album <album id> [--into "Holiday"]
-sifter transfer apply --from main --to backup --album <album id> --move --confirm-target backup
-sifter transfer undo  <job id> --to backup [--live]
+siftar transfer plan  --from main --to backup --album <album id> [--into "Holiday"] [--move]
+siftar transfer apply --from main --to backup --album <album id> [--into "Holiday"]
+siftar transfer apply --from main --to backup --album <album id> --move --confirm-target backup
+siftar transfer undo  <job id> --to backup [--live]
 ```
 
 ## Privacy

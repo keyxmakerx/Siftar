@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-SRC = Path(__file__).parent.parent / "src" / "sifter"
+SRC = Path(__file__).parent.parent / "src" / "siftar"
 FILES = sorted(SRC.rglob("*.py"))
 
 
