@@ -66,4 +66,7 @@ probe is treated as a bad asset, not an outage.
 | `tagging.vocab`, `tagging.plan` | The operator's mapping, and scores to tag paths |
 | `tagging.registry`, `tagging.writer` | Tag ids, and diffing a plan against the ledger |
 | `tagging.job`, `tagging.undo` | The tag job (dry run, shift check, rails) and undo |
+| `scoring.imaging`, `scoring.labels` | Safe in-memory decoding, input tensors, labels files |
+| `scoring.scorer`, `scoring.job` | Run a tagging model; the score job |
+| `scoring.selftest` | A model's self-test before it can be switched on |
 | `testing.mock_immich` | In-memory Immich with fault injection and a privacy canary |

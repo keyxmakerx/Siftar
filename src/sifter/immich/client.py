@@ -156,13 +156,25 @@ class ImmichClient:
 
     # -- core request path ------------------------------------------------
 
-    def _request(self, method: str, path: str, *, asset_scoped: bool, json: Any = None) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        asset_scoped: bool,
+        json: Any = None,
+        params: dict[str, str] | None = None,
+        raw: bool = False,
+    ) -> Any:
         if not self.breaker.allow():
             raise BusyError()
         try:
-            resp = self._http.request(method, path, json=json)
+            resp = self._http.request(method, path, json=json, params=params)
             resp.raise_for_status()
-            body = resp.json() if resp.content else None
+            if raw:
+                body = resp.content
+            else:
+                body = resp.json() if resp.content else None
         except Exception as exc:  # noqa: BLE001 - every error is classified below
             fault, code = classify(exc, asset_scoped=asset_scoped)
             if fault is FaultClass.SERVICE:
@@ -211,6 +223,19 @@ class ImmichClient:
     def asset(self, asset_id: str) -> AssetRef:
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
         return self._parse(AssetRef, body, asset_scoped=True)
+
+    def preview(self, asset_id: str, *, max_bytes: int = 32 * 1024 * 1024) -> bytes:
+        """The asset's preview image as bytes. Kept in memory only, never logged."""
+        data = self._request(
+            "GET",
+            f"/assets/{_uuid(asset_id)}/thumbnail",
+            asset_scoped=True,
+            params={"size": "preview"},
+            raw=True,
+        )
+        if not isinstance(data, bytes) or not data or len(data) > max_bytes:
+            raise AssetFault(ErrorCode.BAD_RESPONSE)
+        return data
 
     def asset_tags(self, asset_id: str) -> tuple[AssetRef, set[str]]:
         """The asset and the ids of the tags on it now (ids only, never names)."""

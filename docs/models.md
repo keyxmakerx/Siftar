@@ -38,7 +38,25 @@ A model version moves through `staged → verified → tested → active`. A ver
 that fails its self-test is `held`. Activating a version retires the previous
 one, which stays on disk, so `sifter models rollback <name>` is instant.
 
-The self-test on public images arrives with the inference backends.
+## Self-test
+
+`sifter models test name@version` must pass before a version can be switched
+on. It checks every file's fingerprint again, loads the model, and runs it on
+generated pictures (flat colours, a gradient, noise, very tall and very wide
+shapes): one score per label, all between 0 and 1, the same answer twice.
+
+You can add your own test pictures with `--images <folder>`. Use public,
+safe-for-work pictures only, never pictures from your library. Put an
+`expect.toml` next to them that lists labels each picture should get:
+
+```toml
+threshold = 0.35        # a label counts as found at this score
+min_hit_ratio = 0.8     # share of expected labels that must be found
+"beach.jpg" = ["beach", "sky"]
+"dog.png" = ["dog"]
+```
+
+The result is counts only. A pass marks the version `tested`; a fail holds it.
 
 ## Updates
 
@@ -65,4 +83,38 @@ path = "model.onnx"
 role = "model"                     # model, weights, projector, labels, config
 sha256 = "<filled in by lock>"
 bytes = 0                          # filled in by lock
+
+[[files]]
+path = "labels.csv"
+role = "labels"                    # one label per model output, in order
+
+# Image taggers: how a picture becomes the model's input.
+[input]
+size = 448                         # square side in pixels
+layout = "nhwc"                    # nhwc or nchw
+channels = "rgb"                   # rgb or bgr
+scale = 1.0                        # pixel values 0..255 are multiplied by this
+mean = [0.0, 0.0, 0.0]
+std = [1.0, 1.0, 1.0]
+resize = "pad"                     # pad (keep shape, pad to square), squash or crop
+pad = [255, 255, 255]
+activation = "none"                # none, sigmoid or softmax
+
+# How the labels file is read.
+[labels]
+name = "name"                      # column (csv) or key (json) with the label
+category = "category"              # optional: column with the label's category
+category_names = { "0" = "general", "4" = "character" }
 ```
+
+## Scoring
+
+`sifter score --instance main --model <name>` fetches each photo's preview
+from Immich, decodes it in memory, scores it with the model's active version
+and stores the scores in the local database. It writes nothing to Immich and
+never saves the picture. Photos already scored by that version are skipped,
+so it can be stopped and resumed. Then `sifter tag plan` and `sifter tag
+apply` turn the scores into tags (see [tagging.md](tagging.md)).
+
+The backend is `[accel] backend`; with `auto`, the pick saved by
+`sifter accel bench --save` is used, otherwise the CPU.

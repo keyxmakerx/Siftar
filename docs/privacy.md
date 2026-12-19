@@ -10,6 +10,13 @@ Content, thumbnails, file names, paths, captions, descriptions, EXIF and
 per-asset results (which tags an asset got). Models run offline. Only the
 model fetcher has internet access, and only to Hugging Face.
 
+## Previews
+
+To score a photo, Sifter asks Immich for its preview, decodes it in memory,
+runs the model and drops it. Pictures are never written to disk, and their
+metadata (EXIF, comments) is never read. Only the model's label scores are
+kept, in the local database.
+
 ## What logs, metrics and reports may hold
 
 - Counts, ratios, durations and sizes.

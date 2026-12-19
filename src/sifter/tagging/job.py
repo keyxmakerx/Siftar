@@ -75,6 +75,25 @@ def model_versions(conn: sqlite3.Connection, m: Mapping) -> dict[str, str]:
     return out
 
 
+def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
+    """Label categories from each model's labels file, for [[categories]] rules."""
+    from ..scoring.labels import load_labels
+
+    store = mstore.ModelStore(cfg.models.dir)
+    out: dict[str, dict[str, str]] = {}
+    for name, ver in versions.items():
+        try:
+            m = store.get_manifest(name, ver)
+            lf = m.labels_file()
+            if lf is None:
+                continue
+            _, cats = load_labels(store.final_dir(m) / lf.path, m.labels)
+        except (KeyError, OSError, ValueError, SifterError):
+            continue
+        out[name] = cats
+    return out
+
+
 def _recent_dry_run(
     conn: sqlite3.Connection, instance: str, rules_version: str, max_age_h: float
 ) -> bool:
@@ -206,6 +225,8 @@ def run_tag_job(
         conn, client, instance, job_id=job_id, live=live, budget=budget, report=runner.report
     )
     versions = model_versions(conn, mapping)
+    if categories is None and mapping.categories:
+        categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories)
     stop = SameTagStop(cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets)
     exempt = set(cfg.rails.same_tag_exempt)

@@ -76,6 +76,7 @@ class MockImmich:
     timeout: bool = False
     asset_status: dict[str, int] = field(default_factory=dict)
     tag_write_status: dict[str, int] = field(default_factory=dict)  # asset id -> status
+    previews: dict[str, bytes] = field(default_factory=dict)  # override generated previews
     next_statuses: list[int] = field(default_factory=list)
     garbage_search: bool = False
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
@@ -105,6 +106,23 @@ class MockImmich:
 
     def asset_ids(self) -> list[str]:
         return [a["id"] for a in self.assets]
+
+    def preview_bytes(self, asset_id: str) -> bytes:
+        """A generated picture (flat colour blocks), with the canary in its metadata."""
+        if asset_id in self.previews:
+            return self.previews[asset_id]
+        import io
+
+        from PIL import Image
+
+        i = self.asset_ids().index(asset_id)
+        img = Image.new("RGB", (320, 240), ((i * 40) % 256, (i * 90) % 256, (i * 150) % 256))
+        img.paste((255 - (i * 40) % 256, 128, 64), (0, 0, 160, 120))
+        buf = io.BytesIO()
+        exif = Image.Exif()
+        exif[0x010E] = CANARY  # ImageDescription
+        img.save(buf, "JPEG", quality=85, exif=exif, comment=CANARY.encode())
+        return buf.getvalue()
 
     def tag_values(self, asset_id: str) -> set[str]:
         """Full tag paths on an asset (test helper; tests never log these)."""
@@ -236,6 +254,16 @@ class MockImmich:
         m = re.fullmatch(r"/api/tags/([0-9a-f-]{36})/assets", path)
         if method == "DELETE" and m:
             return self._untag(m.group(1), json.loads(request.content or b"{}"))
+        m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})/thumbnail", path)
+        if method == "GET" and m:
+            aid = m.group(1)
+            if aid in self.asset_status:
+                return self._err(self.asset_status[aid])
+            if aid not in self._by_id:
+                return self._err(404)
+            return httpx.Response(
+                200, content=self.preview_bytes(aid), headers={"content-type": "image/jpeg"}
+            )
         m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})", path)
         if method == "GET" and m:
             aid = m.group(1)

@@ -22,6 +22,21 @@ Example::
     role = "model"
     sha256 = "..."      # filled in by `sifter models lock`
     bytes = 12345
+
+    [[files]]
+    path = "labels.csv"
+    role = "labels"
+
+    [input]             # how pictures are prepared (image taggers)
+    size = 448
+    layout = "nhwc"
+    channels = "bgr"
+    activation = "none"
+
+    [labels]            # how the labels file is read
+    name = "name"
+    category = "category"
+    category_names = { "0" = "general", "4" = "character" }
 """
 
 from __future__ import annotations
@@ -119,6 +134,60 @@ class ModelFile(_Strict):
         return self
 
 
+class Layout(enum.StrEnum):
+    NCHW = "nchw"
+    NHWC = "nhwc"
+
+
+class Resize(enum.StrEnum):
+    PAD = "pad"  # keep the aspect ratio, pad to a square
+    SQUASH = "squash"  # stretch to the square
+    CROP = "crop"  # keep the aspect ratio, cut the centre square
+
+
+class Activation(enum.StrEnum):
+    NONE = "none"  # the model already outputs 0..1
+    SIGMOID = "sigmoid"
+    SOFTMAX = "softmax"
+
+
+class InputSpec(_Strict):
+    """How to turn a picture into the model's input tensor."""
+
+    size: int = Field(448, ge=16, le=2048)
+    layout: Layout = Layout.NHWC
+    channels: Annotated[str, StringConstraints(pattern=r"^(rgb|bgr)$")] = "rgb"
+    scale: float = Field(1.0, gt=0)  # pixel values 0..255 are multiplied by this
+    mean: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    std: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    resize: Resize = Resize.PAD
+    pad: tuple[int, int, int] = (255, 255, 255)
+    activation: Activation = Activation.NONE
+
+    @model_validator(mode="after")
+    def _std_nonzero(self) -> InputSpec:
+        if any(v == 0 for v in self.std):
+            raise ManifestError("std must not be zero")
+        return self
+
+
+class LabelsSpec(_Strict):
+    """How to read the labels file. One label per model output, in order.
+
+    ``csv``: a header row, then one row per label; ``name`` and (optionally)
+    ``category`` name the columns. ``category_names`` turns raw category codes
+    into names, for example ``{"0" = "general", "4" = "character"}``.
+    ``txt``: one label per line. ``json``: a list of names, or of
+    ``{"name": ..., "category": ...}`` objects.
+    """
+
+    name: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] = "name"
+    category: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] | None = None
+    category_names: dict[str, Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,32}$")]] = (
+        Field(default_factory=dict)
+    )
+
+
 class Manifest(_Strict):
     name: ModelName
     version: Version
@@ -130,6 +199,8 @@ class Manifest(_Strict):
     files: list[ModelFile] = Field(min_length=1, max_length=32)
     max_total_bytes: int = Field(20 * 1024**3, ge=1)
     min_ram_mb: int | None = Field(None, ge=1)
+    input: InputSpec | None = None
+    labels: LabelsSpec | None = None
 
     @model_validator(mode="after")
     def _check_files(self) -> Manifest:
@@ -141,6 +212,9 @@ class Manifest(_Strict):
             raise ManifestError("model file does not match the declared format")
         if self.format is Format.ONNX and any(f.role is FileRole.PROJECTOR for f in self.files):
             raise ManifestError("projector files are for GGUF models")
+        has_labels = any(f.role is FileRole.LABELS for f in self.files)
+        if self.labels is not None and not has_labels:
+            raise ManifestError("a labels spec needs a labels file")
         paths = [f.path for f in self.files]
         if len(paths) != len(set(paths)):
             raise ManifestError("duplicate file paths")
@@ -160,6 +234,9 @@ class Manifest(_Strict):
     def model_file(self) -> ModelFile:
         return next(f for f in self.files if f.role is FileRole.MODEL)
 
+    def labels_file(self) -> ModelFile | None:
+        return next((f for f in self.files if f.role is FileRole.LABELS), None)
+
 
 def load_manifest(path: Path) -> Manifest:
     with path.open("rb") as fh:
@@ -175,6 +252,14 @@ def dump_manifest(m: Manifest) -> str:
             return "true" if v else "false"
         if isinstance(v, int):
             return str(v)
+        if isinstance(v, float):
+            return repr(v)
+        if isinstance(v, tuple | list):
+            return "[" + ", ".join(q(x) for x in v) + "]"
+        if isinstance(v, dict):
+            return "{ " + ", ".join(f"{q(k)} = {q(x)}" for k, x in sorted(v.items())) + " }"
+        if isinstance(v, enum.Enum):
+            v = v.value
         s = str(v)
         if any(c in s for c in '"\\\n\r'):
             raise ManifestError("value cannot be written safely")
@@ -204,4 +289,11 @@ def dump_manifest(m: Manifest) -> str:
             out.append(f"sha256 = {q(f.sha256)}")
         if f.bytes:
             out.append(f"bytes = {q(f.bytes)}")
+    for section, spec in (("input", m.input), ("labels", m.labels)):
+        if spec is None:
+            continue
+        out += ["", f"[{section}]"]
+        for k, v in spec.model_dump().items():
+            if v is not None and v != {}:
+                out.append(f"{k} = {q(v)}")
     return "\n".join(out) + "\n"

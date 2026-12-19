@@ -32,6 +32,7 @@ class JobKind(enum.StrEnum):
     REORGANIZE = "reorganize"
     TRANSFER = "transfer"
     UNDO = "undo"
+    SCORE = "score"
 
 
 class JobMode(enum.StrEnum):

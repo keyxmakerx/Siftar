@@ -210,6 +210,20 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         _out({"models": rows})
         return 0
     name, version = _split_key(args.key) if sub != "rollback" else (args.key, "")
+    if sub == "test":
+        from .scoring.scorer import Scorer, pick_backend
+        from .scoring.selftest import run_self_test
+
+        m = store.get_manifest(name, version)
+        try:
+            sc = Scorer(
+                store, m, backend=pick_backend(conn, cfg, name), threads=cfg.accel.cpu_threads
+            )
+        except SifterError:
+            sc = None
+        res = run_self_test(conn, store, m, images=args.images, scorer=sc)
+        _out({"tested": m.key, **res})
+        return 0 if res["passed"] else 2
     if sub == "activate":
         mstore.activate(conn, name, version)
     elif sub == "hold":
@@ -219,6 +233,16 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         return 0
     _out({sub: f"{name}@{version}"})
     return 0
+
+
+def cmd_score(cfg: Config, args: argparse.Namespace) -> int:
+    from .scoring.job import run_score_job
+
+    conn = _open(cfg)
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        job_id, result = run_score_job(conn, cfg, inst.name, client, args.model, job_id=args.resume)
+    return _job_out(job_id, result)
 
 
 def cmd_accel(cfg: Config, args: argparse.Namespace) -> int:
@@ -296,6 +320,11 @@ def build_parser() -> argparse.ArgumentParser:
     for verb in ("activate", "hold"):
         x = msub.add_parser(verb)
         x.add_argument("key", help="name@version")
+    mt = msub.add_parser("test", help="self-test a verified model (generated pictures)")
+    mt.add_argument("key", help="name@version")
+    mt.add_argument(
+        "--images", type=Path, default=None, help="folder of public test pictures with expect.toml"
+    )
     mr = msub.add_parser("rollback", help="switch back to the previous version")
     mr.add_argument("key", help="model name")
     sa = sub.add_parser("accel", help="hardware probe and speed test")
@@ -306,6 +335,10 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--runs", type=int, default=5)
     ab.add_argument("--backends", default=None, help="e.g. cpu,vulkan,rocm")
     ab.add_argument("--save", action="store_true", help="remember the pick for this model")
+    sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
+    sc.add_argument("--instance", required=True)
+    sc.add_argument("--model", required=True, help="model name; its active version is used")
+    sc.add_argument("--resume", type=int, default=None, help="job id to resume")
     st = sub.add_parser("tag", help="plan, write and undo tags")
     tsub = st.add_subparsers(dest="tag_command", required=True)
     tc = tsub.add_parser("check-mapping", help="validate the mapping file (counts only)")
@@ -337,6 +370,7 @@ _COMMANDS = {
     "models": cmd_models,
     "accel": cmd_accel,
     "tag": cmd_tag,
+    "score": cmd_score,
 }
 
 
