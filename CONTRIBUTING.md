@@ -5,7 +5,7 @@ Thanks for helping. Three rules matter more than any other:
 1. **Public, safe-for-work test data only.** Never add real library data,
    screenshots or model outputs from a real library to issues, tests or PRs.
 2. **No content in output.** Logs, metrics, reports and errors hold counts,
-   codes and opaque ids only. Use `sifter.safelog`; the canary tests will
+   codes and opaque ids only. Use `siftar.safelog`; the canary tests will
    catch you otherwise.
 3. **Every write is reversible and capped.** New write paths go through the
    ledger and the safety rails, with a dry run first.
@@ -16,7 +16,7 @@ Thanks for helping. Three rules matter more than any other:
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 ruff check . && ruff format --check .
-SIFTER_LOG_STRICT=1 pytest
+SIFTAR_LOG_STRICT=1 pytest
 ```
 
 Runtime dependencies are pinned with hashes, one lock per image, in
@@ -30,5 +30,5 @@ uv pip compile cpu.in --generate-hashes --python-version 3.12 \
 
 ## Schema changes
 
-Append a migration to `src/sifter/db/schema.py`. Never edit one that has
+Append a migration to `src/siftar/db/schema.py`. Never edit one that has
 shipped, and never add a column for a file name, path or caption.

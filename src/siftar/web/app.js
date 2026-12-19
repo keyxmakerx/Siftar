@@ -1,0 +1,1468 @@
+/* Siftar's web page. Plain JavaScript, no build step, nothing loaded from
+ * other sites. Every value from the API is put on the page as text
+ * (textContent), never as HTML. Errors are shown in fixed words: server
+ * text is never echoed. The page shows counts, states and ids only. */
+"use strict";
+
+(() => {
+  const KEY = "siftar.key";        // sessionStorage: gone when the tab closes
+  const THEME = "siftar.theme";    // localStorage: "light", "dark" or unset
+  const INST = "siftar.instance";  // localStorage: the chosen instance id
+  const POLL_MS = 5000;
+
+  // ---------------------------------------------------------------- helpers
+
+  const SVG = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    sieve: "M3 8h18l-3 9a3 3 0 0 1-3 2H9a3 3 0 0 1-3-2z M8 12h.01 M12 12h.01 M16 12h.01 M10 15h.01 M14 15h.01 M7 4l2 2 M12 3v3 M17 4l-2 2",
+    home: "M3 11l9-7 9 7 M5 10v10h14V10 M10 20v-6h4v6",
+    list: "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
+    flask: "M9 3h6 M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3 M7 15h10",
+    undo: "M3 7v5h5 M3.5 12A9 9 0 1 0 6 5.3L3 8",
+    sliders: "M4 6h10 M18 6h2 M4 12h4 M12 12h8 M4 18h12 M20 18h0 M16 4v4 M10 10v4 M18 16v4",
+    swap: "M7 4L3 8l4 4 M3 8h14 M17 12l4 4-4 4 M21 16H7",
+    chip: "M9 3v2 M15 3v2 M9 19v2 M15 19v2 M3 9h2 M3 15h2 M19 9h2 M19 15h2 M6 5h12v14H6z M9 9h6v6H9z",
+    gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M21 21l-4.3-4.3",
+    sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 1v2 M12 21v2 M4.2 4.2l1.4 1.4 M18.4 18.4l1.4 1.4 M1 12h2 M21 12h2 M4.2 19.8l1.4-1.4 M18.4 5.6l1.4-1.4",
+    moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+    menu: "M3 6h18 M3 12h18 M3 18h18",
+    pause: "M8 5v14 M16 5v14",
+    play: "M7 4l13 8-13 8z",
+    stop: "M6 6h12v12H6z",
+    out: "M14 3h7v7 M10 14L21 3 M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5",
+    check: "M20 6L9 17l-5-5",
+    alert: "M12 9v4 M12 17h.01 M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+    shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+    plus: "M12 5v14 M5 12h14",
+    refresh: "M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5",
+  };
+
+  function icon(name) {
+    const s = document.createElementNS(SVG, "svg");
+    s.setAttribute("class", "i");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    for (const d of ICONS[name].split(" M")) {
+      const p = document.createElementNS(SVG, "path");
+      p.setAttribute("d", d.startsWith("M") ? d : "M" + d);
+      s.appendChild(p);
+    }
+    return s;
+  }
+
+  // h("tag.class1.class2", {attrs}, ...children). Strings become text nodes.
+  function h(sel, attrs, ...kids) {
+    const [tag, ...cls] = sel.split(".");
+    const el = document.createElement(tag || "div");
+    if (cls.length) el.className = cls.join(" ");
+    if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) {
+      kids.unshift(attrs);
+      attrs = null;
+    }
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "text") el.textContent = v;
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+    add(el, kids);
+    return el;
+  }
+
+  function add(el, kids) {
+    for (const k of kids.flat(Infinity)) {
+      if (k === null || k === undefined || k === false) continue;
+      el.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+    }
+    return el;
+  }
+
+  const fmt = new Intl.NumberFormat();
+  const num = (n) => fmt.format(Number(n) || 0);
+  const nb = (n) => h("b.n", num(n));
+
+  function when(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const s = Math.round((Date.now() - d.getTime()) / 1000);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  }
+
+  function words(code) {
+    return String(code).replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
+  }
+
+  // ------------------------------------------------------------ plain words
+
+  const KINDS = {
+    inventory: "Check library",
+    tag: "Tag photos",
+    reorganize: "Apply rules",
+    transfer: "Copy to another server",
+    undo: "Undo",
+    score: "Test a model",
+    model_switch: "Switch model version",
+  };
+  const kindName = (k) => KINDS[k] || words(k);
+
+  const REASONS = {
+    kill_switch: "Siftar is paused",
+    run_cap: "Reached the limit for one run",
+    same_tag: "Runaway-tag check stopped it",
+    shift: "Too many existing tags would change",
+    breaker: "Immich stopped answering",
+    waiting_for_key: "Waiting for an Immich key",
+    identity_changed: "The Immich server looks different",
+    operator: "Stopped by you",
+    siftar_fault: "Siftar hit a problem",
+    confirm_large: "Touches a large part of the library",
+    rules_changed: "Rules or tags changed since the dry run",
+    target_space: "The target server is nearly full",
+    parked_items: "Items set aside after retries",
+    destructive_cap: "Reached the limit for removals in one run",
+    trash_off: "Trash rules are turned off in Siftar's settings",
+  };
+  const reasonName = (r) => REASONS[r] || words(r);
+
+  const COUNTS = {
+    assets_changed: "Items to change",
+    assets_unchanged: "Items unchanged",
+    assets_ok: "Items done",
+    assets_failed: "Failed, will retry",
+    assets_parked: "Set aside",
+    assets_safety_skipped: "Dropped by child-safety filter",
+    assets_scored: "Items scored",
+    tags_added: "Tags added",
+    tags_removed: "Tags removed",
+    tags_created: "Tags created",
+    tags_kept: "Tags kept",
+    tags_already_present: "Tags already there",
+    tags_blocked_safety: "Tags blocked by safety filter",
+    tags_dropped_by_limit: "Tags over the per-group limit",
+    tags_gone_already: "Tags already gone",
+    fields_set: "Details set",
+    fields_restored: "Details put back",
+    fields_user_changed: "Left alone: you changed them",
+    albums_created: "Albums created",
+    album_adds: "Added to albums",
+    album_removes: "Taken out of albums",
+    rule_conflicts: "Rule overlaps (higher rule wins)",
+    picked: "Items picked",
+    already_there: "Already on the target",
+    to_copy: "Items to copy",
+    megabytes_to_copy: "Size to copy (MB)",
+    copied: "Items copied",
+    megabytes_copied: "Copied (MB)",
+    target_free_megabytes: "Free on the target (MB)",
+    locked_skipped: "Locked items left out",
+    hidden_skipped: "Hidden items left out",
+    too_large_skipped: "Too large, left out",
+    motion_parts_not_carried: "Live photo motion not copied",
+    in_target_trash: "In the target's trash, left alone",
+    details_carried: "Details carried over",
+    done_before: "Done in an earlier run",
+    tags_not_on_source: "Tags missing on the source",
+    other_types_skipped: "Other kinds left out",
+    copies_trashed: "Copies moved to the trash",
+    to_move: "Originals to move to the trash",
+    moved: "Originals moved to the trash",
+    kept_on_source_motion: "Live photo parts kept on the source",
+    kept_on_source_unchecked: "Kept on the source: copy didn't check out",
+    originals_restored: "Taken out of the trash",
+    to_trash: "Items to move to the trash",
+    trashed: "Moved to the trash",
+    trash_skipped_favorite: "Favourites kept out of the trash",
+    already_in_trash: "Already in the trash",
+    stacks_to_make: "Stacks to make",
+    items_to_stack: "Items to stack",
+    stacks_made: "Stacks made",
+    items_stacked: "Items stacked",
+    stack_already_stacked: "Already in a stack, left alone",
+    stacks_skipped: "Bursts too small after checks",
+    stack_no_date: "No date taken, not stacked",
+    stacks_taken_apart: "Stacks taken apart",
+    stacks_changed_by_you: "Stacks you changed, left alone",
+  };
+  const countName = (k) => COUNTS[k] || words(k);
+
+  const ACTIONS = {
+    "tag.add": "tags added",
+    "tag.remove": "tags removed",
+    "tag.create": "tags created",
+    "album.add": "added to albums",
+    "album.remove": "removed from albums",
+    "album.create": "albums created",
+    "asset.update": "details changed",
+    "asset.upload": "copies made",
+    "asset.trash": "moved to the trash",
+    "asset.retire": "moved to the trash",
+    "stack.create": "stacks made",
+    "stack.delete": "stacks taken apart",
+    "asset.restore": "taken out of the trash",
+    "model.switch": "model version switched",
+  };
+
+  // Errors in fixed words only. Unknown codes get a generic line.
+  const ERRORS = {
+    unauthorised: "That key didn't work.",
+    not_found: "That isn't there any more.",
+    invalid: "Some of the choices aren't valid.",
+    model_required: "Pick a model to test.",
+    mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
+    rules_missing: "There is no rules file yet.",
+    rules_invalid: "The rules file has a mistake in it. Run siftar rules check on the server to see where.",
+    not_a_finished_dry_run: "Only a finished dry run can be written for real.",
+    cannot_undo: "Only a finished live job can be undone.",
+    not_paused: "That job isn't paused.",
+    not_stoppable: "That job can't be stopped now.",
+    roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
+    confirm_target: "The server name you typed doesn't match. Nothing was moved.",
+    network: "Couldn't reach Siftar. Check that it is running.",
+    not_ready: "That version isn't ready to switch on. It may have been tested again since.",
+    same_version: "That version is already in use.",
+    paused: "Siftar is paused. Resume it first, then switch.",
+    busy: "A scoring or tagging job is running. Switch when it has finished.",
+    dry_run_first: "Look at what would change first, then switch.",
+    changed_since: "The model was switched since then, so this can't be put back.",
+    nothing_to_undo: "There is nothing to switch back.",
+    fetcher_unreachable: "Siftar's downloader can't be reached. Check that the fetcher is running and can see the requests folder.",
+  };
+
+  class ApiError extends Error {
+    constructor(code, status) {
+      super(code);
+      this.code = code;
+      this.status = status;
+    }
+    get plain() {
+      return ERRORS[this.code] || `Something went wrong (code ${this.status || "?"}).`;
+    }
+  }
+
+  // ------------------------------------------------------------------- API
+
+  async function api(path, body) {
+    const opts = { headers: { Authorization: `Bearer ${sessionStorage.getItem(KEY) || ""}` } };
+    if (body !== undefined) {
+      opts.method = "POST";
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    let r;
+    try {
+      r = await fetch(`api/${path}`, opts);
+    } catch {
+      throw new ApiError("network", 0);
+    }
+    let data = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (r.status === 401) {
+      sessionStorage.removeItem(KEY);
+      showLogin(true);
+      throw new ApiError("unauthorised", 401);
+    }
+    if (!r.ok) {
+      const code = data && typeof data.error === "string" && ERRORS[data.error] ? data.error : "";
+      throw new ApiError(code, r.status);
+    }
+    return data;
+  }
+
+  // ----------------------------------------------------------------- theme
+
+  function applyTheme() {
+    const t = localStorage.getItem(THEME);
+    const dark = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.classList.toggle("dark", dark);
+    const b = document.getElementById("theme-btn");
+    if (b) {
+      b.replaceChildren(icon(dark ? "sun" : "moon"));
+      b.setAttribute("aria-label", dark ? "Use light theme" : "Use dark theme");
+    }
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+  // ------------------------------------------------------------- components
+
+  function btn(label, opts = {}) {
+    const cls = opts.kind ? `button.btn.${opts.kind}` : "button.btn";
+    return h(cls, { type: "button", onclick: opts.onclick, disabled: opts.disabled, title: opts.title },
+      opts.icon ? icon(opts.icon) : null, label);
+  }
+
+  function linkBtn(label, href, kind) {
+    return h(kind ? `a.btn.${kind}` : "a.btn", { href }, label);
+  }
+
+  function pill(text, kind) {
+    return h(kind ? `span.pill.${kind}` : "span.pill", text);
+  }
+
+  function modePill(mode) {
+    return mode === "live" ? pill("Live", "p") : pill("Dry run");
+  }
+
+  function statePill(state, reason) {
+    switch (state) {
+      case "pending": return pill("Queued");
+      case "running": return pill("Running", "p");
+      case "paused": return reason === "operator" ? pill("Stopped") : pill("Paused for you", "warn");
+      case "done": return pill("Done", "ok");
+      case "failed": return reason === "operator" ? pill("Stopped") : pill("Failed", "err");
+      default: return pill(words(state));
+    }
+  }
+
+  function card(title, ...kids) {
+    return h("section.card", title ? h("h2", title) : null, ...kids);
+  }
+
+  function stat(label, value, sub) {
+    return h("div.card.stat", h("i", label), h("b", num(value)), sub ? h("span.note", sub) : null);
+  }
+
+  function bar(done, total) {
+    const inner = h("div");
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    inner.style.width = `${pct}%`;
+    return h("div.bar", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct }, inner);
+  }
+
+  function countRow(counts, keys) {
+    const row = h("div.counts.n");
+    const list = keys || Object.keys(counts).filter((k) => typeof counts[k] === "number");
+    for (const k of list) {
+      if (counts[k] === undefined) continue;
+      add(row, [h("span", countName(k), nb(counts[k]))]);
+    }
+    return row;
+  }
+
+  function checkLine(state, lead, detail) {
+    const bad = state === "tripped" || state === "err";
+    const warn = state === "warn";
+    const ic = icon(bad || warn ? "alert" : "check");
+    ic.classList.add(bad ? "err" : warn ? "warn" : "ok");
+    return h("div.check", ic, h("div", h("b", lead), detail ? h("div.note", detail) : null));
+  }
+
+  function errorLine(err, retry) {
+    const msg = err instanceof ApiError ? err.plain : "Something went wrong on this page.";
+    return h("div.error", { role: "alert" }, icon("alert"), h("span", msg),
+      retry ? btn("Try again", { kind: "g", onclick: retry }) : null);
+  }
+
+  function skeleton(n = 3) {
+    return Array.from({ length: n }, () => h("div.skel", { "aria-hidden": "true" }));
+  }
+
+  // A confirm dialog. Resolves true when the main button is pressed.
+  // With typeToConfirm, the main button stays off until that exact text is typed.
+  function confirmDialog({ title, body, ok, danger, extra, typeToConfirm }) {
+    return new Promise((resolve) => {
+      const d = h("dialog", { "aria-labelledby": "dlg-t" });
+      const done = (v) => { d.close(); d.remove(); resolve(v); };
+      const main = btn(ok, { kind: danger ? "x" : undefined, onclick: () => done(true) });
+      let typed = null;
+      if (typeToConfirm) {
+        main.disabled = true;
+        typed = h("input.in", { id: "dlg-typed", type: "text", autocomplete: "off", spellcheck: "false" });
+        typed.addEventListener("input", () => { main.disabled = typed.value.trim() !== typeToConfirm; });
+      }
+      add(d, [
+        h("h2", { id: "dlg-t" }, title),
+        ...[].concat(body).map((p) => (p instanceof Node ? p : h("p.say", p))),
+        extra || null,
+        typed ? h("label.f", { for: "dlg-typed" }, `Type ${typeToConfirm} to confirm`, typed) : null,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => done(false) }), main),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(false); });
+      document.body.appendChild(d);
+      d.showModal();
+      if (typed) typed.focus();
+    });
+  }
+
+  // Run an action from a button: busy while it runs, a plain error after it.
+  async function act(button, slot, fn) {
+    button.disabled = true;
+    slot.replaceChildren();
+    try {
+      await fn();
+    } catch (e) {
+      slot.replaceChildren(errorLine(e));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ state
+
+  const S = { status: null, q: "", timer: null, route: "" };
+
+  function instanceId() {
+    const ids = (S.status?.instances || []).map((i) => i.id);
+    const saved = localStorage.getItem(INST);
+    return ids.includes(saved) ? saved : ids[0] || "";
+  }
+
+  // ----------------------------------------------------------------- shell
+
+  const NAV = [
+    ["overview", "Overview", "home"],
+    ["jobs", "Jobs", "list"],
+    ["dry-runs", "Dry runs", "flask"],
+    ["history", "History and undo", "undo"],
+    "Library",
+    ["rules", "Rules", "sliders"],
+    ["transfers", "Transfers", "swap"],
+    "System",
+    ["models", "Models", "chip"],
+    ["settings", "Settings", "gear"],
+  ];
+
+  let mainEl, sideEl, stripEl, safeEl, instEl;
+
+  function buildShell() {
+    const app = document.getElementById("app");
+    const search = h("input", {
+      type: "search", placeholder: "Search jobs, rules and history", "aria-label": "Search",
+      oninput: (e) => { S.q = e.target.value.trim().toLowerCase(); render(false); },
+      onkeydown: (e) => {
+        if (e.key !== "Enter") return;
+        const n = Number(S.q.replace(/^#/, ""));
+        if (Number.isInteger(n) && n > 0) location.hash = `#/plan/${n}`;
+        else if (!["jobs", "dry-runs", "history", "rules"].includes(page())) location.hash = "#/jobs";
+      },
+    });
+    instEl = h("select", {
+      "aria-label": "Immich server",
+      onchange: (e) => { localStorage.setItem(INST, e.target.value); paintShell(); render(true); },
+    });
+    const instWrap = h("label.inst", { id: "inst" }, h("span.dot", { id: "inst-dot" }), instEl);
+    sideEl = h("nav.side", { "aria-label": "Sections" });
+    for (const item of NAV) {
+      if (typeof item === "string") add(sideEl, [h("small", item)]);
+      else add(sideEl, [h("a", { href: `#/${item[0]}`, "data-p": item[0] }, icon(item[2]), item[1])]);
+    }
+    safeEl = h("div.safe", { "aria-label": "Safety" });
+    add(sideEl, [safeEl]);
+    sideEl.addEventListener("click", (e) => { if (e.target.closest("a")) sideEl.classList.remove("open"); });
+    stripEl = h("div.strip", { hidden: true, role: "status" });
+    mainEl = h("main", { id: "main", tabindex: "-1" });
+    app.replaceChildren(
+      h("header.top",
+        h("button.icon-btn.menu-btn", {
+          type: "button", "aria-label": "Menu",
+          onclick: () => sideEl.classList.toggle("open"),
+        }, icon("menu")),
+        h("a.logo", { href: "#/overview" }, icon("sieve"), "Siftar"),
+        h("label.search", icon("search"), search),
+        h("div.end",
+          instWrap,
+          h("button.icon-btn", { id: "theme-btn", type: "button", onclick: () => {
+            const dark = document.documentElement.classList.contains("dark");
+            localStorage.setItem(THEME, dark ? "light" : "dark");
+            applyTheme();
+          } }),
+          h("a.btn.o", { id: "immich-btn", target: "_blank", rel: "noopener noreferrer", href: "#" },
+            h("span.lbl", "Open Immich"), icon("out")))),
+      stripEl,
+      h("div.body", sideEl, mainEl));
+    applyTheme();
+  }
+
+  function paintShell() {
+    const st = S.status;
+    if (!st) return;
+    const cur = instanceId();
+    instEl.replaceChildren(...st.instances.map((i) =>
+      h("option", { value: i.id, selected: i.id === cur }, i.id)));
+    document.getElementById("inst").hidden = st.instances.length === 0;
+    const inst = st.instances.find((i) => i.id === cur);
+    const dotEl = document.getElementById("inst-dot");
+    dotEl.className = inst && inst.pinned ? "dot" : "dot muted";
+    dotEl.title = inst && inst.pinned ? "Connected and checked" : "Not checked yet";
+    const ib = document.getElementById("immich-btn");
+    ib.hidden = !(inst && inst.url);
+    if (inst && inst.url) ib.href = inst.url;
+
+    for (const a of sideEl.querySelectorAll("a[data-p]")) {
+      const on = a.dataset.p === page() || (page() === "plan" && a.dataset.p === "dry-runs");
+      a.classList.toggle("cur", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    }
+
+    const slot = h("div");
+    const toggle = st.paused_by_you
+      ? btn("Resume", { kind: "o", icon: "play", onclick: (e) => act(e.currentTarget, slot, async () => { await api("resume", {}); await refresh(); }) })
+      : btn("Pause everything", { kind: "x", icon: "pause", disabled: st.paused, onclick: (e) => act(e.currentTarget, slot, async () => { await api("pause", {}); await refresh(); }) });
+    const state = st.paused_by_you ? "Paused by you" : st.paused ? "Paused: safety switch" : "All clear";
+    const dot = h(st.paused ? "span.dot.warn" : "span.dot");
+    safeEl.replaceChildren(
+      h("b", dot, state),
+      h("span", `Up to ${num(st.write_cap_per_minute)} writes a minute, ${num(st.write_cap_per_run)} a run`),
+      toggle, slot);
+
+    if (st.paused) {
+      stripEl.hidden = false;
+      stripEl.replaceChildren(icon("pause"),
+        h("span", st.paused_by_you
+          ? "Siftar is paused by you. Nothing will be written."
+          : "Siftar is paused by a safety switch outside this page (a PAUSE file or setting)."),
+        st.paused_by_you ? btn("Resume", { kind: "g", onclick: (e) => act(e.currentTarget, h("div"), async () => { await api("resume", {}); await refresh(); }) }) : null);
+    } else {
+      stripEl.hidden = true;
+      stripEl.replaceChildren();
+    }
+  }
+
+  async function refresh() {
+    S.status = await api("status");
+    paintShell();
+    render(false);
+  }
+
+  // ------------------------------------------------------------------ login
+
+  function showLogin(expired) {
+    stopPolling();
+    const app = document.getElementById("app");
+    const input = h("input.in", {
+      type: "password", id: "key", autocomplete: "current-password", required: true,
+      "aria-describedby": "key-note",
+    });
+    const slot = h("div");
+    const submit = h("button.btn", { type: "submit" }, "Sign in");
+    const form = h("form.login", {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        sessionStorage.setItem(KEY, input.value);
+        submit.disabled = true;
+        slot.replaceChildren();
+        try {
+          S.status = await api("status");
+          start();
+        } catch (err) {
+          // A wrong key re-draws this form with a note; anything else shows here.
+          if (!(err instanceof ApiError && err.code === "unauthorised")) slot.replaceChildren(errorLine(err));
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+    h("div.logo", icon("sieve"), "Siftar"),
+    h("p.say", "Enter Siftar's admin key to continue."),
+    expired ? h("div.error", { role: "alert" }, icon("alert"), "That key didn't work, or it has changed.") : null,
+    h("label.f", { for: "key" }, "Admin key", input),
+    h("p.note", { id: "key-note" }, "It is in Siftar's secrets folder. This page keeps it only until you close the tab."),
+    submit, slot);
+    app.replaceChildren(form);
+    applyTheme();
+    input.focus();
+  }
+
+  // ---------------------------------------------------------------- routing
+
+  function page() {
+    return (location.hash.replace(/^#\/?/, "").split("/")[0]) || "overview";
+  }
+
+  function routeArgs() {
+    return location.hash.replace(/^#\/?/, "").split("/").slice(1);
+  }
+
+  const SCREENS = {};
+  let renderSeq = 0;
+
+  // full = true on navigation (shows skeletons); false for a quiet refresh.
+  async function render(full) {
+    if (!mainEl) return;
+    const p = SCREENS[page()] ? page() : "overview";
+    if (!full) {
+      // Don't pull the page out from under someone using it.
+      if (document.querySelector("dialog[open]")) return;
+      if (mainEl.contains(document.activeElement) && document.activeElement !== mainEl) return;
+    }
+    const seq = ++renderSeq;
+    if (full) mainEl.replaceChildren(...skeleton());
+    let out;
+    try {
+      out = await SCREENS[p](...routeArgs());
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "unauthorised") return;
+      out = [h("div.head", h("h1", "Couldn't load this page")), errorLine(e, () => render(true))];
+    }
+    if (seq !== renderSeq) return; // a newer render won
+    mainEl.replaceChildren(...[].concat(out));
+    if (full) mainEl.focus({ preventScroll: true });
+  }
+
+  function head(title, ...actions) {
+    return h("div.head", h("h1", title), actions.length ? h("div.end", ...actions) : null);
+  }
+
+  const matches = (...texts) => !S.q || texts.join(" ").toLowerCase().includes(S.q);
+
+  // --------------------------------------------------------- job card parts
+
+  function jobTitle(j) {
+    return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
+  }
+
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed", "stacks_to_make", "stacks_made"];
+
+  function jobCard(j, onChange) {
+    const slot = h("div");
+    const acts = h("div.act");
+    const run = (label, opts, fn) => {
+      const b = btn(label, opts);
+      b.addEventListener("click", () => act(b, slot, async () => { await fn(); await onChange(); }));
+      return b;
+    };
+    if (j.state === "paused" && j.reason !== "operator") {
+      const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason);
+      acts.appendChild(run(needsOk ? "Confirm and continue" : "Continue", { icon: "play" }, async () => {
+        if (needsOk) {
+          const yes = await confirmDialog({
+            title: "Continue this job?",
+            body: [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
+            ok: "Continue",
+          });
+          if (!yes) return;
+        }
+        await api(`jobs/${j.id}/continue`, { confirm: needsOk });
+      }));
+    }
+    if (j.state === "pending" || (j.state === "paused" && j.reason !== "operator")) {
+      acts.appendChild(run("Stop", { kind: "g", icon: "stop" }, () => api(`jobs/${j.id}/stop`, {})));
+    }
+    if (j.mode === "dry_run" && ["tag", "reorganize", "undo", "transfer"].includes(j.kind)) {
+      acts.appendChild(linkBtn(j.state === "done" ? "Review" : "Open", `#/plan/${j.id}`, "o"));
+    }
+    if (j.mode === "live" && j.state === "done" && ["tag", "reorganize", "transfer"].includes(j.kind)) {
+      acts.appendChild(linkBtn("Undo…", `#/history`, "g"));
+    }
+    const c = j.counts || {};
+    const done = (c.assets_ok || 0) + (c.assets_changed || 0) + (c.assets_unchanged || 0);
+    const left = c.assets_left || 0;
+    const desc = [
+      j.source ? `from ${j.source} to ${j.instance}` : j.instance,
+      j.batch ? `batch ${num(j.batch)}` : null,
+      j.state === "paused" || (j.state === "failed" && j.reason) ? reasonName(j.reason) : null,
+      `started ${when(j.created_at)}`,
+    ].filter(Boolean).join(", ");
+    return h("section.card.job",
+      h("h3", jobTitle(j), modePill(j.mode), statePill(j.state, j.reason)),
+      acts,
+      h("p", desc),
+      countRow(c, MAIN_COUNTS),
+      j.state === "running" && left ? bar(done, done + left) : null,
+      slot);
+  }
+
+  async function jobs() {
+    return (await api("jobs")).jobs;
+  }
+
+  // ------------------------------------------------------------- overview
+
+  SCREENS.overview = async () => {
+    const [list, models] = await Promise.all([jobs(), api("models").catch(() => ({ models: [] }))]);
+    const st = S.status;
+    const inst = instanceId();
+    const running = list.filter((j) => j.state === "running");
+    const waits = st.waiting || [];
+    const waitN = waits.reduce((n, w) => n + (w.jobs || 0) + (w.items ? 1 : 0), 0);
+    const out = [head("Overview")];
+
+    if (!st.instances.length) {
+      out.push(card("No Immich server set up yet",
+        h("p.say", "Add one to Siftar's settings file, then reload this page. The README shows how.")));
+      return out;
+    }
+
+    let say;
+    if (running.length) {
+      const r = running[0];
+      say = `${jobTitle(r)} is running on ${r.instance} as a ${r.mode === "live" ? "live run" : "dry run"}.`;
+    } else {
+      say = "Nothing is running right now.";
+    }
+    say += waitN ? ` ${num(waitN)} ${waitN === 1 ? "thing waits" : "things wait"} for you.` : " Nothing waits for you.";
+    out.push(h("p.say", say));
+
+    if (!list.length) {
+      const slot = h("div");
+      const b = btn("Tag photos as a dry run", { icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const r = await api("jobs", { kind: "tag", instance: inst });
+        location.hash = `#/plan/${r.job}`;
+      }));
+      out.push(card("Nothing has run yet",
+        h("p.say", "Start with a dry run. It shows what Siftar would change and writes nothing."),
+        h("div.head", b), slot));
+    }
+
+    for (const r of running) out.push(jobCard(r, () => render(false)));
+
+    const waitCard = card("Waiting for you");
+    if (!waits.length) add(waitCard, [h("p.note", "Nothing waits for you.")]);
+    for (const w of waits) {
+      const detail = w.jobs ? `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}` : `${num(w.items)} items`;
+      add(waitCard, [h("div.wait", h("span.dot.warn"),
+        h("div.t", h("b", reasonName(w.reason)), h("span", detail)),
+        linkBtn("Review", "#/jobs", "g"))]);
+    }
+
+    const backend = (models.models || []).map((m) => m.backend).find(Boolean);
+    const health = card("Health",
+      ...st.instances.map((i) => h("div.check",
+        h(i.pinned ? "span.dot" : "span.dot.muted"),
+        h("div", h("b", i.id), h("div.note", i.pinned ? "Connected and checked" : "Not checked yet. Run a job to check it.")))),
+      checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (siftar bench) on the server."),
+      checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Siftar is paused." : "On"));
+    out.push(h("div.g2", waitCard, health));
+
+    const t = st.totals || {};
+    out.push(h("div.g4",
+      stat("Items with Siftar tags", t.items_with_siftar_tags),
+      stat("Tags Siftar owns", t.tags_owned),
+      stat("Albums Siftar owns", t.albums_owned),
+      stat("Jobs you can undo", t.undoable_jobs)));
+    return out;
+  };
+
+  function backendName(b) {
+    return { cpu: "Processor (CPU)", vulkan: "Graphics chip (Vulkan)", rocm: "Graphics chip (ROCm)" }[b] || words(b);
+  }
+
+  // ----------------------------------------------------------------- jobs
+
+  function newJobDialog() {
+    const st = S.status;
+    return new Promise((resolve) => {
+      const kind = h("select.in", { id: "nj-kind" },
+        h("option", { value: "tag" }, "Tag photos"),
+        h("option", { value: "rules" }, "Apply rules"),
+        h("option", { value: "inventory" }, "Check library"),
+        h("option", { value: "score" }, "Test a model"));
+      const inst = h("select.in", { id: "nj-inst" },
+        ...st.instances.map((i) => h("option", { value: i.id, selected: i.id === instanceId() }, i.id)));
+      const model = h("select.in", { id: "nj-model" });
+      const modelRow = h("label.f", { for: "nj-model", hidden: true }, "Model", model);
+      kind.addEventListener("change", async () => {
+        modelRow.hidden = kind.value !== "score";
+        if (!modelRow.hidden && !model.options.length) {
+          try {
+            const ms = (await api("models")).models.filter((m) => m.status === "active" || m.status === "tested");
+            model.replaceChildren(...[...new Set(ms.map((m) => m.name))].map((n) => h("option", { value: n }, n)));
+          } catch { /* the error shows when the job is made */ }
+        }
+      });
+      const slot = h("div");
+      const d = h("dialog", { "aria-labelledby": "nj-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Start dry run", { icon: "flask" });
+      go.addEventListener("click", () => act(go, slot, async () => {
+        const body = { kind: kind.value, instance: inst.value };
+        if (kind.value === "score") body.model = model.value || undefined;
+        const r = await api("jobs", body);
+        close(r.job);
+      }));
+      add(d, [
+        h("h2", { id: "nj-t" }, "New job"),
+        h("p.note", "Every new job starts as a dry run. Nothing is written until you look at the result and choose to."),
+        h("label.f", { for: "nj-kind" }, "What to do", kind),
+        h("label.f", { for: "nj-inst" }, "Immich server", inst),
+        modelRow,
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+    });
+  }
+
+  async function openNewJob() {
+    const id = await newJobDialog();
+    if (id) location.hash = `#/plan/${id}`;
+  }
+
+  function jobList(list, empty) {
+    const shown = list.filter((j) => matches(jobTitle(j), j.instance, j.state, j.kind));
+    if (!shown.length) return [card(null, h("p.say", S.q ? "Nothing matches your search." : empty))];
+    return shown.map((j) => jobCard(j, () => refresh()));
+  }
+
+  SCREENS.jobs = async () => {
+    const list = await jobs();
+    return [
+      head("Jobs", btn("New job", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      ...jobList(list, "No jobs yet. Start one with New job."),
+      h("p.note", "Every new job starts as a dry run. Writing for real is a separate step you take from its result, and every write can be undone from History."),
+    ];
+  };
+
+  SCREENS["dry-runs"] = async () => {
+    const list = (await jobs()).filter((j) => j.mode === "dry_run");
+    return [
+      head("Dry runs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      h("p.say", "A dry run works out what Siftar would change and writes nothing. Open one to see its counts and checks."),
+      ...jobList(list, "No dry runs yet."),
+    ];
+  };
+
+  // ------------------------------------------------------------ plan
+
+  SCREENS.plan = async (id) => {
+    const jid = Number(id);
+    if (!Number.isInteger(jid) || jid < 1) throw new ApiError("not_found", 404);
+    const p = await api(`jobs/${jid}/plan`);
+    const j = p.job;
+    const c = j.counts || {};
+    const isUndo = j.kind === "undo";
+    const title = isUndo ? `Undo dry run #${j.id}` : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : jobTitle(j);
+    const slot = h("div");
+    const actions = [];
+    let why = null;
+
+    if (j.state === "pending" || j.state === "running") {
+      return [
+        head(title, statePill(j.state, j.reason)),
+        h("p.say", j.state === "pending" ? "This dry run is queued. The page updates when it is done." : "This dry run is running. The page updates when it is done."),
+        countRow(c, MAIN_COUNTS),
+        ...skeleton(2),
+      ];
+    }
+
+    if (j.state === "paused" && j.reason !== "operator") {
+      actions.push(btn("Stop", { kind: "g", icon: "stop", onclick: (e) => act(e.currentTarget, slot, async () => { await api(`jobs/${jid}/stop`, {}); await render(false); }) }));
+    }
+
+    const tripped = p.checks.find((x) => x.state === "tripped");
+    if (!isUndo && j.mode === "dry_run") {
+      const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
+      const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make)
+        : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
+          : !(c.tags_added || c.tags_removed);
+      const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
+        : tripped ? "A safety check stopped this dry run."
+        : j.state !== "done" ? "The dry run didn't finish."
+          : S.status.paused ? "Siftar is paused."
+            : nothing ? "There is nothing to change." : null;
+      why = j.state === "done" ? reason : null;
+      const w = btn("Write for real", { disabled: !p.can_write || !!reason, title: reason || undefined });
+      w.addEventListener("click", () => act(w, slot, async () => {
+        const yes = await confirmDialog(j.trash ? {
+          title: `Apply these rules to ${j.instance}?`,
+          body: [writeSentence(j), "Items go to Immich's trash, never deleted outright, and favourites are never touched. Immich empties its trash after a while, so undo soon if you change your mind."],
+          ok: "Apply for real",
+          danger: true,
+          typeToConfirm: j.instance,
+        } : j.move ? {
+          title: `Move these to ${j.instance}?`,
+          body: [writeSentence(j), `Each original goes to the trash on ${j.source} only after its copy on ${j.instance} checks out. Immich empties its trash after a while, so undo soon if you change your mind.`],
+          ok: "Move for real",
+          danger: true,
+          typeToConfirm: j.instance,
+        } : {
+          title: `Write this to ${j.instance}?`,
+          body: [writeSentence(j), "It runs in steps, pausing if a safety check trips. You can undo it from History."],
+          ok: "Write for real",
+        });
+        if (!yes) return;
+        await api(`jobs/${jid}/write`, j.move || j.trash ? { confirm_target: j.instance } : {});
+        location.hash = "#/jobs";
+      }));
+      actions.push(w);
+    }
+
+    if (isUndo && j.target && j.state === "done" && j.mode === "dry_run") {
+      const target = Number(j.target);
+      const u = btn("Undo for real", { kind: "x", disabled: S.status.paused });
+      u.addEventListener("click", () => act(u, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Undo job #${target}?`,
+          body: [c.originals_restored && !c.copies_trashed
+            ? `Siftar takes ${num(c.originals_restored)} items out of the trash on ${j.instance} and puts back ${num((c.album_adds || 0) + (c.album_removes || 0))} album changes and ${num(c.fields_set || 0)} details.`
+            : c.originals_restored
+            ? `Siftar takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies to the trash on ${j.instance}.`
+            : c.copies_trashed
+            ? `Siftar moves ${num(c.copies_trashed)} copies to the trash on ${j.instance}. Nothing on the source changes.`
+            : `Siftar ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`],
+          ok: "Undo for real",
+          danger: true,
+        });
+        if (!yes) return;
+        await api(`jobs/${target}/undo`, { live: true });
+        location.hash = "#/history";
+      }));
+      actions.push(u);
+    }
+
+    const out = [head(title, ...actions)];
+    if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
+    else if (j.state === "done" && isUndo && j.mode === "dry_run") {
+      out.push(h("p.say", c.originals_restored && !c.copies_trashed
+        ? `If you undo job #${j.target}, Siftar takes ${num(c.originals_restored)} items out of the trash on ${j.instance}, as long as Immich still has them there, and puts back the other changes it made.`
+        : c.originals_restored
+        ? `If you undo job #${j.target}, Siftar first takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies it made to the trash on ${j.instance}.`
+        : c.copies_trashed
+        ? `If you undo job #${j.target}, Siftar moves ${num(c.copies_trashed)} copies it made to the trash on ${j.instance}. Immich keeps them there for a while, so they can still be restored. Items that were already there are left alone.`
+        : `If you undo job #${j.target}, Siftar ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`));
+    }
+    else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
+    else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
+    if (why) out.push(h("p.note", `Write for real is off: ${why}`));
+    out.push(slot);
+
+    const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
+    if (j.kind === "tag") {
+      out.push(h("div.g4", stat("Items checked", checked), stat("Tags to add", c.tags_added), stat("Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
+    } else if (j.kind === "transfer") {
+      if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+      else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+    } else if (j.kind === "reorganize") {
+      out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds),
+        j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash)
+          : (c.stacks_to_make || c.stacks_made) ? stat("Stacks to make", j.mode === "live" ? c.stacks_made : c.stacks_to_make)
+            : stat("Details to set", c.fields_set)));
+    }
+
+    const checks = card("Safety checks");
+    for (const x of p.checks) if (!isUndo || x.name === "own_tags_only") add(checks, [checkFor(x)]);
+    if (isUndo) add(checks, [checkLine("ok", "Your own changes kept", "If you changed something yourself after Siftar did, the undo leaves it alone.")]);
+    const all = card("All counts");
+    const keys = Object.keys(c).filter((k) => typeof c[k] === "number").sort();
+    if (!keys.length) add(all, [h("p.note", "No counts yet.")]);
+    else add(all, [h("div.scroll", h("table", h("tbody", ...keys.map((k) => h("tr", h("td", countName(k)), h("td.r.n", num(c[k]))))))) ]);
+    out.push(h("div.g2", checks, all));
+    out.push(h("p.note", `Dry run on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
+    return out;
+  };
+
+  // What an undo dry run would do, in words, from its counts.
+  function undoParts(c) {
+    const parts = [];
+    if (c.tags_removed) parts.push(`removes ${num(c.tags_removed)} tags`);
+    if (c.tags_added) parts.push(`puts back ${num(c.tags_added)} tags`);
+    const albums = (c.album_adds || 0) + (c.album_removes || 0);
+    if (albums) parts.push(`reverses ${num(albums)} album changes`);
+    if (c.fields_set) parts.push(`puts back ${num(c.fields_set)} details`);
+    if (c.stacks_taken_apart) parts.push(`takes apart ${num(c.stacks_taken_apart)} stacks it made`);
+    if (!parts.length) return "changes nothing";
+    return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  }
+
+  const items = (n) => `${num(n)} ${Number(n) === 1 ? "item" : "items"}`;
+
+  function gb(mb) {
+    const n = Number(mb) || 0;
+    return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${num(n)} MB`;
+  }
+
+  function writeSentence(j) {
+    const c = j.counts || {};
+    if (j.kind === "transfer") {
+      const there = c.already_there ? ` ${items(c.already_there)} already there, so not copied again.` : "";
+      const into = j.into ? ` The copies go in the album "${j.into}".` : "";
+      if (j.move) {
+        const kept = c.kept_on_source_motion ? ` ${items(c.kept_on_source_motion)} that are part of a live photo stay on ${j.source}.` : "";
+        return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}, checks each copy, then moves ${items(c.to_move)} to the trash on ${j.source}.${there}${into}${kept}`;
+      }
+      return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
+    }
+    if (j.kind === "reorganize") {
+      const bin = j.trash ? ` ${items(c.to_trash)} ${c.to_trash === 1 ? "goes" : "go"} to the trash${c.trash_skipped_favorite ? `, and ${c.trash_skipped_favorite === 1 ? "1 favourite stays where it is" : `${num(c.trash_skipped_favorite)} favourites stay where they are`}` : ""}.` : "";
+      const stacks = c.stacks_to_make ? ` It also makes ${num(c.stacks_to_make)} ${c.stacks_to_make === 1 ? "stack" : "stacks"} from ${items(c.items_to_stack)} taken close together.` : "";
+      return `If you write this, Siftar changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}${stacks}`;
+    }
+    return `If you write this, Siftar adds ${num(c.tags_added)} tags to ${num(c.assets_changed)} items on ${j.instance} and removes ${num(c.tags_removed)}.`;
+  }
+
+  function checkFor(x) {
+    switch (x.name) {
+      case "same_tag":
+        return checkLine(x.state, "Runaway-tag check", x.state === "tripped"
+          ? `One tag would go on more than ${Math.round(x.threshold * 100)}% of items, so this stopped.`
+          : `Stops if one tag would go on more than ${Math.round(x.threshold * 100)}% of items.`);
+      case "safety_filter":
+        return checkLine("ok", "Child-safety filter", `Always on. ${num(x.value)} items dropped.`);
+      case "own_tags_only":
+        return checkLine("ok", "Only Siftar's own tags", "Tags and albums you made yourself are never changed.");
+      case "failed_items":
+        return checkLine(x.state, "Failed items left out", `${num(x.value)} items couldn't be read and are left out. They are tried again later.`);
+      case "copy_only":
+        return checkLine("ok", "Copy only", "Nothing on the source server is changed or deleted. Each copy is checked against the original, byte for byte.");
+      case "trash_gate":
+        return checkLine(x.state === "tripped" ? "tripped" : "ok", "Trash rules switched on", x.state === "tripped"
+          ? `${num(x.value)} items would go to the trash, but trash rules are off. Turn on allow_trash in the rules part of Siftar's settings to use them.`
+          : `${num(x.value)} items go to Immich's trash, never deleted outright. You type the server's name before it runs.`);
+      case "favorites_kept":
+        return checkLine("ok", "Favourites are never trashed", `Favourites that match a trash rule stay where they are: ${num(x.value)}.`);
+      case "move_gate":
+        return checkLine("ok", "Copy checked before removal", `An original goes to the trash on the source only after its copy checks out, byte for byte. ${num(x.value)} originals in all. Nothing is deleted outright.`);
+      case "destructive_cap":
+        return checkLine("ok", "Limit on removals", `Pauses after ${num(x.threshold)} removals in one run, so you can look before it goes on.`);
+      case "target_space":
+        return checkLine(x.state, "Space on the target", x.state === "tripped"
+          ? `Only ${gb(x.value)} free, not enough for this copy plus the safety margin.`
+          : `${gb(x.value)} free. Siftar stops before it gets too full.`);
+      case "locked_stay":
+        return checkLine("ok", "Locked folder stays put", `Items in the locked folder are never copied. ${num(x.value)} left out.`);
+      default:
+        return checkLine(x.state === "tripped" ? "tripped" : "ok", words(x.name), null);
+    }
+  }
+
+  // -------------------------------------------------------------- history
+
+  let historyFilter = "all";
+  const isUndone = (b) => b.undoable > 0 && b.undone >= b.undoable;
+
+  SCREENS.history = async () => {
+    const [hist, list] = await Promise.all([api("history"), jobs()]);
+    const byId = new Map(list.map((j) => [j.id, j]));
+    const chips = h("div.chips", { role: "group", "aria-label": "Show" },
+      ...[["all", "All"], ["tag", "Tags"], ["reorganize", "Albums and details"], ["transfer", "Copies and moves"], ["undone", "Undone"]].map(([k, label]) =>
+        h(historyFilter === k ? "button.chip.cur" : "button.chip", {
+          type: "button", "aria-pressed": historyFilter === k ? "true" : "false",
+          onclick: () => { historyFilter = k; render(false); },
+        }, label)));
+    const rows = hist.batches.filter((b) => {
+      if (historyFilter === "undone") return isUndone(b);
+      if (["tag", "reorganize", "transfer"].includes(historyFilter)) return b.kind === historyFilter;
+      return true;
+    }).filter((b) => matches(kindName(b.kind), `#${b.job}`));
+    const out = [head("History and undo"), chips];
+    if (!rows.length) {
+      out.push(card(null, h("p.say", hist.batches.length ? "Nothing matches." : "Nothing to undo yet.")));
+    } else {
+      const slot = h("div");
+      const tbody = h("tbody");
+      for (const b of rows) {
+        const j = byId.get(b.job);
+        const changes = Object.entries(b.changes).map(([a, n]) => `${num(n)} ${ACTIONS[a] || words(a)}`).join(", ");
+        let cell;
+        if (isUndone(b)) cell = pill("Undone", "ok");
+        else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
+        else {
+          const u = btn(b.kind === "model_switch" ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
+          u.addEventListener("click", () => act(u, slot, async () => {
+            if (b.kind === "model_switch") {
+              if (await switchBack(j.id)) render(true);
+              return;
+            }
+            const yes = await confirmDialog({
+              title: `Undo ${jobTitle(j)}?`,
+              body: [`First Siftar works out what the undo would change, as a dry run on ${j.move ? `${j.source} and ${j.instance}` : j.instance}. You then confirm it.`],
+              ok: "Start undo dry run",
+            });
+            if (!yes) return;
+            const r = await api(`jobs/${j.id}/undo`, { live: false });
+            location.hash = `#/plan/${r.job}`;
+          }));
+          cell = u;
+        }
+        add(tbody, [h("tr",
+          h("td", when(b.at)),
+          h("td", `${j ? jobTitle(j) : `${kindName(b.kind)} #${b.job}`}, batch ${num(b.batch)}`),
+          h("td.n", changes),
+          h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
+      }
+      out.push(h("section.card", h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "What"), h("th", "Change"), h("th.r", h("span", "Undo")))),
+        tbody))), slot);
+    }
+    out.push(h("p.note", "Undo puts back what Siftar changed, a whole job at a time. Anything you changed yourself since is left alone and counted."));
+    return out;
+  };
+
+  // ---------------------------------------------------------------- rules
+
+  SCREENS.rules = async () => {
+    let r;
+    const out = [];
+    const slot = h("div");
+    const dry = btn("Dry run", { icon: "flask", disabled: !S.status.instances.length });
+    dry.addEventListener("click", () => act(dry, slot, async () => {
+      const res = await api("jobs", { kind: "rules", instance: instanceId() });
+      location.hash = `#/plan/${res.job}`;
+    }));
+    try {
+      r = await api("rules");
+    } catch (e) {
+      return [head("Rules"), errorLine(e, () => render(true))];
+    }
+    out.push(head("Rules", r.present ? dry : null), slot);
+    if (!r.present) {
+      out.push(card("No rules yet",
+        h("p.say", "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."),
+        h("p.note", "Copy config/rules.example.toml to config/rules.toml to start, then come back here.")));
+      return out;
+    }
+    out.push(h("p.say", "Your rules, in order. When two rules set the same thing, the higher one wins."));
+    const shown = r.rules.map((x, i) => [x, i]).filter(([x]) => matches(x.title, ...(x.when.all || []), ...(x.when.any || [])));
+    if (!shown.length) out.push(card(null, h("p.say", "Nothing matches your search.")));
+    for (const [x, i] of shown) {
+      const w = x.when;
+      const t = x.then;
+      const tags = (list) => (list || []).map((s) => h("span.tag", s));
+      const cond = h("div.tags");
+      if (w.all && w.all.length) add(cond, [h("span.muted", "has all of"), tags(w.all)]);
+      if (w.any && w.any.length) add(cond, [h("span.muted", w.all && w.all.length ? "and any of" : "has any of"), tags(w.any)]);
+      if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
+      if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
+      const then = h("div.tags", h("span.muted", "then"));
+      if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
+      if (t.archive !== undefined) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
+      if (t.favorite !== undefined) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
+      if (t.rating !== undefined) add(then, [pill(`Rating ${t.rating}`, "p")]);
+      if (t.stack) add(then, [pill(`Stack items taken within ${num(r.stack_within_s)} seconds`, "p")]);
+      if (t.trash) add(then, [pill(r.allow_trash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
+      out.push(h("section.card.job.one", h("h3", h("span.pill", `${i + 1}`), x.title), cond, then));
+    }
+    out.push(h("p.note", "Rules live in your rules file. Change them there and press Dry run to see the effect. Editing rules on this page comes in a later version."));
+    if (r.rules.some((x) => x.then.trash)) {
+      out.push(h("p.note", r.allow_trash
+        ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."
+        : "Trash rules are off, so a rule that moves items to the trash only counts them. Turn on allow_trash in the rules part of Siftar's settings to use them."));
+    }
+    return out;
+  };
+
+  // ------------------------------------------------------------ transfers
+
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+  function withRole(role) {
+    return S.status.instances.filter((i) => i.roles.includes(role));
+  }
+
+  function transferDialog() {
+    return new Promise((resolve) => {
+      const opts = (list) => list.map((i) => h("option", { value: i.id }, i.id));
+      const from = h("select.in", { id: "tr-from" }, ...opts(withRole("source")));
+      const to = h("select.in", { id: "tr-to" }, ...opts(withRole("target")));
+      const link = h("input.in", {
+        id: "tr-album", type: "text", autocomplete: "off", spellcheck: "false",
+        placeholder: "Paste the album's address", "aria-describedby": "tr-album-note",
+      });
+      const into = h("input.in", { id: "tr-into", type: "text", maxlength: 64, autocomplete: "off" });
+      const how = h("select.in", { id: "tr-how", "aria-describedby": "tr-how-note" },
+        h("option", { value: "copy" }, "Copy: keep the originals"),
+        h("option", { value: "move" }, "Move: originals go to the source's trash"));
+      const howNote = h("p.note", { id: "tr-how-note" }, "");
+      const sayHow = () => {
+        howNote.textContent = how.value === "move"
+          ? "Each original goes to the trash on the source only after its copy checks out. You type the target's name before it runs, and undo can bring the originals back while Immich still has them in its trash."
+          : "Nothing on the source changes.";
+      };
+      how.addEventListener("change", sayHow);
+      sayHow();
+      const slot = h("div");
+      const d = h("dialog", { "aria-labelledby": "tr-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Start dry run", { icon: "flask" });
+      go.addEventListener("click", () => {
+        const m = UUID.exec(link.value);
+        if (!m) {
+          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "That doesn't look like an album link. Open the album in Immich and copy the address from the browser."));
+          link.focus();
+          return;
+        }
+        if (from.value === to.value) {
+          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "Pick two different servers."));
+          return;
+        }
+        act(go, slot, async () => {
+          const body = { kind: "transfer", source: from.value, instance: to.value, album: m[0].toLowerCase() };
+          if (how.value === "move") body.mode = "move";
+          if (into.value.trim()) body.into = into.value.trim();
+          const r = await api("jobs", body);
+          close(r.job);
+        });
+      });
+      add(d, [
+        h("h2", { id: "tr-t" }, "Copy or move an album to another server"),
+        h("p.note", "This starts as a dry run. It counts what would happen and changes nothing."),
+        h("label.f", { for: "tr-from" }, "From", from),
+        h("label.f", { for: "tr-to" }, "To", to),
+        h("label.f", { for: "tr-album" }, "Album link", link),
+        h("p.note", { id: "tr-album-note" }, "Open the album in Immich on the source server and copy the address from your browser."),
+        h("label.f", { for: "tr-how" }, "What to do", how),
+        howNote,
+        h("label.f", { for: "tr-into" }, "Put the copies in an album named (optional)", into),
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+      link.focus();
+    });
+  }
+
+  SCREENS.transfers = async () => {
+    const ready = withRole("source").length > 0 && withRole("target").length > 0;
+    const list = (await jobs()).filter((j) => j.kind === "transfer");
+    const out = [
+      head("Transfers", btn("New transfer", {
+        icon: "plus", disabled: !ready,
+        onclick: async () => { const id = await transferDialog(); if (id) location.hash = `#/plan/${id}`; },
+      })),
+      h("p.say", "Copy or move an album from one Immich server to another. Each copy is checked against the original. A copy leaves the source alone. A move sends each original to the source's trash once its copy checks out."),
+    ];
+    if (!ready) {
+      out.push(card("Set up two servers first",
+        h("p.say", "Siftar needs one server marked as a source and another marked as a target in its settings file."),
+        h("p.note", "Add roles = [\"source\"] to the server you copy from and roles = [\"target\"] to the one you copy to, then reload this page.")));
+    }
+    out.push(...jobList(list, "No transfers yet."));
+    out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
+    return out;
+  };
+
+  // --------------------------------------------------------------- models
+
+  const STATUS_PILL = {
+    active: ["Active", "ok"], tested: ["Tested", "p"], verified: ["Downloaded", null],
+    staged: ["Downloading", null], held: ["Held", "warn"], retired: ["Retired", null],
+  };
+
+  const pct = (pm) => `${(Number(pm || 0) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+
+  const POLICY = {
+    notify: "Siftar looks for new versions on its own, downloads them and tests them. You decide when to switch.",
+    auto: "Siftar looks for new versions, tests them, and switches when they pass. You can always switch back.",
+    off: "Siftar only looks for new versions when you press Check for updates.",
+  };
+
+  // Preview, confirm, then switch back. Resolves true if it switched.
+  async function switchBack(jobId) {
+    const p = await api(`jobs/${jobId}/undo`, { live: false });
+    const yes = await confirmDialog({
+      title: `Switch ${p.name} back?`,
+      body: [p.to
+        ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
+        : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
+      "Photos keep the scores they already have from each version."],
+      ok: "Switch back",
+    });
+    if (!yes) return false;
+    await api(`jobs/${jobId}/undo`, { live: true });
+    return true;
+  }
+
+  function updateCard(u, slot) {
+    const sw = btn(u.from ? "Switch…" : "Switch on…", { icon: "play" });
+    sw.addEventListener("click", () => act(sw, slot, async () => {
+      const r = await api("models/switch", { name: u.name, version: u.to });
+      const p = r.preview;
+      const yes = await confirmDialog({
+        title: `Switch ${u.name} to version ${u.to}?`,
+        body: [
+          p.from
+            ? `It agreed with version ${p.from} on ${pct(p.agreement_pm)} of tags on ${num(p.compare_pictures)} test pictures (needs ${pct(p.agreement_needed_pm)}).`
+            : "This is the first version of this model. It passed its self-test.",
+          p.assets_to_rescore
+            ? `${num(p.assets_to_rescore)} photos were scored by the old version. They are scored again with the new one the next time scoring runs. Nothing changes in Immich until you tag.`
+            : "Nothing changes in Immich until you tag.",
+          p.from ? `Version ${p.from} stays on disk, so you can switch back at any time.` : "You can switch it off again at any time.",
+        ],
+        ok: "Switch now",
+      });
+      if (!yes) return;
+      await api("models/switch", { name: u.name, version: u.to, live: true });
+      render(true);
+    }));
+    const keep = btn("Keep current", { kind: "g" });
+    keep.addEventListener("click", () => act(keep, slot, async () => {
+      await api("models/keep", { name: u.name, version: u.to });
+      render(true);
+    }));
+    const lines = u.from
+      ? [`Agreed with version ${u.from} on ${pct(u.agreement_pm)} of tags (needs ${pct(u.agreement_needed_pm)}), on ${num(u.compare_pictures)} test pictures.`,
+        `${num(u.labels_added)} labels added, ${num(u.labels_removed)} removed. Every safety label is still there.`]
+      : ["Passed its self-test. This is the first version of this model."];
+    return h("section.card.job",
+      h("h3", u.from ? `New version of ${u.name}` : `${u.name} is ready to switch on`, pill("Ready", "ok")),
+      h("div.act", keep, sw),
+      h("p", `Version ${u.to}`),
+      ...lines.map((t) => h("p", t)),
+      slot);
+  }
+
+  function heldLine(x, slot) {
+    let why;
+    if (x.kept_by_you) why = "You kept the current version.";
+    else if (!x.self_test_passed) why = "It failed its self-test.";
+    else if (x.safety_labels_lost) why = "It dropped a label the safety filter relies on.";
+    else if (x.agreement_pm != null) why = `It agreed on ${pct(x.agreement_pm)} of tags, below the ${pct(x.agreement_needed_pm)} needed.`;
+    else why = "It didn't pass a check.";
+    let again = null;
+    if (x.kept_by_you) {
+      again = btn("Test again", { kind: "g" });
+      again.addEventListener("click", () => act(again, slot, async () => {
+        await api("models/keep", { name: x.name, version: x.version, undo: true });
+        render(true);
+      }));
+    }
+    return h("div.wait", h("span.dot.warn"), h("div.t", h("b", `${x.name} ${x.version}: not switched on`), h("span", why)), again);
+  }
+
+  SCREENS.models = async () => {
+    const res = await api("models");
+    const ms = res.models;
+    const up = res.updates || { ready: [], held: [] };
+    const slot = h("div");
+    const check = btn(up.checking ? "Checking…" : "Check for updates", { kind: "o", icon: "refresh", disabled: up.checking });
+    check.addEventListener("click", () => act(check, slot, async () => {
+      await api("models/check", {});
+      render(true);
+    }));
+    const out = [head("Models", check), slot];
+    const active = ms.find((m) => m.status === "active" && m.backend);
+    out.push(h("div.g4",
+      stat("Models", new Set(ms.map((m) => m.name)).size),
+      stat("Active", ms.filter((m) => m.status === "active").length),
+      stat("Ready to switch", up.ready.length),
+      h("div.card.stat", h("i", "Runs on"), h("b", active ? backendName(active.backend) : "Not measured"))));
+
+    const lc = up.last_check;
+    let checked;
+    if (up.checking) checked = "Checking for new versions now. This page updates when it's done.";
+    else if (!lc) checked = "Not checked for new versions yet.";
+    else {
+      const found = lc.found ? `found ${num(lc.found)} new ${lc.found === 1 ? "version" : "versions"}` : "nothing new";
+      const failed = lc.failed ? `, ${num(lc.failed)} couldn't be downloaded safely` : "";
+      const skipped = lc.skipped ? `, ${num(lc.skipped)} skipped for lack of disk space` : "";
+      checked = `Last checked ${when(lc.at)}: ${found}${failed}${skipped}.`;
+    }
+    const ls = up.last_switch;
+    const recent = [];
+    if (ls && !ls.undone) {
+      const back = btn("Switch back…", { kind: "g", icon: "undo" });
+      const bslot = h("div");
+      back.addEventListener("click", () => act(back, bslot, async () => {
+        if (await switchBack(ls.job)) render(true);
+      }));
+      recent.push(h("section.card.job",
+        h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p")),
+        h("div.act", back),
+        h("p", `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`),
+        bslot));
+    }
+    out.push(card("Updates",
+      h("p.say", checked),
+      h("p.note", POLICY[up.policy] || POLICY.notify),
+      up.test_pictures_set ? null : h("p.note", "Tip: point test_images in Siftar's settings at a folder of public, safe-for-work pictures to test new versions on real scenes as well as generated ones.")));
+    out.push(...recent);
+    for (const u of up.ready) out.push(updateCard(u, h("div")));
+    if (up.held.length) {
+      const hs = h("div");
+      out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
+    }
+
+    if (!ms.length) {
+      out.push(card(null, h("p.say", "No models yet. Add a manifest and run siftar models fetch on the server to download one.")));
+    } else {
+      out.push(h("section.card", h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
+        h("tbody", ...ms.map((m) => {
+          const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
+          const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
+        }))))));
+    }
+    out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));
+    return out;
+  };
+
+  // ------------------------------------------------------------- settings
+
+  SCREENS.settings = async () => {
+    const st = S.status;
+    const theme = localStorage.getItem(THEME) || "system";
+    const themes = h("div.chips", { role: "group", "aria-label": "Theme" },
+      ...[["system", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, label]) =>
+        h(theme === k ? "button.chip.cur" : "button.chip", {
+          type: "button", "aria-pressed": theme === k ? "true" : "false",
+          onclick: () => {
+            if (k === "system") localStorage.removeItem(THEME); else localStorage.setItem(THEME, k);
+            applyTheme();
+            render(false);
+          },
+        }, label)));
+    return [
+      head("Settings"),
+      card("Immich servers", st.instances.length
+        ? h("div.scroll", h("table",
+          h("thead", h("tr", h("th", "Name"), h("th", "Used for"), h("th", "Checked"))),
+          h("tbody", ...st.instances.map((i) => h("tr",
+            h("td", h("b", i.id)),
+            h("td", i.roles.map(words).join(", ")),
+            h("td", i.pinned ? pill("Yes", "ok") : pill("Not yet")))))))
+        : h("p.note", "None yet.")),
+      card("Safety",
+        checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
+        checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
+        checkLine("ok", "Dry run first", "Every job starts as a dry run.")),
+      card("Look", themes),
+      card("This browser",
+        h("p.note", "The admin key is kept only until you close this tab."),
+        h("div.head", btn("Sign out", { kind: "g", onclick: () => { sessionStorage.removeItem(KEY); showLogin(false); } }))),
+      h("p.note", "Servers, limits and schedules are set in Siftar's settings file. Keys are never shown here."),
+    ];
+  };
+
+  // ---------------------------------------------------------------- start
+
+  function stopPolling() {
+    if (S.timer) clearInterval(S.timer);
+    S.timer = null;
+    mainEl = null;
+  }
+
+  function start() {
+    buildShell();
+    paintShell();
+    render(true);
+    S.timer = setInterval(() => {
+      if (document.hidden || !sessionStorage.getItem(KEY)) return;
+      refresh().catch(() => { /* the next tick tries again */ });
+    }, POLL_MS);
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (!mainEl) return;
+    paintShell();
+    render(true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") sideEl?.classList.remove("open");
+  });
+
+  applyTheme();
+  if (!sessionStorage.getItem(KEY)) {
+    showLogin(false);
+  } else {
+    api("status").then((st) => { S.status = st; start(); }).catch((e) => {
+      if (!(e instanceof ApiError && e.code === "unauthorised")) {
+        showLogin(false);
+      }
+    });
+  }
+})();

@@ -1,7 +1,7 @@
 import pytest
 
-from sifter.db import kv_set
-from sifter.rails import (
+from siftar.db import kv_set
+from siftar.rails import (
     KillSwitch,
     PauseReason,
     RailTripped,
@@ -19,9 +19,9 @@ def test_kill_switch_sources(data_dir, conn, monkeypatch):
     (data_dir / "PAUSE").touch()
     assert ks.engaged()
     (data_dir / "PAUSE").unlink()
-    monkeypatch.setenv("SIFTER_PAUSE", "1")
+    monkeypatch.setenv("SIFTAR_PAUSE", "1")
     assert ks.engaged()
-    monkeypatch.delenv("SIFTER_PAUSE")
+    monkeypatch.delenv("SIFTAR_PAUSE")
     kv_set(conn, "pause", "1")
     with pytest.raises(RailTripped) as e:
         ks.check()

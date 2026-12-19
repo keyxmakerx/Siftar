@@ -15,23 +15,23 @@ import pytest
 from onnx import TensorProto, helper, save
 from PIL import Image
 
-from sifter.config import Config
-from sifter.db import tx, utcnow
-from sifter.failures import AssetFault, ErrorCode
-from sifter.instances import make_client
-from sifter.inventory import run_inventory
-from sifter.jobs import JobState
-from sifter.models import store as ms
-from sifter.models.manifest import InputSpec, LabelsSpec, Manifest
-from sifter.models.store import ModelError, ModelStatus, ModelStore
-from sifter.scoring import imaging
-from sifter.scoring.job import run_score_job
-from sifter.scoring.labels import load_labels
-from sifter.scoring.scorer import Scorer, pick_backend
-from sifter.scoring.selftest import run_self_test
-from sifter.tagging import scores
-from sifter.tagging.job import run_tag_job
-from sifter.testing.mock_immich import CANARY, MockImmich
+from siftar.config import Config
+from siftar.db import tx, utcnow
+from siftar.failures import AssetFault, ErrorCode
+from siftar.instances import make_client
+from siftar.inventory import run_inventory
+from siftar.jobs import JobState
+from siftar.models import store as ms
+from siftar.models.manifest import InputSpec, LabelsSpec, Manifest
+from siftar.models.store import ModelError, ModelStatus, ModelStore
+from siftar.scoring import imaging
+from siftar.scoring.job import run_score_job
+from siftar.scoring.labels import load_labels
+from siftar.scoring.scorer import Scorer, pick_backend
+from siftar.scoring.selftest import run_self_test
+from siftar.tagging import scores
+from siftar.tagging.job import run_tag_job
+from siftar.testing.mock_immich import CANARY, MockImmich
 
 NAME = "example-tagger"
 LABELS = ["sky", "grass", "sunset", "night", "snow", "cloud"]
@@ -106,7 +106,7 @@ def install_model(root: Path, *, labels=LABELS, version="1.0.0", layout="nhwc") 
         sha, size = _sha(d / f.path)
         files.append({"path": f.path, "role": f.role.value, "sha256": sha, "bytes": size})
     m = m0.model_copy(update={"files": [type(m0.files[0]).model_validate(x) for x in files]})
-    from sifter.models.manifest import dump_manifest
+    from siftar.models.manifest import dump_manifest
 
     store.manifest_path(m.name, m.version).write_text(dump_manifest(m))
     return store.get_manifest(m.name, m.version)
@@ -280,7 +280,7 @@ def test_self_test_load_failure_holds(tmp_path, conn):
 def scored_env(cfg, conn, breaker, clock, tmp_path):
     raw = cfg.model_dump(mode="json")
     raw["models"]["dir"] = str(tmp_path / "models")
-    raw["sifter"]["batch_size"] = 4
+    raw["siftar"]["batch_size"] = 4
     raw["video"] = {"enabled": False}  # videos have their own tests
     c2 = Config.model_validate(raw)
     m = install_model(tmp_path / "models")
@@ -343,7 +343,7 @@ def test_pipeline_score_then_tag(scored_env, conn, clock, tmp_path, logbuf):
     _, res = run_tag_job(conn, cfg, "main", client, live=True, **kw)
     assert res.state is JobState.DONE
     for aid in immich.asset_ids()[:6]:
-        assert "Sifter/Scene/Cloud" in immich.tag_values(aid)
+        assert "Siftar/Scene/Cloud" in immich.tag_values(aid)
     assert res.report["tags_added"] >= 6
     # The preview's metadata carried the canary; none of it got anywhere.
     conn.execute("PRAGMA wal_checkpoint(FULL)")

@@ -3,11 +3,11 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from sifter.models import store as ms
-from sifter.models.fetcher import Fetcher, Refusal, Refused, host_allowed
-from sifter.models.manifest import Manifest, dump_manifest, load_manifest
-from sifter.models.store import ModelStatus, ModelStore, sniff_ok
-from sifter.testing.mock_hf import (
+from siftar.models import store as ms
+from siftar.models.fetcher import Fetcher, Refusal, Refused, host_allowed
+from siftar.models.manifest import Manifest, dump_manifest, load_manifest
+from siftar.models.store import ModelStatus, ModelStore, sniff_ok
+from siftar.testing.mock_hf import (
     FAKE_GGUF,
     FAKE_LABELS,
     FAKE_ONNX,
@@ -199,7 +199,7 @@ def test_oversize_stream_refused(tmp_path):
 
 
 def test_sniff(tmp_path):
-    from sifter.models.manifest import FileRole, Format
+    from siftar.models.manifest import FileRole, Format
 
     cases = [
         (b"\x80\x04pickle", "m.onnx", FileRole.MODEL, Format.ONNX, False),
@@ -251,15 +251,15 @@ def test_cli_models_flow(tmp_path, monkeypatch, logbuf):
     import json
     from contextlib import redirect_stdout
 
-    from sifter import cli
-    from sifter.models import fetcher as fmod
+    from siftar import cli
+    from siftar.models import fetcher as fmod
 
     hf = MockHF()
     real = fmod.Fetcher
     monkeypatch.setattr(cli, "Fetcher", lambda store: real(store, transport=hf.transport))
-    conf = tmp_path / "sifter.toml"
+    conf = tmp_path / "siftar.toml"
     conf.write_text(
-        f'[sifter]\ndata_dir = "{tmp_path / "data"}"\n[models]\ndir = "{tmp_path / "models"}"\n'
+        f'[siftar]\ndata_dir = "{tmp_path / "data"}"\n[models]\ndir = "{tmp_path / "models"}"\n'
     )
     src = write(tmp_path, manifest())
 
@@ -282,11 +282,11 @@ def test_cli_models_flow(tmp_path, monkeypatch, logbuf):
 
 
 def test_cli_reports_bad_manifest_fields_not_values(tmp_path, capsys, logbuf):
-    from sifter import cli
+    from siftar import cli
 
     bad = tmp_path / "bad.toml"
     bad.write_text('name = "Bad Name"\n')
-    conf = tmp_path / "sifter.toml"
+    conf = tmp_path / "siftar.toml"
     conf.write_text(f'[models]\ndir = "{tmp_path / "models"}"\n')
     assert cli.main(["--config", str(conf), "models", "add", str(bad)]) == 2
     out = capsys.readouterr().out

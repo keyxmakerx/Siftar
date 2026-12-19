@@ -8,11 +8,11 @@ import pytest
 from test_rules import REnv
 from test_tagging import _cfg
 
-from sifter.db import tx
-from sifter.jobs import JobState
-from sifter.rules.model import Rules
-from sifter.testing.mock_immich import MockImmich
-from sifter.undo import run_undo
+from siftar.db import tx
+from siftar.jobs import JobState
+from siftar.rules.model import Rules
+from siftar.testing.mock_immich import MockImmich
+from siftar.undo import run_undo
 
 STACK_RULES = """
 stack_within_s = 5
@@ -33,7 +33,7 @@ def senv(cfg, conn, breaker, clock, tmp_path):
     e = REnv(_cfg(cfg), conn, breaker, clock, tmp_path, MockImmich(n_images=10))
     for i in range(10):
         e.score(i, {"sky": 0.9, "beach": 0.8 if i % 2 else 0.1})
-    e.dry_then_live()  # Sifter tags: Sky on all, Beach on odd
+    e.dry_then_live()  # Siftar tags: Sky on all, Beach on odd
     e.rules_path.write_text(STACK_RULES)
     with tx(conn):
         for i, s in TAKEN.items():
@@ -100,7 +100,7 @@ def test_undo_leaves_a_stack_the_user_changed(senv):
     _, und = run_undo(senv.conn, senv.cfg, "main", senv.client, job, live=True)
     assert und.report["stacks_changed_by_you"] == 1 and sid in senv.immich.stacks
 
-    senv.immich.stacks[sid].append(senv.ids[5])  # back as Sifter made it
+    senv.immich.stacks[sid].append(senv.ids[5])  # back as Siftar made it
     _, und = run_undo(senv.conn, senv.cfg, "main", senv.client, job, live=True)
     assert und.report["stacks_taken_apart"] == 1 and sid not in senv.immich.stacks
     assert senv.immich._by_id[senv.ids[1]]["stack"] is None

@@ -2,7 +2,7 @@
 
 The mock Immich puts a canary string in every file name, path, caption, EXIF
 field, tag name, user name and error body. Each scenario below runs real code
-paths, then everything Sifter produced is searched for the canary.
+paths, then everything Siftar produced is searched for the canary.
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ from contextlib import redirect_stdout
 import httpx
 import pytest
 
-from sifter import cli, safelog
-from sifter.instances import make_client
-from sifter.inventory import run_inventory
-from sifter.jobs import JobKind, JobMode, JobRunner, RunnerLimits, create_job
-from sifter.rails import KillSwitch
-from sifter.testing.mock_immich import CANARY, MockImmich
+from siftar import cli, safelog
+from siftar.instances import make_client
+from siftar.inventory import run_inventory
+from siftar.jobs import JobKind, JobMode, JobRunner, RunnerLimits, create_job
+from siftar.rails import KillSwitch
+from siftar.testing.mock_immich import CANARY, MockImmich
 
 SCENARIOS = {
     "clean": {},
@@ -81,7 +81,7 @@ def test_canary_never_leaks(name, cfg, conn, breaker, clock, data_dir, logbuf):
                 errors.append(repr(exc) + str(exc))
 
     conn.execute("PRAGMA wal_checkpoint(FULL)")
-    db_bytes = b"".join(p.read_bytes() for p in data_dir.glob("sifter.db*"))
+    db_bytes = b"".join(p.read_bytes() for p in data_dir.glob("siftar.db*"))
     _assert_clean(
         logbuf.getvalue(), *reports, *errors, db_bytes, json.dumps(safelog.metrics.snapshot())
     )
@@ -108,7 +108,7 @@ def test_exception_chains_hold_no_content(cfg, breaker):
 def test_cli_output_is_clean(cfg, data_dir, secrets_dir, tmp_path, monkeypatch, logbuf):
     """Run the CLI against the mock: stdout and stderr stay canary-free."""
     immich = MockImmich(n_images=5)
-    import sifter.instances as inst
+    import siftar.instances as inst
 
     real = inst.make_client
     monkeypatch.setattr(
@@ -116,9 +116,9 @@ def test_cli_output_is_clean(cfg, data_dir, secrets_dir, tmp_path, monkeypatch, 
         "make_client",
         lambda c, i, **kw: real(c, i, transport=immich.transport, **kw),
     )
-    conf = tmp_path / "sifter.toml"
+    conf = tmp_path / "siftar.toml"
     conf.write_text(
-        f'[sifter]\ndata_dir = "{data_dir}"\nsecrets_dir = "{secrets_dir}"\n'
+        f'[siftar]\ndata_dir = "{data_dir}"\nsecrets_dir = "{secrets_dir}"\n'
         '[[instances]]\nname = "main"\nurl = "http://immich-server:2283"\nkey_file = "main.key"\n'
     )
     err = io.StringIO()

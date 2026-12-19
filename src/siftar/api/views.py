@@ -1,0 +1,239 @@
+"""Read-only views: plain dicts of counts, states and ids."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any
+
+from ..config import Config
+from ..db import kv_get
+from ..jobs import JobKind, JobMode, JobState, job_row
+from ..rails import PAUSE_KV, KillSwitch
+
+PAGE = 50
+
+
+def _job(r: sqlite3.Row) -> dict[str, Any]:
+    params = json.loads(r["params"] or "{}")
+    return {
+        "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
+        "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
+        # the operator's own album title for the copies, as they typed it
+        "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
+        "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
+        # rules that send items to the trash: writing needs the server's name typed
+        "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
+        "id": r["id"],
+        "kind": r["kind"],
+        "instance": r["instance"],
+        "mode": r["mode"],
+        "state": r["state"],
+        "reason": r["pause_reason"],
+        "batch": r["batch"],
+        "counts": json.loads(r["counters"] or "{}"),
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
+    ks = KillSwitch(cfg.siftar.data_dir, conn)
+    by_you = kv_get(conn, PAUSE_KV) == "1"
+    jobs = {
+        r["state"]: r["n"]
+        for r in conn.execute("SELECT state, COUNT(*) AS n FROM jobs GROUP BY state")
+    }
+    waiting = [
+        {"reason": r["pause_reason"], "jobs": r["n"]}
+        for r in conn.execute(
+            "SELECT pause_reason, COUNT(*) AS n FROM jobs WHERE state = 'paused'"
+            " GROUP BY pause_reason ORDER BY pause_reason"
+        )
+    ]
+    parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
+    if parked:
+        waiting.append({"reason": "parked_items", "items": parked})
+    pinned = {
+        r["id"]: r["key_owner"] is not None
+        for r in conn.execute("SELECT id, key_owner FROM instances")
+    }
+    totals = {
+        "items_with_siftar_tags": conn.execute(
+            "SELECT COUNT(DISTINCT asset_id) FROM ledger WHERE action = 'tag.add'"
+            " AND undone_by IS NULL"
+        ).fetchone()[0],
+        "albums_owned": conn.execute("SELECT COUNT(*) FROM owned WHERE kind = 'album'").fetchone()[
+            0
+        ],
+        "tags_owned": conn.execute("SELECT COUNT(*) FROM owned WHERE kind = 'tag'").fetchone()[0],
+        "undoable_jobs": conn.execute(
+            "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
+            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize', 'transfer')"
+            " AND l.action NOT LIKE '%.create'"
+        ).fetchone()[0],
+    }
+    return {
+        "paused": ks.engaged(),
+        "paused_by_you": by_you,
+        "write_cap_per_minute": cfg.rails.writes_per_minute,
+        "write_cap_per_run": cfg.rails.max_writes_per_run,
+        "instances": [
+            {
+                "id": i.name,
+                "url": i.url,  # the operator's own setting, for the "Open Immich" button
+                "roles": [r.value for r in i.roles],
+                "pinned": pinned.get(i.name, False),
+            }
+            for i in cfg.instances
+        ],
+        "jobs": jobs,
+        "waiting": waiting,
+        "totals": totals,
+    }
+
+
+def jobs(conn: sqlite3.Connection, *, page: int = 0) -> dict[str, Any]:
+    rows = conn.execute(
+        "SELECT * FROM jobs ORDER BY id DESC LIMIT ? OFFSET ?", (PAGE, page * PAGE)
+    ).fetchall()
+    return {"page": page, "jobs": [_job(r) for r in rows]}
+
+
+def job(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
+    return _job(job_row(conn, job_id))
+
+
+def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
+    """A dry run's result, with the checks the web page shows before writing."""
+    r = job_row(conn, job_id)
+    j = _job(r)
+    c = j["counts"]
+    checks = [
+        {
+            "name": "same_tag",
+            "state": "tripped" if r["pause_reason"] == "same_tag" else "ok",
+            "threshold": cfg.rails.same_tag_ratio,
+        },
+        {"name": "safety_filter", "state": "on", "value": c.get("assets_safety_skipped", 0)},
+        {"name": "own_tags_only", "state": "on"},
+        {
+            "name": "failed_items",
+            "state": "warn" if c.get("assets_failed", 0) else "ok",
+            "value": c.get("assets_failed", 0) + c.get("assets_parked", 0),
+        },
+    ]
+    if r["kind"] == JobKind.TRANSFER.value:
+        need = c.get("megabytes_to_copy", 0) * 1024 * 1024 + cfg.transfer.min_free_bytes
+        free = c.get("target_free_megabytes", 0) * 1024 * 1024
+        move = j["move"]
+        checks = [
+            {"name": "move_gate", "state": "on", "value": c.get("to_move", c.get("moved", 0))}
+            if move
+            else {"name": "copy_only", "state": "on"},
+            {
+                "name": "target_space",
+                "state": "ok" if free >= need else "tripped",
+                "value": c.get("target_free_megabytes", 0),
+            },
+            {"name": "locked_stay", "state": "on", "value": c.get("locked_skipped", 0)},
+            *(
+                [
+                    {
+                        "name": "destructive_cap",
+                        "state": "on",
+                        "threshold": cfg.rails.destructive_cap,
+                    }
+                ]
+                if move
+                else []
+            ),
+            checks[-1],
+        ]
+    if j["trash"]:
+        checks[2:2] = [
+            {
+                "name": "trash_gate",
+                "state": "on" if cfg.rules.allow_trash else "tripped",
+                "value": c.get("to_trash", c.get("trashed", 0)),
+            },
+            {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
+            {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
+        ]
+    done = r["state"] == JobState.DONE.value
+    writable = (
+        done
+        and r["mode"] == JobMode.DRY_RUN.value
+        and r["kind"] in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
+        and not (j["trash"] and not cfg.rules.allow_trash)
+    )
+    return {"job": j, "checks": checks, "can_write": writable}
+
+
+def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:
+    sql = (
+        "SELECT l.job_id, l.batch, j.kind, MIN(l.at) AS at, l.action, COUNT(*) AS n,"
+        " SUM(l.undone_by IS NOT NULL) AS undone FROM ledger l JOIN jobs j ON j.id = l.job_id"
+        " GROUP BY l.job_id, l.batch, l.action ORDER BY l.job_id DESC, l.batch DESC"
+    )
+    groups: dict[tuple[int, int], dict[str, Any]] = {}
+    for row in conn.execute(sql):
+        key = (row["job_id"], row["batch"])
+        g = groups.setdefault(
+            key,
+            {
+                "job": row["job_id"],
+                "batch": row["batch"],
+                "kind": row["kind"],
+                "at": row["at"],
+                "changes": {},
+                "undone": 0,
+                "total": 0,
+                "undoable": 0,
+            },
+        )
+        g["changes"][row["action"]] = row["n"]
+        g["undone"] += row["undone"]
+        g["total"] += row["n"]
+        if not row["action"].endswith(".create"):  # made tags and albums are kept on undo
+            g["undoable"] += row["n"]
+    items = list(groups.values())
+    if undone is not None:
+        items = [g for g in items if (g["undoable"] > 0 and g["undone"] >= g["undoable"]) == undone]
+    return {"page": page, "batches": items[page * PAGE : (page + 1) * PAGE]}
+
+
+def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
+    rows = conn.execute(
+        "SELECT name, version, status, test_result, updated_at FROM models ORDER BY name, version"
+    )
+    out = []
+    for r in rows:
+        out.append(
+            {
+                "name": r["name"],
+                "version": r["version"],
+                "status": r["status"],
+                "test": json.loads(r["test_result"]) if r["test_result"] else None,
+                "backend": kv_get(conn, f"accel.pick.{r['name']}"),
+            }
+        )
+    from ..models.switch import overview
+
+    return {"models": out, "updates": overview(conn, cfg)}
+
+
+def rules(cfg: Config) -> dict[str, Any]:
+    """The operator's own rules, as written. The one place names appear."""
+    from ..rules.model import load_rules
+
+    path = cfg.rules.file
+    if not path.exists():
+        return {"rules": [], "present": False}
+    r = load_rules(path)
+    return {
+        "present": True,
+        "allow_trash": cfg.rules.allow_trash,
+        "stack_within_s": r.stack_within_s,
+        "rules": [x.model_dump(exclude_none=True) for x in r.rules],
+    }

@@ -1,9 +1,9 @@
 # Example label-to-tag mapping. Safe-for-work labels only.
 #
 # Copy this to the path set in [tagging] mapping (by default
-# /etc/sifter/mapping.toml), keep it outside the repository, and edit it to
-# suit your library. Every tag lands under the parent tag ("Sifter" unless
-# you changed it), so "Scene/Sky" becomes "Sifter/Scene/Sky" in Immich.
+# /etc/siftar/mapping.toml), keep it outside the repository, and edit it to
+# suit your library. Every tag lands under the parent tag ("Siftar" unless
+# you changed it), so "Scene/Sky" becomes "Siftar/Scene/Sky" in Immich.
 #
 # The first part of each tag path is its family. Families can be turned off,
 # and each has a score threshold (0 to 1) and a most-tags-per-photo limit.

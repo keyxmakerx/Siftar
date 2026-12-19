@@ -1,12 +1,12 @@
-# Example deployment. Sifter joins an internal network that has no route to
-# the internet. Add the same network to your Immich server service so Sifter
+# Example deployment. Siftar joins an internal network that has no route to
+# the internet. Add the same network to your Immich server service so Siftar
 # can reach it:
 #
 #   services:
 #     immich-server:
-#       networks: [default, sifter_internal]
+#       networks: [default, siftar_internal]
 #   networks:
-#     sifter_internal:
+#     siftar_internal:
 #       external: true
 #
 # Only the "fetcher" service can reach the internet. It downloads pinned model
@@ -14,11 +14,11 @@
 # no library access. Every other service mounts ./models read-only, except
 # that the web page may leave a "check now" note in ./models/requests.
 
-name: sifter
+name: siftar
 
 services:
-  sifter:
-    image: ghcr.io/keyxmakerx/sifter:latest
+  siftar:
+    image: ghcr.io/keyxmakerx/siftar:latest
     command: ["worker"]                 # runs jobs queued from the web page
     user: "1000:1000"
     read_only: true
@@ -32,19 +32,19 @@ services:
       - /tmp:size=512m,mode=1777
     volumes:
       - ./data:/data
-      - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
-      - ./config/mapping.toml:/etc/sifter/mapping.toml:ro   # your own mapping
-      - ./config/rules.toml:/etc/sifter/rules.toml:ro       # your own rules
-      - ./secrets:/run/secrets/sifter:ro
+      - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
+      - ./config/mapping.toml:/etc/siftar/mapping.toml:ro   # your own mapping
+      - ./config/rules.toml:/etc/siftar/rules.toml:ro       # your own rules
+      - ./secrets:/run/secrets/siftar:ro
       - ./models:/models:ro
-    networks: [sifter_internal]
+    networks: [siftar_internal]
     restart: unless-stopped
 
-  # The web page and control API. It reads only Sifter's database and never
+  # The web page and control API. It reads only Siftar's database and never
   # talks to Immich, so it doesn't join the internal network. It listens on
   # this computer only; put a reverse proxy with sign-on in front of it.
   web:
-    image: ghcr.io/keyxmakerx/sifter:latest
+    image: ghcr.io/keyxmakerx/siftar:latest
     command: ["api", "--host", "0.0.0.0"]
     user: "1000:1000"
     read_only: true
@@ -55,12 +55,12 @@ services:
     ports: ["127.0.0.1:8780:8780"]
     volumes:
       - ./data:/data
-      - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
-      - ./config/rules.toml:/etc/sifter/rules.toml:ro
-      - ./config/mapping.toml:/etc/sifter/mapping.toml:ro
-      - ./secrets:/run/secrets/sifter:ro
+      - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
+      - ./config/rules.toml:/etc/siftar/rules.toml:ro
+      - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
+      - ./secrets:/run/secrets/siftar:ro
       - ./models/requests:/models/requests   # "Check for updates" leaves a note here
-    networks: [sifter_web]
+    networks: [siftar_web]
     restart: unless-stopped
 
   # Looks for new versions of followed models once a day (and when you press
@@ -68,7 +68,7 @@ services:
   # switches a model on: the worker tests new versions and you decide.
   # First download of a model: docker compose run --rm fetcher models fetch
   fetcher:
-    image: ghcr.io/keyxmakerx/sifter:latest
+    image: ghcr.io/keyxmakerx/siftar:latest
     command: ["models", "watch"]
     restart: unless-stopped
     user: "1000:1000"
@@ -83,13 +83,13 @@ services:
       - /tmp:size=64m,mode=1777
     volumes:
       - ./models:/models
-      - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
-    networks: [sifter_egress]
+      - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
+    networks: [siftar_egress]
 
 networks:
-  sifter_internal:
-    name: sifter_internal
+  siftar_internal:
+    name: siftar_internal
     internal: true
-  sifter_egress:
-    name: sifter_egress
-  sifter_web: {}
+  siftar_egress:
+    name: siftar_egress
+  siftar_web: {}

@@ -12,15 +12,15 @@ import pytest
 from starlette.testclient import TestClient
 from test_scoring import LABELS, install_model
 
-from sifter.api.app import create_app
-from sifter.config import Config
-from sifter.db import kv_set, tx, utcnow
-from sifter.models import store as ms
-from sifter.models import switch as msw
-from sifter.models.fetcher import Fetcher, FetchError
-from sifter.models.manifest import Manifest, dump_manifest
-from sifter.models.store import ModelStatus, ModelStore
-from sifter.models.update import (
+from siftar.api.app import create_app
+from siftar.config import Config
+from siftar.db import kv_set, tx, utcnow
+from siftar.models import store as ms
+from siftar.models import switch as msw
+from siftar.models.fetcher import Fetcher, FetchError
+from siftar.models.manifest import Manifest, dump_manifest
+from siftar.models.store import ModelStatus, ModelStore
+from siftar.models.update import (
     CHECK_FILE,
     candidate_version,
     check_for_updates,
@@ -28,8 +28,8 @@ from sifter.models.update import (
     request_path,
     watch,
 )
-from sifter.rails import PAUSE_KV
-from sifter.testing.mock_hf import REPO, REVISION, MockHF
+from siftar.rails import PAUSE_KV
+from siftar.testing.mock_hf import REPO, REVISION, MockHF
 
 NAME = "example-tagger"
 NEW = "abcdef0123456789abcdef0123456789abcdef01"
@@ -191,7 +191,7 @@ def test_tampered_new_version_never_reaches_the_store(env, hub):
 def test_not_enough_disk_space_skips(env, hub, monkeypatch):
     import shutil as _sh
 
-    from sifter.models import update as upd
+    from siftar.models import update as upd
 
     _, store, hf = env
     _, onnx, labels = hub
@@ -476,7 +476,7 @@ def test_check_now_from_the_web_page(env, conn):
 
 
 def test_check_now_without_a_writable_folder(env, conn, monkeypatch):
-    from sifter.models import update as upd
+    from siftar.models import update as upd
 
     c2, *_ = env
 
@@ -492,12 +492,12 @@ def test_check_now_without_a_writable_folder(env, conn, monkeypatch):
 
 
 def test_cli_switch_flow(two, conn, cfg, tmp_path, monkeypatch, capsys):
-    from sifter import cli
+    from siftar import cli
 
     c2, store = two()
-    path = tmp_path / "sifter.toml"
+    path = tmp_path / "siftar.toml"
     path.write_text(
-        f'[sifter]\ndata_dir = "{cfg.sifter.data_dir}"\nsecrets_dir = "{cfg.sifter.secrets_dir}"\n'
+        f'[siftar]\ndata_dir = "{cfg.siftar.data_dir}"\nsecrets_dir = "{cfg.siftar.secrets_dir}"\n'
         f'[models]\ndir = "{store.root}"\n'
         '[[instances]]\nname = "main"\nurl = "http://immich-server:2283"\nkey_file = "main.key"\n'
     )

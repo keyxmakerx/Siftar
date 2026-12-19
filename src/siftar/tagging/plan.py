@@ -1,0 +1,92 @@
+"""Turn model scores into a set of tag paths for one asset.
+
+Pure functions: no I/O, no logging. The input is what the models said about
+the asset; the output is the tag paths (under the parent tag) Siftar wants
+on it. Rules are applied in order: safety filter, mapping, family threshold,
+tag-path safety check, per-family limit (highest scores first), per-asset
+limit.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from . import safety
+from .vocab import Mapping, pretty
+
+
+@dataclass(frozen=True)
+class ModelScores:
+    """One model's output for one asset: label -> score, plus label categories."""
+
+    model: str
+    scores: dict[str, float]
+    categories: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Plan:
+    tags: frozenset[str]  # full paths, e.g. "Siftar/Scene/Sky"
+    safety_skip: bool = False
+    dropped_by_limit: int = 0
+    blocked: int = 0  # candidate tags whose own path names a minor; never written
+
+
+def plan_tags(
+    outputs: list[ModelScores], mapping: Mapping, *, parent: str, max_per_asset: int
+) -> Plan:
+    # 1. Safety comes first and wins over everything.
+    for o in outputs:
+        if safety.flagged(o.scores):
+            return Plan(frozenset(), safety_skip=True)
+
+    # 2. Mapping: candidate (family, path) -> best score.
+    by_label = {(r.model, r.label): r for r in mapping.labels}
+    by_cat = {(c.model, c.category): c for c in mapping.categories}
+    cand: dict[str, tuple[str, float]] = {}
+    blocked: set[str] = set()
+    for o in outputs:
+        for label, score in o.scores.items():
+            rule = by_label.get((o.model, label))
+            if rule is not None:
+                fam = rule.tag.split("/", 1)[0]
+                thr = rule.threshold or mapping.family(fam).threshold
+                path = rule.tag
+            else:
+                cat = o.categories.get(label)
+                crule = by_cat.get((o.model, cat)) if cat is not None else None
+                seg = pretty(label) if crule is not None else None
+                if crule is None or seg is None:
+                    continue
+                fam = crule.family
+                thr = crule.threshold or mapping.family(fam).threshold
+                path = f"{fam}/{seg}"
+            if score < thr or not mapping.family(fam).enabled:
+                continue
+            if safety.indicates_minor(path):
+                blocked.add(path)
+                continue
+            if path not in cand or cand[path][1] < score:
+                cand[path] = (fam, score)
+
+    # 3. Per-family limit, best first, then the per-asset limit.
+    per_fam: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for path, (fam, score) in cand.items():
+        per_fam[fam].append((score, path))
+    kept: list[tuple[float, str]] = []
+    dropped = 0
+    for fam, items in per_fam.items():
+        items.sort(key=lambda x: (-x[0], x[1]))
+        lim = mapping.family(fam).max
+        kept.extend(items[:lim])
+        dropped += max(0, len(items) - lim)
+    kept.sort(key=lambda x: (-x[0], x[1]))
+    dropped += max(0, len(kept) - max_per_asset)
+    tags = frozenset(f"{parent}/{p}" for _, p in kept[:max_per_asset])
+    return Plan(tags, dropped_by_limit=dropped, blocked=len(blocked))
+
+
+def family_of(path: str, parent: str) -> str:
+    rest = path[len(parent) + 1 :] if path.startswith(parent + "/") else path
+    return rest.split("/", 1)[0]

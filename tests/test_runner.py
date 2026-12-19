@@ -2,12 +2,12 @@
 
 import json
 
-from sifter.health import BreakerState
-from sifter.instances import make_client
-from sifter.inventory import run_inventory
-from sifter.jobs import JobKind, JobMode, JobRunner, JobState, RunnerLimits, create_job
-from sifter.rails import KillSwitch, PauseReason
-from sifter.secrets import SecretStore
+from siftar.health import BreakerState
+from siftar.instances import make_client
+from siftar.inventory import run_inventory
+from siftar.jobs import JobKind, JobMode, JobRunner, JobState, RunnerLimits, create_job
+from siftar.rails import KillSwitch, PauseReason
+from siftar.secrets import SecretStore
 
 
 def client_for(cfg, immich, breaker):
@@ -30,7 +30,7 @@ def test_inventory_records_ids_and_types(cfg, conn, immich, breaker, clock):
 
 
 def test_inventory_cursor_paging(cfg, conn, breaker, clock):
-    from sifter.testing.mock_immich import MockImmich
+    from siftar.testing.mock_immich import MockImmich
 
     m = MockImmich(n_images=7, cursor_paging=True)
     with client_for(cfg, m, breaker) as c:
@@ -114,7 +114,7 @@ def test_missing_key_is_not_a_crash(cfg, conn, immich, secrets_dir):
     (secrets_dir / "main.key").unlink()
     import pytest
 
-    from sifter.secrets import SecretMissing
+    from siftar.secrets import SecretMissing
 
     with pytest.raises(SecretMissing):
         make_client(
@@ -175,7 +175,7 @@ def test_parked_after_retries(cfg, conn, immich, breaker, clock, data_dir):
     assert asset_rows(conn)[bad]["status"] == "parked"
 
 
-def test_sifter_fault_stops_job_and_keeps_state(cfg, conn, immich, breaker, clock, data_dir):
+def test_siftar_fault_stops_job_and_keeps_state(cfg, conn, immich, breaker, clock, data_dir):
     with client_for(cfg, immich, breaker) as c:
         run_inventory(conn, cfg, "main", c, sleep=clock.sleep, clock=clock)
     job = create_job(conn, JobKind.TAG, JobMode.DRY_RUN, instance="main")
@@ -191,5 +191,5 @@ def test_sifter_fault_stops_job_and_keeps_state(cfg, conn, immich, breaker, cloc
     row = conn.execute(
         "SELECT state, pause_reason, counters FROM jobs WHERE id=?", (job,)
     ).fetchone()
-    assert row["state"] == "failed" and row["pause_reason"] == "sifter_fault"
+    assert row["state"] == "failed" and row["pause_reason"] == "siftar_fault"
     assert json.loads(row["counters"]) == {}

@@ -1,20 +1,20 @@
 # GPU add-on for compose.yaml. Use one of:
 #
 #   docker compose -f compose.yaml -f compose.gpu.yaml up -d             # Vulkan
-#   SIFTER_GPU_IMAGE=ghcr.io/keyxmakerx/sifter:rocm \
+#   SIFTAR_GPU_IMAGE=ghcr.io/keyxmakerx/siftar:rocm \
 #     docker compose -f compose.yaml -f compose.gpu.yaml up -d           # ROCm
 #
 # Vulkan needs only /dev/dri. ROCm also needs /dev/kfd.
 # The group ids for "video" and "render" differ between hosts: check with
 #   getent group video render
-# and set SIFTER_VIDEO_GID and SIFTER_RENDER_GID if they are not 44 and 992.
+# and set SIFTAR_VIDEO_GID and SIFTAR_RENDER_GID if they are not 44 and 992.
 
 services:
-  sifter:
-    image: ${SIFTER_GPU_IMAGE:-ghcr.io/keyxmakerx/sifter:vulkan}
+  siftar:
+    image: ${SIFTAR_GPU_IMAGE:-ghcr.io/keyxmakerx/siftar:vulkan}
     devices:
       - /dev/dri:/dev/dri
       - /dev/kfd:/dev/kfd
     group_add:
-      - "${SIFTER_VIDEO_GID:-44}"
-      - "${SIFTER_RENDER_GID:-992}"
+      - "${SIFTAR_VIDEO_GID:-44}"
+      - "${SIFTAR_RENDER_GID:-992}"

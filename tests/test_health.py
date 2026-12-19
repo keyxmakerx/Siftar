@@ -1,4 +1,4 @@
-from sifter.health import BreakerState, Health
+from siftar.health import BreakerState, Health
 
 
 def test_opens_after_consecutive_failures_and_probes(breaker, clock, logbuf):

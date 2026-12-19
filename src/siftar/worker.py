@@ -1,0 +1,186 @@
+"""The worker: runs jobs that the control API (or the CLI) queued.
+
+The API never runs a job itself. It writes a ``pending`` row; the worker
+claims it, runs it with the same code the CLI uses, and the job row holds
+the outcome. A live tag or rules job whose mapping or rules file changed
+since its dry run is not run: it pauses with ``rules_changed``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+import time
+from collections.abc import Callable
+
+from . import safelog
+from .config import Config
+from .failures import SiftarError
+from .immich.client import ImmichClient
+from .instances import make_client
+from .jobs import JobKind, JobMode, JobState, set_state
+from .rails import PauseReason
+from .safelog import Event, Level, Ref
+
+WORKER_CLAIMED = Event("worker.claimed")
+WORKER_FAILED = Event("worker.failed", Level.ERROR)
+
+ClientFactory = Callable[[Config, str], ImmichClient]
+
+
+def _default_client(cfg: Config, instance: str) -> ImmichClient:
+    return make_client(cfg, cfg.instance(instance))
+
+
+def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    row = conn.execute(
+        "SELECT * FROM jobs WHERE state = ? ORDER BY id LIMIT 1", (JobState.PENDING.value,)
+    ).fetchone()
+    if row is None:
+        return None
+    cur = conn.execute(
+        "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
+        (JobState.RUNNING.value, row["id"], JobState.PENDING.value),
+    )
+    return row if cur.rowcount == 1 else None
+
+
+def run_one(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    *,
+    client_factory: ClientFactory = _default_client,
+    sleep=None,  # noqa: ANN001 - injectable for tests
+    clock=None,  # noqa: ANN001
+) -> int | None:
+    """Run the oldest pending job. Returns its id, or None if nothing was waiting."""
+    row = claim(conn)
+    if row is None:
+        return None
+    job_id = int(row["id"])
+    kind = JobKind(row["kind"])
+    live = row["mode"] == JobMode.LIVE.value
+    params = json.loads(row["params"] or "{}")
+    instance = row["instance"]
+    kw = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
+    safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
+    try:
+        if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(cfg, kind, row):
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+            return job_id
+        with client_factory(cfg, instance) as client:
+            if kind is JobKind.INVENTORY:
+                from .inventory import run_inventory
+
+                run_inventory(conn, cfg, instance, client, job_id=job_id, **kw)
+            elif kind is JobKind.TAG:
+                from .tagging.job import run_tag_job
+
+                run_tag_job(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    live=live,
+                    job_id=job_id,
+                    force_shift=bool(params.get("confirm")),
+                    **kw,
+                )
+            elif kind is JobKind.REORGANIZE:
+                from .rules.job import run_rules_job
+
+                run_rules_job(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    live=live,
+                    job_id=job_id,
+                    confirm_large=bool(params.get("confirm")),
+                    confirm_trash=bool(params.get("confirm_trash")),
+                    **kw,
+                )
+            elif kind is JobKind.SCORE:
+                from .scoring.job import run_score_job
+
+                run_score_job(
+                    conn, cfg, instance, client, str(params["model"]), job_id=job_id, **kw
+                )
+            elif kind is JobKind.TRANSFER:
+                from .transfer import TransferSpec, run_transfer_job
+
+                spec = TransferSpec.from_job(instance, params)
+                with client_factory(cfg, spec.source) as source:
+                    run_transfer_job(
+                        conn, cfg, spec, source, client, live=live, job_id=job_id, **kw
+                    )
+            elif kind is JobKind.UNDO:
+                from .undo import run_undo
+
+                target = int(params["target"])
+                with contextlib.ExitStack() as stack:
+                    others = {
+                        name: stack.enter_context(client_factory(cfg, name))
+                        for name in _moved_from(conn, target)
+                    }
+                    run_undo(
+                        conn,
+                        cfg,
+                        instance,
+                        client,
+                        target,
+                        live=live,
+                        job_id=job_id,
+                        others=others,
+                        **kw,
+                    )
+            else:
+                raise SiftarError()
+    except (SiftarError, KeyError, ValueError, OSError) as exc:
+        set_state(conn, job_id, JobState.FAILED, PauseReason.SIFTAR_FAULT)
+        safelog.emit(WORKER_FAILED, job=Ref(f"job-{job_id}"), **safelog.exc_fields(exc))
+    return job_id
+
+
+def _moved_from(conn: sqlite3.Connection, job_id: int) -> list[str]:
+    """Instances a job moved originals off (they need a client to restore them)."""
+    rows = conn.execute(
+        "SELECT DISTINCT instance FROM ledger WHERE job_id = ? AND action = 'asset.retire'",
+        (job_id,),
+    )
+    return sorted(r["instance"] for r in rows)
+
+
+def _changed(cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
+    if kind is JobKind.TAG:
+        from .tagging.job import mapping_version
+
+        path = cfg.tagging.mapping
+        return not path.exists() or mapping_version(path) != row["rules_version"]
+    from .rules.job import rules_version
+
+    path = cfg.rules.file
+    return not path.exists() or rules_version(path) != row["rules_version"]
+
+
+def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Record, test and compare new model versions the fetcher brought in."""
+    from .models.switch import TEND_FAILED, tend
+
+    try:
+        tend(conn, cfg)
+    except (SiftarError, KeyError, ValueError, OSError) as exc:
+        safelog.emit(TEND_FAILED, **safelog.exc_fields(exc))
+
+
+def loop(
+    conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
+) -> None:
+    last_tend = -tend_every_s
+    while True:
+        if run_one(conn, cfg) is None:
+            if time.monotonic() - last_tend >= tend_every_s:
+                last_tend = time.monotonic()
+                tend_models(conn, cfg)
+            time.sleep(poll_s)

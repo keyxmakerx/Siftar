@@ -1,0 +1,308 @@
+"""Model manifests: what a model is, where it comes from, and its fingerprints.
+
+A manifest is a small TOML file. It pins a Hugging Face repository to one
+commit and lists every file with its SHA-256. Only ONNX and GGUF weights are
+accepted, never pickle-based formats, because loading a pickle can run code.
+
+Example::
+
+    name = "example-tagger"
+    version = "1.0.0"
+    task = "tag"
+    format = "onnx"
+    license = "apache-2.0"
+    output = "multilabel"
+
+    [source]
+    repo = "example-org/example-tagger"
+    revision = "0123456789abcdef0123456789abcdef01234567"
+    track = "main"      # optional: look for newer commits on this branch
+
+    [[files]]
+    path = "model.onnx"
+    role = "model"
+    sha256 = "..."      # filled in by `siftar models lock`
+    bytes = 12345
+
+    [[files]]
+    path = "labels.csv"
+    role = "labels"
+
+    [input]             # how pictures are prepared (image taggers)
+    size = 448
+    layout = "nhwc"
+    channels = "bgr"
+    activation = "none"
+
+    [labels]            # how the labels file is read
+    name = "name"
+    category = "category"
+    category_names = { "0" = "general", "4" = "character" }
+"""
+
+from __future__ import annotations
+
+import enum
+import tomllib
+from pathlib import Path, PurePosixPath
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+Version = Annotated[str, StringConstraints(pattern=r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$")]
+Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
+# A branch to follow for updates. No "..", no leading slash or dot.
+Branch = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}(/[A-Za-z0-9_-]{1,32}){0,2}$")
+]
+HfRepo = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"),
+]
+
+
+class Task(enum.StrEnum):
+    ROUTE = "route"
+    TAG = "tag"
+    DETECT = "detect"
+    OCR = "ocr"
+    CAPTION = "caption"
+    SPEECH = "speech"
+
+
+class Format(enum.StrEnum):
+    ONNX = "onnx"
+    GGUF = "gguf"
+
+
+class Output(enum.StrEnum):
+    MULTILABEL = "multilabel"  # one score per label
+    DETECTIONS = "detections"  # boxes with a class and a score
+    TEXT = "text"  # OCR, captions, speech
+    EMBEDDING = "embedding"
+
+
+class FileRole(enum.StrEnum):
+    MODEL = "model"
+    WEIGHTS = "weights"  # external data for a large ONNX model
+    PROJECTOR = "projector"  # GGUF vision projector (mmproj)
+    LABELS = "labels"
+    CONFIG = "config"
+
+
+# Extensions allowed per role. Anything else, and every pickle-capable format,
+# is refused when the manifest is read, before any download.
+_ALLOWED_EXT: dict[FileRole, frozenset[str]] = {
+    FileRole.MODEL: frozenset({".onnx", ".gguf"}),
+    FileRole.WEIGHTS: frozenset({".data", ".onnx_data"}),
+    FileRole.PROJECTOR: frozenset({".gguf"}),
+    FileRole.LABELS: frozenset({".csv", ".json", ".txt"}),
+    FileRole.CONFIG: frozenset({".json"}),
+}
+FORBIDDEN_EXT = frozenset(
+    {".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz", ".h5", ".pb"}
+)
+
+
+class ManifestError(ValueError):
+    pass
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Source(_Strict):
+    kind: str = Field("hf", pattern=r"^hf$")
+    repo: HfRepo
+    revision: Commit
+    # Follow this branch for new versions (see models/update.py). None: pinned for good.
+    track: Branch | None = None
+
+
+class ModelFile(_Strict):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    role: FileRole
+    sha256: Sha256 | None = None
+    bytes: int | None = Field(None, ge=1)
+
+    @model_validator(mode="after")
+    def _check_path(self) -> ModelFile:
+        p = PurePosixPath(self.path)
+        if p.is_absolute() or ".." in p.parts or "\\" in self.path or self.path.startswith("."):
+            raise ManifestError("file path must be relative and stay inside the repo")
+        ext = p.suffix.lower()
+        if ext in FORBIDDEN_EXT:
+            raise ManifestError("pickle-capable or unsupported weight format")
+        if ext not in _ALLOWED_EXT[self.role]:
+            raise ManifestError("file extension does not fit its role")
+        return self
+
+
+class Layout(enum.StrEnum):
+    NCHW = "nchw"
+    NHWC = "nhwc"
+
+
+class Resize(enum.StrEnum):
+    PAD = "pad"  # keep the aspect ratio, pad to a square
+    SQUASH = "squash"  # stretch to the square
+    CROP = "crop"  # keep the aspect ratio, cut the centre square
+
+
+class Activation(enum.StrEnum):
+    NONE = "none"  # the model already outputs 0..1
+    SIGMOID = "sigmoid"
+    SOFTMAX = "softmax"
+
+
+class InputSpec(_Strict):
+    """How to turn a picture into the model's input tensor."""
+
+    size: int = Field(448, ge=16, le=2048)
+    layout: Layout = Layout.NHWC
+    channels: Annotated[str, StringConstraints(pattern=r"^(rgb|bgr)$")] = "rgb"
+    scale: float = Field(1.0, gt=0)  # pixel values 0..255 are multiplied by this
+    mean: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    std: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    resize: Resize = Resize.PAD
+    pad: tuple[int, int, int] = (255, 255, 255)
+    activation: Activation = Activation.NONE
+
+    @model_validator(mode="after")
+    def _std_nonzero(self) -> InputSpec:
+        if any(v == 0 for v in self.std):
+            raise ManifestError("std must not be zero")
+        return self
+
+
+class LabelsSpec(_Strict):
+    """How to read the labels file. One label per model output, in order.
+
+    ``csv``: a header row, then one row per label; ``name`` and (optionally)
+    ``category`` name the columns. ``category_names`` turns raw category codes
+    into names, for example ``{"0" = "general", "4" = "character"}``.
+    ``txt``: one label per line. ``json``: a list of names, or of
+    ``{"name": ..., "category": ...}`` objects.
+    """
+
+    name: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] = "name"
+    category: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] | None = None
+    category_names: dict[str, Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,32}$")]] = (
+        Field(default_factory=dict)
+    )
+
+
+class Manifest(_Strict):
+    name: ModelName
+    version: Version
+    task: Task
+    format: Format
+    output: Output
+    license: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9.+-]{1,64}$")]
+    source: Source
+    files: list[ModelFile] = Field(min_length=1, max_length=32)
+    max_total_bytes: int = Field(20 * 1024**3, ge=1)
+    min_ram_mb: int | None = Field(None, ge=1)
+    input: InputSpec | None = None
+    labels: LabelsSpec | None = None
+
+    @model_validator(mode="after")
+    def _check_files(self) -> Manifest:
+        models = [f for f in self.files if f.role is FileRole.MODEL]
+        if len(models) != 1:
+            raise ManifestError("a manifest has exactly one model file")
+        want = ".onnx" if self.format is Format.ONNX else ".gguf"
+        if PurePosixPath(models[0].path).suffix.lower() != want:
+            raise ManifestError("model file does not match the declared format")
+        if self.format is Format.ONNX and any(f.role is FileRole.PROJECTOR for f in self.files):
+            raise ManifestError("projector files are for GGUF models")
+        has_labels = any(f.role is FileRole.LABELS for f in self.files)
+        if self.labels is not None and not has_labels:
+            raise ManifestError("a labels spec needs a labels file")
+        paths = [f.path for f in self.files]
+        if len(paths) != len(set(paths)):
+            raise ManifestError("duplicate file paths")
+        known = sum(f.bytes or 0 for f in self.files)
+        if known > self.max_total_bytes:
+            raise ManifestError("files exceed max_total_bytes")
+        return self
+
+    @property
+    def key(self) -> str:
+        return f"{self.name}@{self.version}"
+
+    @property
+    def locked(self) -> bool:
+        return all(f.sha256 is not None and f.bytes is not None for f in self.files)
+
+    def model_file(self) -> ModelFile:
+        return next(f for f in self.files if f.role is FileRole.MODEL)
+
+    def labels_file(self) -> ModelFile | None:
+        return next((f for f in self.files if f.role is FileRole.LABELS), None)
+
+
+def load_manifest(path: Path) -> Manifest:
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    return Manifest.model_validate(raw)
+
+
+def dump_manifest(m: Manifest) -> str:
+    """Write a manifest back as TOML (no third-party writer needed)."""
+
+    def q(v: object) -> str:
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, int):
+            return str(v)
+        if isinstance(v, float):
+            return repr(v)
+        if isinstance(v, tuple | list):
+            return "[" + ", ".join(q(x) for x in v) + "]"
+        if isinstance(v, dict):
+            return "{ " + ", ".join(f"{q(k)} = {q(x)}" for k, x in sorted(v.items())) + " }"
+        if isinstance(v, enum.Enum):
+            v = v.value
+        s = str(v)
+        if any(c in s for c in '"\\\n\r'):
+            raise ManifestError("value cannot be written safely")
+        return f'"{s}"'
+
+    out = [
+        f"name = {q(m.name)}",
+        f"version = {q(m.version)}",
+        f"task = {q(m.task.value)}",
+        f"format = {q(m.format.value)}",
+        f"output = {q(m.output.value)}",
+        f"license = {q(m.license)}",
+        f"max_total_bytes = {q(m.max_total_bytes)}",
+    ]
+    if m.min_ram_mb is not None:
+        out.append(f"min_ram_mb = {q(m.min_ram_mb)}")
+    out += [
+        "",
+        "[source]",
+        f"kind = {q(m.source.kind)}",
+        f"repo = {q(m.source.repo)}",
+        f"revision = {q(m.source.revision)}",
+    ]
+    if m.source.track is not None:
+        out.append(f"track = {q(m.source.track)}")
+    for f in m.files:
+        out += ["", "[[files]]", f"path = {q(f.path)}", f"role = {q(f.role.value)}"]
+        if f.sha256:
+            out.append(f"sha256 = {q(f.sha256)}")
+        if f.bytes:
+            out.append(f"bytes = {q(f.bytes)}")
+    for section, spec in (("input", m.input), ("labels", m.labels)):
+        if spec is None:
+            continue
+        out += ["", f"[{section}]"]
+        for k, v in spec.model_dump().items():
+            if v is not None and v != {}:
+                out.append(f"{k} = {q(v)}")
+    return "\n".join(out) + "\n"
