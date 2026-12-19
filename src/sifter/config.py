@@ -91,6 +91,14 @@ class ModelsConfig(_Strict):
     agreement_threshold: float = Field(0.95, gt=0, le=1)
 
 
+class AccelConfig(_Strict):
+    backend: Literal["auto", "cpu", "vulkan", "rocm"] = "auto"
+    # "auto" tries ROCm as is, then with the override suggested for this GPU.
+    hsa_override: Annotated[str, StringConstraints(pattern=r"^(auto|off|\d+\.\d+\.\d+)$")] = "auto"
+    cpu_threads: int = Field(4, ge=1, le=256)
+    llama_cpp: dict[Literal["cpu", "vulkan", "rocm"], Path] = Field(default_factory=dict)
+
+
 class SifterConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/sifter")
@@ -107,6 +115,7 @@ class Config(_Strict):
     timeouts: TimeoutsConfig = Field(default_factory=TimeoutsConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
+    accel: AccelConfig = Field(default_factory=AccelConfig)
 
     @field_validator("instances")
     @classmethod

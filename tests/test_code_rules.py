@@ -1,7 +1,8 @@
 """Static rules that keep content out of output.
 
 * Only safelog.py may touch the logging or traceback modules.
-* Only cli.py (JSON output) and safelog.py (log lines) may use stdout.
+* Only cli.py (JSON output), safelog.py (log lines) and the bench worker's
+  JSON result may use stdout.
 * No module calls print().
 * No code formats an exception into a string (str(exc), f"{exc}", repr(exc)).
 """
@@ -41,7 +42,7 @@ def test_logging_only_in_safelog():
 
 def test_stdout_only_in_cli():
     for p in FILES:
-        if p.name in ("cli.py", "safelog.py"):
+        if p.name in ("cli.py", "safelog.py", "worker.py"):
             continue
         assert "sys.stdout" not in p.read_text(), p.name
 

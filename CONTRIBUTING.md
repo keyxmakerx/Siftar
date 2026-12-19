@@ -19,8 +19,14 @@ ruff check . && ruff format --check .
 SIFTER_LOG_STRICT=1 pytest
 ```
 
-Dependencies are pinned with hashes in `requirements.lock`
-(`uv pip compile pyproject.toml --generate-hashes -o requirements.lock`).
+Runtime dependencies are pinned with hashes, one lock per image, in
+`requirements/` (`cpu.lock`, `vulkan.lock`, `rocm.lock`). To refresh one:
+
+```sh
+cd requirements
+uv pip compile cpu.in --generate-hashes --python-version 3.12 \
+  --python-platform x86_64-manylinux_2_34 -o cpu.lock
+```
 
 ## Schema changes
 

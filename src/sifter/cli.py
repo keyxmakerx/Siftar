@@ -177,6 +177,53 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_accel(cfg: Config, args: argparse.Namespace) -> int:
+    from .accel import Backend
+    from .accel.bench import run_bench, run_llama_bench
+    from .accel.probe import probe
+
+    pr = probe(llama_dirs=dict(cfg.accel.llama_cpp))
+    if args.accel_command == "probe":
+        _out(pr.as_dict())
+        return 0
+    store = mstore.ModelStore(cfg.models.dir)
+    name, version = _split_key(args.key)
+    m = store.get_manifest(name, version)
+    path = store.model_path(m)
+    if not path.is_file():
+        raise KeyError("model not fetched")
+    if m.format.value == "gguf":
+        rows = run_llama_bench(
+            path, dict(cfg.accel.llama_cpp), pr, hsa_override=cfg.accel.hsa_override
+        )
+        _out(
+            {
+                "model": m.key,
+                "results": [
+                    {k: (v.value if hasattr(v, "value") else v) for k, v in vars(r).items()}
+                    for r in rows
+                ],
+            }
+        )
+        return 0
+    wanted = [Backend(b) for b in args.backends.split(",")] if args.backends else None
+    rep = run_bench(
+        path,
+        m.name,
+        pr,
+        backends=wanted,
+        runs=args.runs,
+        threads=cfg.accel.cpu_threads,
+        hsa_override=cfg.accel.hsa_override,
+    )
+    if args.save:
+        conn = _open(cfg)
+        with tx(conn):
+            kv_set(conn, f"accel.pick.{m.name}", rep.pick.value)
+    _out({"hardware": pr.as_dict(), **rep.as_dict()})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sifter", description="Offline tagging for Immich")
     p.add_argument("--config", type=Path, default=None)
@@ -207,6 +254,14 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("key", help="name@version")
     mr = msub.add_parser("rollback", help="switch back to the previous version")
     mr.add_argument("key", help="model name")
+    sa = sub.add_parser("accel", help="hardware probe and speed test")
+    asub = sa.add_subparsers(dest="accel_command", required=True)
+    asub.add_parser("probe", help="what this machine can run (no model loaded)")
+    ab = asub.add_parser("bench", help="time each backend and compare it with the CPU")
+    ab.add_argument("key", help="name@version of a fetched model")
+    ab.add_argument("--runs", type=int, default=5)
+    ab.add_argument("--backends", default=None, help="e.g. cpu,vulkan,rocm")
+    ab.add_argument("--save", action="store_true", help="remember the pick for this model")
     return p
 
 
@@ -219,6 +274,7 @@ _COMMANDS = {
     "pin": cmd_pin,
     "inventory": cmd_inventory,
     "models": cmd_models,
+    "accel": cmd_accel,
 }
 
 

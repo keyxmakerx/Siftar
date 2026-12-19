@@ -1,0 +1,2 @@
+-r base.in
+onnxruntime-migraphx>=1.27

@@ -14,9 +14,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Inference on the CPU. The GPU images swap or add packages:
+#   vulkan: onnxruntime-ep-webgpu (WebGPU plugin, Dawn on Vulkan)
+#   rocm:   onnxruntime-migraphx instead of onnxruntime
+infer = [
+    "onnxruntime>=1.24",
+    "numpy>=2",
+]
+vulkan = [
+    "onnxruntime-ep-webgpu>=0.6",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+    "onnx>=1.17",
+    "sifter[infer]",
 ]
 
 [project.scripts]

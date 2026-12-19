@@ -1,0 +1,2 @@
+-r cpu.in
+onnxruntime-ep-webgpu>=0.6
