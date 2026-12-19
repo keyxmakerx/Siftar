@@ -39,3 +39,8 @@ video_extract_s = 300
 
 [retry]
 schedule_s = [300, 1800, 10800]         # then the asset is parked
+
+[models]
+dir = "/models"                         # manifests, staging and the verified store
+update_policy = "notify"                # off, notify (ask first) or auto
+agreement_threshold = 0.95              # share of tags a new version must agree on

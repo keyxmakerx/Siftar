@@ -12,12 +12,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from . import __version__, safelog
 from .config import Config, load
 from .db import connect, kv_set, migrate, tx
 from .failures import SifterError
 from .instances import make_client, pin
 from .inventory import run_inventory
+from .models import store as mstore
+from .models.fetcher import Fetcher
+from .models.manifest import dump_manifest
 from .rails import PAUSE_KV
 from .safelog import Event, Level
 
@@ -111,6 +116,67 @@ def cmd_inventory(cfg: Config, args: argparse.Namespace) -> int:
     return 0 if result.state.value == "done" else 2
 
 
+def _split_key(key: str) -> tuple[str, str]:
+    name, _, version = key.partition("@")
+    if not name or not version:
+        raise KeyError("use name@version")
+    return name, version
+
+
+def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
+    store = mstore.ModelStore(cfg.models.dir)
+    sub = args.models_command
+    if sub == "add":
+        m = store.add_manifest(args.manifest)
+        _out({"added": m.key, "locked": m.locked})
+        return 0
+    if sub == "lock":
+        # Network: run in the fetcher role. Writes the locked manifest back.
+        name, version = _split_key(args.key)
+        m = store.get_manifest(name, version)
+        with Fetcher(store) as f:
+            locked = f.lock(m)
+        store.manifest_path(name, version).write_text(dump_manifest(locked))
+        _out({"locked": locked.key, "files": len(locked.files)})
+        return 0
+    if sub == "fetch":
+        # Network: run in the fetcher role. Never opens the database.
+        todo = [m for m in store.list_manifests() if args.key in (None, m.key)]
+        results = {}
+        with Fetcher(store) as f:
+            for m in todo:
+                if store.final_dir(m).exists() and store.verify_dir(m, store.final_dir(m)).ok:
+                    results[m.key] = "present"
+                    continue
+                rep = f.fetch(m)
+                results[m.key] = "ok" if rep.ok else "refused"
+        _out({"fetched": results})
+        return 0 if all(v != "refused" for v in results.values()) else 2
+    conn = _open(cfg)
+    if sub == "sync":
+        _out(mstore.sync_receipts(conn, store))
+        return 0
+    if sub == "list":
+        rows = {
+            f"{r['name']}@{r['version']}": r["status"]
+            for r in conn.execute("SELECT name, version, status FROM models ORDER BY name, version")
+        }
+        for m in store.list_manifests():
+            rows.setdefault(m.key, "not_fetched" if m.locked else "unlocked")
+        _out({"models": rows})
+        return 0
+    name, version = _split_key(args.key) if sub != "rollback" else (args.key, "")
+    if sub == "activate":
+        mstore.activate(conn, name, version)
+    elif sub == "hold":
+        mstore.hold(conn, name, version)
+    elif sub == "rollback":
+        _out({"active": mstore.rollback(conn, name)})
+        return 0
+    _out({sub: f"{name}@{version}"})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sifter", description="Offline tagging for Immich")
     p.add_argument("--config", type=Path, default=None)
@@ -126,6 +192,21 @@ def build_parser() -> argparse.ArgumentParser:
     si = sub.add_parser("inventory", help="record which assets exist (writes nothing)")
     si.add_argument("--instance", required=True)
     si.add_argument("--resume", type=int, default=None, help="job id to resume")
+    sm = sub.add_parser("models", help="add, fetch, verify and switch local models")
+    msub = sm.add_subparsers(dest="models_command", required=True)
+    ma = msub.add_parser("add", help="validate a manifest and add it to the store")
+    ma.add_argument("manifest", type=Path)
+    ml = msub.add_parser("lock", help="fill in file hashes from the pinned commit (network)")
+    ml.add_argument("key", help="name@version")
+    mf = msub.add_parser("fetch", help="download and verify models (network)")
+    mf.add_argument("key", nargs="?", default=None, help="name@version, or all")
+    msub.add_parser("sync", help="record fetched models after re-verifying them")
+    msub.add_parser("list", help="every model and its status")
+    for verb in ("activate", "hold"):
+        x = msub.add_parser(verb)
+        x.add_argument("key", help="name@version")
+    mr = msub.add_parser("rollback", help="switch back to the previous version")
+    mr.add_argument("key", help="model name")
     return p
 
 
@@ -137,6 +218,7 @@ _COMMANDS = {
     "resume": cmd_pause,
     "pin": cmd_pin,
     "inventory": cmd_inventory,
+    "models": cmd_models,
 }
 
 
@@ -146,6 +228,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = load(args.config)
         return _COMMANDS[args.command](cfg, args)
+    except ValidationError as exc:
+        # Name the fields that are wrong (schema keys only, never their values).
+        _out({"invalid": [".".join(str(p) for p in e["loc"]) for e in exc.errors()]})
+        safelog.emit(CLI_ERROR, **safelog.exc_fields(exc))
+        return 2
+    except ValueError as exc:
+        safelog.emit(CLI_ERROR, **safelog.exc_fields(exc))
+        return 2
     except SifterError as exc:
         safelog.emit(CLI_ERROR, **safelog.exc_fields(exc))
         return 2

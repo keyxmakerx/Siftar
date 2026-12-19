@@ -9,8 +9,9 @@
 #     sifter_internal:
 #       external: true
 #
-# Model downloads (a separate fetcher with its own narrow egress) arrive in a
-# later release.
+# Only the "fetcher" service can reach the internet. It downloads pinned model
+# files from Hugging Face into ./models and has no database, no Immich key and
+# no library access. Every other service mounts ./models read-only.
 
 name: sifter
 
@@ -32,10 +33,33 @@ services:
       - ./data:/data
       - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
       - ./secrets:/run/secrets/sifter:ro
+      - ./models:/models:ro
     networks: [sifter_internal]
     restart: unless-stopped
+
+  fetcher:
+    image: ghcr.io/keyxmakerx/sifter:latest
+    # Run on demand: docker compose run --rm fetcher models fetch
+    command: ["models", "fetch"]
+    profiles: ["fetch"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    cpus: 1
+    cpu_shares: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./models:/models
+      - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
+    networks: [sifter_egress]
 
 networks:
   sifter_internal:
     name: sifter_internal
     internal: true
+  sifter_egress:
+    name: sifter_egress

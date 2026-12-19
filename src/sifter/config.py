@@ -79,6 +79,18 @@ class RetryConfig(_Strict):
     schedule_s: list[int] = Field(default_factory=lambda: [300, 1800, 10800])
 
 
+class UpdatePolicy(enum.StrEnum):
+    OFF = "off"  # never fetch new versions on its own
+    NOTIFY = "notify"  # fetch and test, then ask before switching
+    AUTO = "auto"  # switch when agreement and safety checks pass
+
+
+class ModelsConfig(_Strict):
+    dir: Path = Path("/models")
+    update_policy: UpdatePolicy = UpdatePolicy.NOTIFY
+    agreement_threshold: float = Field(0.95, gt=0, le=1)
+
+
 class SifterConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/sifter")
@@ -94,6 +106,7 @@ class Config(_Strict):
     breaker: BreakerSettings = Field(default_factory=BreakerSettings)
     timeouts: TimeoutsConfig = Field(default_factory=TimeoutsConfig)
     retry: RetryConfig = Field(default_factory=RetryConfig)
+    models: ModelsConfig = Field(default_factory=ModelsConfig)
 
     @field_validator("instances")
     @classmethod

@@ -49,7 +49,7 @@ pytest
 sifter --config config/sifter.example.toml check-config
 ```
 
-See [docs/architecture.md](docs/architecture.md) and
+See [docs/architecture.md](docs/architecture.md), [docs/models.md](docs/models.md) and
 [docs/privacy.md](docs/privacy.md).
 
 ## Contributing
