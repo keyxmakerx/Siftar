@@ -193,7 +193,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
 
     def get_rules(conn, request, body):  # noqa: ANN001, ANN202
         try:
-            return JSONResponse(views.rules(cfg))
+            return JSONResponse(views.rules(cfg, conn))
         except (OSError, ValueError):
             return _err("rules_invalid", 422)
 
@@ -351,6 +351,53 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             audit(conn, "stop", r["id"])
         return JSONResponse({"job": r["id"], "state": "stopped"})
 
+    # -- rules editor (see rules/edit.py) ---------------------------------------
+
+    def post_rules_check(conn, request, body):  # noqa: ANN001, ANN202
+        from ..rules import edit
+
+        res = edit.check(cfg, body)
+        res.pop("_rules", None)
+        return JSONResponse(res)
+
+    def post_rules(conn, request, body):  # noqa: ANN001, ANN202
+        # Save, then straight into a dry run on the chosen server.
+        from ..rules import edit
+        from ..rules.job import rules_version
+
+        instance = body.pop("instance", None)
+        if not isinstance(instance, str):
+            return _err("invalid", 422)
+        cfg.instance(instance)  # KeyError -> 404
+        try:
+            save_id = edit.save(conn, cfg, body)
+        except edit.EditRefused as exc:
+            if exc.problems:
+                return JSONResponse({"error": exc.code, "problems": exc.problems}, status_code=422)
+            return _err(exc.code, 409)
+        with tx(conn):
+            ensure_row(conn, instance)
+        jid = create_job(
+            conn,
+            JobKind.REORGANIZE,
+            JobMode.DRY_RUN,
+            instance=instance,
+            rules_version=rules_version(cfg.rules.file),
+        )
+        edit.link_job(conn, save_id, jid)
+        with tx(conn):
+            audit(conn, "create.reorganize", jid)
+        return JSONResponse({"save": save_id, "job": jid, "mode": "dry_run"}, status_code=201)
+
+    def post_rules_undo(conn, request, body):  # noqa: ANN001, ANN202
+        from ..rules import edit
+
+        try:
+            new_id = edit.undo(conn, cfg, _int(request, "id"))
+        except edit.EditRefused as exc:
+            return _err(exc.code, 409)
+        return JSONResponse({"undone": _int(request, "id"), "save": new_id})
+
     routes = [
         Route("/api/status", endpoint(get_status)),
         Route("/api/jobs", endpoint(get_jobs)),
@@ -364,6 +411,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/history", endpoint(get_history)),
         Route("/api/models", endpoint(get_models)),
         Route("/api/rules", endpoint(get_rules)),
+        Route("/api/rules", endpoint(post_rules), methods=["POST"]),
+        Route("/api/rules/check", endpoint(post_rules_check), methods=["POST"]),
+        Route("/api/rules/saves/{id}/undo", endpoint(post_rules_undo), methods=["POST"]),
         Route("/api/pause", endpoint(post_pause), methods=["POST"]),
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
     ]

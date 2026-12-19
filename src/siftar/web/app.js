@@ -36,6 +36,12 @@
     shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
     plus: "M12 5v14 M5 12h14",
     refresh: "M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5",
+    drag: "M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01",
+    up: "M6 15l6-6 6 6",
+    down: "M6 9l6 6 6-6",
+    x: "M18 6L6 18 M6 6l12 12",
+    trash: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
+    save: "M5 3h11l3 3v15H5z M8 3v5h8 M8 21v-7h8v7",
   };
 
   function icon(name) {
@@ -221,6 +227,15 @@
     roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
     confirm_target: "The server name you typed doesn't match. Nothing was moved.",
     network: "Couldn't reach Siftar. Check that it is running.",
+    rule_invalid: "Some rules need fixing first. They are marked in the list.",
+    rules_changed_on_disk: "The rules file was changed on the server after this page loaded it, so Siftar didn't save over it. Press Discard changes to load the new file.",
+    rules_changed_since: "The rules file has changed since that save, so undo would throw away newer edits. Nothing was changed.",
+    already_undone: "That save was already undone.",
+    backup_missing: "The backup for that save is missing from Siftar's data folder, so it can't be put back.",
+    rules_readonly: "Siftar can't write the rules file. Check that its folder isn't read-only.",
+    no_change: "Nothing has changed, so there is nothing to save.",
+    too_many: "That's more than Siftar allows in one rules file.",
+    not_a_rule: "Something in these rules isn't valid.",
   };
 
   class ApiError extends Error {
@@ -262,7 +277,10 @@
     }
     if (!r.ok) {
       const code = data && typeof data.error === "string" && ERRORS[data.error] ? data.error : "";
-      throw new ApiError(code, r.status);
+      const err = new ApiError(code, r.status);
+      // Problem codes and rule numbers only; the page turns them into fixed words.
+      if (data && Array.isArray(data.problems)) err.problems = data.problems;
+      throw err;
     }
     return data;
   }
@@ -1076,56 +1094,400 @@
   };
 
   // ---------------------------------------------------------------- rules
+  // The rules editor. Edits stay in RE (this tab only) until Save, which
+  // checks them on the server, keeps the old file as a backup, and goes
+  // straight into a dry run. Tag suggestions come only from the operator's
+  // own tag mapping, sent by the API.
+
+  const PROBLEMS = {
+    title: "Give the rule a name: letters, numbers and simple punctuation, up to 64 characters.",
+    title_taken: "Another rule already has this name.",
+    needs_tags: "Add at least one tag under \u201cany of these\u201d or \u201call of these\u201d.",
+    tag_format: "Tags look like Group/Name, for example Scene/Beach.",
+    tag_group_unknown: "A tag here uses a group that isn't in your tag mapping, so no item would ever have it.",
+    type: "Pick photos, videos, or both.",
+    album_name: "Album names use letters, numbers and simple punctuation, up to 64 characters.",
+    rating_range: "Ratings go from 0 to 5.",
+    needs_action: "Pick at least one thing for the rule to do.",
+    trash_alone: "Moving to the trash goes in a rule of its own, with nothing else to do.",
+    trash_off: "Trash rules are turned off in Siftar's settings, so this one can't be added or changed.",
+    not_a_rule: "Something in this rule isn't valid.",
+    too_many: "That's more rules than Siftar allows (500).",
+  };
+  const problemWords = (c) => PROBLEMS[c] || PROBLEMS.not_a_rule;
+
+  // The editor's state survives the page's 5-second refresh.
+  const RE = { base: undefined, rules: null, sel: 0, dirty: false, problems: [], stackS: 10 };
+
+  const blankRule = (n) => ({ title: n > 1 ? `New rule ${n}` : "New rule", enabled: true, when: { any: [], all: [], none: [] }, then: {} });
+
+  function copyRules(list) {
+    return list.map((r) => ({
+      title: r.title,
+      enabled: r.enabled !== false,
+      when: { any: [...(r.when.any || [])], all: [...(r.when.all || [])], none: [...(r.when.none || [])], ...(r.when.type ? { type: r.when.type } : {}) },
+      then: { ...r.then },
+    }));
+  }
+
+  // What goes to the server: only what the rule sets.
+  function payload(list) {
+    return list.map((r) => {
+      const when = {};
+      for (const k of ["any", "all", "none"]) if (r.when[k].length) when[k] = r.when[k];
+      if (r.when.type) when.type = r.when.type;
+      const then = {};
+      for (const [k, v] of Object.entries(r.then)) {
+        if (v === undefined || v === null || v === "") continue;
+        if ((k === "trash" || k === "stack") && v !== true) continue;
+        then[k] = v;
+      }
+      const out = { title: r.title.trim(), when, then };
+      if (!r.enabled) out.enabled = false;
+      return out;
+    });
+  }
+
+  const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}(\/[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}){1,3}$/;
+
+  function ruleSummary(r, stackS, allowTrash) {
+    const tags = (list) => (list || []).map((x) => h("span.tag", x));
+    const w = r.when;
+    const t = r.then;
+    const cond = h("div.tags");
+    if (w.any && w.any.length) add(cond, [h("span.muted", "has any of"), tags(w.any)]);
+    if (w.all && w.all.length) add(cond, [h("span.muted", w.any && w.any.length ? "and all of" : "has all of"), tags(w.all)]);
+    if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
+    if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
+    const then = h("div.tags", h("span.muted", "then"));
+    if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
+    if (t.archive !== undefined && t.archive !== null) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
+    if (t.favorite !== undefined && t.favorite !== null) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
+    if (t.rating !== undefined && t.rating !== null) add(then, [pill(`Rating ${t.rating}`, "p")]);
+    if (t.stack) add(then, [pill(`Stack items taken within ${num(stackS)} seconds`, "p")]);
+    if (t.trash) add(then, [pill(allowTrash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
+    return [cond, then];
+  }
+
+  function switchBox(id, checked, label, onchange, disabled) {
+    return h("label.sw", { for: id },
+      h("input", { id, type: "checkbox", role: "switch", checked, disabled, onchange: (e) => onchange(e.target.checked) }),
+      h("span.track", { "aria-hidden": "true" }),
+      h("span.lbl", label));
+  }
 
   SCREENS.rules = async () => {
     let r;
-    const out = [];
+    let lastDry = null;
+    try {
+      [r, lastDry] = await Promise.all([
+        api("rules"),
+        jobs().then((l) => l.find((j) => j.kind === "reorganize" && j.mode === "dry_run" && j.instance === instanceId())).catch(() => null),
+      ]);
+    } catch (e) {
+      return [head("Rules"), errorLine(e, () => render(true))];
+    }
+    const serverChanged = RE.dirty && RE.base !== undefined && RE.base !== r.version;
+    if (!RE.dirty || RE.rules === null) {
+      RE.base = r.version;
+      RE.rules = copyRules(r.rules || []);
+      RE.stackS = r.stack_within_s || 10;
+      RE.problems = [];
+      RE.sel = Math.min(RE.sel, Math.max(0, RE.rules.length - 1));
+    }
+    const vocab = r.vocab || { present: false, tags: [], groups: [] };
+    const allowTrash = !!r.allow_trash;
+    const wasTrash = new Set((r.rules || []).filter((x) => x.then.trash).map((x) => x.title));
     const slot = h("div");
-    const dry = btn("Dry run", { icon: "flask", disabled: !S.status.instances.length });
+    const body = h("div");
+    const listId = "rule-tags";
+
+    const dry = btn("Dry run", { kind: "g", icon: "flask", disabled: !S.status.instances.length || !r.present || RE.dirty || r.invalid,
+      title: RE.dirty ? "Save first, or discard your changes" : undefined });
     dry.addEventListener("click", () => act(dry, slot, async () => {
       const res = await api("jobs", { kind: "rules", instance: instanceId() });
       location.hash = `#/plan/${res.job}`;
     }));
-    try {
-      r = await api("rules");
-    } catch (e) {
-      return [head("Rules"), errorLine(e, () => render(true))];
+    const discard = btn("Discard changes", { kind: "g", disabled: !RE.dirty });
+    discard.addEventListener("click", async () => {
+      const yes = await confirmDialog({ title: "Discard your changes?", body: "The rules go back to what is in the rules file now.", ok: "Discard", danger: true });
+      if (!yes) return;
+      RE.dirty = false;
+      RE.rules = null;
+      render(false);
+    });
+    const save = btn("Save and dry run", { icon: "save", disabled: !RE.dirty || !S.status.instances.length });
+    save.addEventListener("click", () => act(save, slot, async () => {
+      const rules = payload(RE.rules);
+      const chk = await api("rules/check", { rules, stack_within_s: RE.stackS });
+      RE.problems = chk.problems || [];
+      if (!chk.ok) {
+        const first = RE.problems.find((p) => Number.isInteger(p.rule));
+        if (first) RE.sel = first.rule;
+        paint();
+        throw new ApiError(RE.problems.some((p) => !Number.isInteger(p.rule)) ? RE.problems[0].code : "rule_invalid", 422);
+      }
+      const s = chk.summary;
+      const parts = [];
+      if (s.added) parts.push(`${num(s.added)} new`);
+      if (s.changed) parts.push(`${num(s.changed)} changed`);
+      if (s.moved) parts.push(`${num(s.moved)} moved`);
+      if (s.removed) parts.push(`${num(s.removed)} removed`);
+      if (s.settings_changed) parts.push("stack gap changed");
+      const yes = await confirmDialog({
+        title: "Save these rules?",
+        body: [
+          h("p.say", `This saves ${num(s.rules)} ${s.rules === 1 ? "rule" : "rules"}${parts.length ? `: ${parts.join(", ")}` : ""}.${s.off ? ` ${num(s.off)} switched off.` : ""}`),
+          h("p.say", `Siftar keeps the current rules file as a backup, so you can undo this save. Then it does a dry run on ${instanceId()}. Nothing changes in Immich until you press Write for real.`),
+        ],
+        ok: "Save and dry run",
+      });
+      if (!yes) return;
+      let res;
+      try {
+        res = await api("rules", { base: RE.base, rules, stack_within_s: RE.stackS, instance: instanceId() });
+      } catch (e) {
+        if (e.problems) { RE.problems = e.problems; paint(); }
+        throw e;
+      }
+      RE.dirty = false;
+      RE.rules = null;
+      location.hash = `#/plan/${res.job}`;
+    }));
+
+    const touch = () => {
+      RE.dirty = true;
+      RE.problems = [];
+      save.disabled = !S.status.instances.length;
+      discard.disabled = false;
+      dry.disabled = true;
+      dry.title = "Save first, or discard your changes";
+    };
+
+    function move(from, to) {
+      if (to < 0 || to >= RE.rules.length || from === to) return;
+      const [x] = RE.rules.splice(from, 1);
+      RE.rules.splice(to, 0, x);
+      RE.sel = to;
+      touch();
+      paint();
     }
-    out.push(head("Rules", r.present ? dry : null), slot);
-    if (!r.present) {
-      out.push(card("No rules yet",
-        h("p.say", "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."),
-        h("p.note", "Copy config/rules.example.toml to config/rules.toml to start, then come back here.")));
-      return out;
+
+    function ruleList() {
+      const ol = h("ol.rl", { "aria-label": "Your rules, in order" });
+      let dragFrom = null;
+      RE.rules.forEach((x, i) => {
+        if (!matches(x.title, ...x.when.any, ...x.when.all)) return;
+        const bad = RE.problems.some((p) => p.rule === i);
+        const li = h(i === RE.sel ? "li.cur" : "li", { draggable: "true" },
+          h("span.h", { title: "Drag to reorder" }, icon("drag")),
+          h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; paint(); } },
+            h("span.nr.n", `${i + 1}`), h("b", x.title || "Untitled"),
+            bad ? h("span.pill.err", { title: "Needs fixing" }, icon("alert"), h("span.vh", "Needs fixing")) : null,
+            x.enabled ? null : h("span.pill", "Off")),
+          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} up`, disabled: i === 0, onclick: () => move(i, i - 1) }, icon("up")),
+          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} down`, disabled: i === RE.rules.length - 1, onclick: () => move(i, i + 1) }, icon("down")),
+          switchBox(`rl-on-${i}`, x.enabled, h("span.vh", `${x.title} on`), (v) => { x.enabled = v; touch(); paint(); }));
+        li.addEventListener("dragstart", (e) => { dragFrom = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
+        li.addEventListener("dragover", (e) => { e.preventDefault(); li.classList.add("over"); });
+        li.addEventListener("dragleave", () => li.classList.remove("over"));
+        li.addEventListener("drop", (e) => { e.preventDefault(); li.classList.remove("over"); if (dragFrom !== null) move(dragFrom, i); });
+        add(ol, [li]);
+      });
+      const addBtn = btn("Add rule", { kind: "o", icon: "plus", onclick: () => {
+        let n = 1;
+        while (RE.rules.some((x) => x.title === blankRule(n).title)) n += 1;
+        RE.rules.push(blankRule(n));
+        RE.sel = RE.rules.length - 1;
+        touch();
+        paint();
+        document.getElementById("re-title")?.select();
+      } });
+      return h("section.card",
+        h("h2", "Your rules, in order"),
+        RE.rules.length ? ol : h("p.note", "No rules yet."),
+        h("div.head", addBtn),
+        h("p.note", "When two rules set the same thing, the higher one wins. Drag a rule, or use the arrows, to change the order."));
     }
-    out.push(h("p.say", "Your rules, in order. When two rules set the same thing, the higher one wins."));
-    const shown = r.rules.map((x, i) => [x, i]).filter(([x]) => matches(x.title, ...(x.when.all || []), ...(x.when.any || [])));
-    if (!shown.length) out.push(card(null, h("p.say", "Nothing matches your search.")));
-    for (const [x, i] of shown) {
-      const w = x.when;
-      const t = x.then;
-      const tags = (list) => (list || []).map((s) => h("span.tag", s));
-      const cond = h("div.tags");
-      if (w.all && w.all.length) add(cond, [h("span.muted", "has all of"), tags(w.all)]);
-      if (w.any && w.any.length) add(cond, [h("span.muted", w.all && w.all.length ? "and any of" : "has any of"), tags(w.any)]);
-      if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
-      if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
-      const then = h("div.tags", h("span.muted", "then"));
-      if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
-      if (t.archive !== undefined) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
-      if (t.favorite !== undefined) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
-      if (t.rating !== undefined) add(then, [pill(`Rating ${t.rating}`, "p")]);
-      if (t.stack) add(then, [pill(`Stack items taken within ${num(r.stack_within_s)} seconds`, "p")]);
-      if (t.trash) add(then, [pill(r.allow_trash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
-      out.push(h("section.card.job.one", h("h3", h("span.pill", `${i + 1}`), x.title), cond, then));
+
+    function chipField(rule, key, label, hint) {
+      const id = `re-${key}`;
+      const errId = `${id}-err`;
+      const input = h("input.in", { id, type: "text", list: listId, autocomplete: "off", spellcheck: "false", placeholder: "Add a tag, like Scene/Beach", "aria-describedby": errId });
+      const err = h("p.note.err", { id: errId, role: "status" });
+      const addTag = () => {
+        const v = input.value.trim();
+        if (!v) return;
+        if (!TAG_RE.test(v)) { err.textContent = PROBLEMS.tag_format; return; }
+        if (vocab.present && !vocab.groups.includes(v.split("/")[0])) { err.textContent = PROBLEMS.tag_group_unknown; return; }
+        if (!rule.when[key].includes(v)) rule.when[key].push(v);
+        touch();
+        paint();
+        document.getElementById(id)?.focus();
+      };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+      const chips = h("div.tags", ...rule.when[key].map((t, j) => h("span.tag.x", t,
+        h("button", { type: "button", "aria-label": `Remove ${t}`, onclick: () => { rule.when[key].splice(j, 1); touch(); paint(); document.getElementById(id)?.focus(); } }, icon("x")))));
+      const probs = RE.problems.filter((p) => p.rule === RE.sel && p.field === key);
+      return h("div.blk",
+        h("label.f", { for: id }, label),
+        rule.when[key].length ? chips : null,
+        h("div.row", input, btn("Add", { kind: "g", onclick: addTag })),
+        hint ? h("p.note", hint) : null,
+        err,
+        ...probs.map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code))));
     }
-    out.push(h("p.note", "Rules live in your rules file. Change them there and press Dry run to see the effect. Editing rules on this page comes in a later version."));
-    if (r.rules.some((x) => x.then.trash)) {
-      out.push(h("p.note", r.allow_trash
-        ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."
-        : "Trash rules are off, so a rule that moves items to the trash only counts them. Turn on allow_trash in the rules part of Siftar's settings to use them."));
+
+    function selectField(id, label, value, options, onchange, disabled) {
+      const sel = h("select.in", { id, disabled, onchange: (e) => onchange(e.target.value) },
+        ...options.map(([v, t]) => h("option", { value: v, selected: String(value ?? "") === v }, t)));
+      return h("label.f", { for: id }, label, sel);
     }
-    return out;
+
+    function editor() {
+      const rule = RE.rules[RE.sel];
+      if (!rule) {
+        return h("section.card.line", h("h2", "Rule editor"), h("p.say", "Add a rule to start."));
+      }
+      const probs = RE.problems.filter((p) => p.rule === RE.sel);
+      const fieldProbs = (f) => probs.filter((p) => p.field === f).map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code)));
+      const t = rule.then;
+      const trashOn = !!t.trash;
+      const trashLocked = !allowTrash && !(trashOn && wasTrash.has(rule.title));
+      const title = h("input.in", { id: "re-title", type: "text", maxlength: 64, autocomplete: "off", value: rule.title });
+      title.addEventListener("input", () => { rule.title = title.value; touch(); });
+      // Only the list repaints here, so a click into the next field isn't lost.
+      title.addEventListener("change", () => paintList());
+      const setThen = (k, v) => { if (v === "" || v === undefined) delete t[k]; else t[k] = v; touch(); paint(); };
+      const del = btn("Delete rule", { kind: "x", icon: "trash" });
+      del.addEventListener("click", async () => {
+        const yes = await confirmDialog({ title: `Delete ${rule.title || "this rule"}?`, body: "It goes when you save. Until then, Discard changes brings it back.", ok: "Delete", danger: true });
+        if (!yes) return;
+        RE.rules.splice(RE.sel, 1);
+        RE.sel = Math.max(0, RE.sel - 1);
+        touch();
+        paint();
+      });
+
+      const thenBlk = h("div.blk",
+        h("b.lead", "Then"),
+        h("label.f", { for: "re-album" }, "Add to a Siftar album (leave empty for none)",
+          h("input.in", { id: "re-album", type: "text", maxlength: 64, autocomplete: "off", value: t.album || "", disabled: trashOn,
+            oninput: (e) => { if (e.target.value.trim()) t.album = e.target.value.trim(); else delete t.album; touch(); } })),
+        h("p.note", `An album Siftar makes and owns, named \u201c${r.album_prefix || "Siftar: "}\u2026\u201d. Albums you made are never touched.`),
+        ...fieldProbs("album"),
+        h("div.g3",
+          selectField("re-archive", "Archive", t.archive === undefined ? "" : t.archive ? "1" : "0",
+            [["", "Leave as is"], ["1", "Archive"], ["0", "Back to the timeline"]],
+            (v) => setThen("archive", v === "" ? undefined : v === "1"), trashOn),
+          selectField("re-fav", "Favourite", t.favorite === undefined ? "" : t.favorite ? "1" : "0",
+            [["", "Leave as is"], ["1", "Mark favourite"], ["0", "Not favourite"]],
+            (v) => setThen("favorite", v === "" ? undefined : v === "1"), trashOn),
+          selectField("re-rating", "Rating", t.rating ?? "",
+            [["", "Leave as is"], ...[0, 1, 2, 3, 4, 5].map((n) => [String(n), n ? `${n} star${n > 1 ? "s" : ""}` : "No stars"])],
+            (v) => setThen("rating", v === "" ? undefined : Number(v)), trashOn)),
+        ...fieldProbs("rating"),
+        switchBox("re-stack", !!t.stack, `Stack items taken within ${num(RE.stackS)} seconds of each other`, (v) => setThen("stack", v || undefined), trashOn),
+        h("div.gate",
+          switchBox("re-trash", trashOn, "Move to Immich's trash instead", (v) => {
+            if (v) { for (const k of Object.keys(t)) delete t[k]; t.trash = true; } else delete t.trash;
+            touch(); paint();
+          }, trashLocked && !trashOn),
+          pill("Extra gate", "warn")),
+        h("p.note", trashLocked
+          ? "Trash rules are turned off in Siftar's settings (allow_trash), so they can't be added here."
+          : "Never a hard delete, and favourites are never trashed. At most a set number of items per run, and you type the server's name before it runs for real. A trash rule does nothing else."),
+        ...fieldProbs("then"));
+
+      return h("section.card.line.ed",
+        h("div.head", h("h2", "Rule editor"), h("div.end", del)),
+        h("label.f", { for: "re-title" }, "Name", title),
+        ...fieldProbs("title"),
+        switchBox("re-on", rule.enabled, "This rule is on", (v) => { rule.enabled = v; touch(); paint(); }),
+        chipField(rule, "any", "When an item has any of these Siftar tags"),
+        chipField(rule, "all", "And all of these"),
+        chipField(rule, "none", "But none of these"),
+        selectField("re-type", "Only for", rule.when.type || "", [["", "Photos and videos"], ["image", "Photos only"], ["video", "Videos only"]],
+          (v) => { if (v) rule.when.type = v; else delete rule.when.type; touch(); paint(); }),
+        ...fieldProbs("type"),
+        thenBlk,
+        ...probs.filter((p) => !p.field).map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code))),
+        lastDry ? h("div.card.mini", h("b", "Last dry run: "), lastDry.state === "done"
+          ? `${num(lastDry.counts.assets_changed || 0)} items would change, ${num(lastDry.counts.assets_unchanged || 0)} stay as they are.`
+          : "not finished yet.", " ", h("a", { href: `#/plan/${lastDry.id}` }, "Open")) : null,
+        h("p.note", "Rules look only at Siftar's own tags. They never use file names."));
+    }
+
+    function savesCard() {
+      const list = r.saves || [];
+      if (!list.length) return null;
+      const s2 = h("div");
+      const rows = list.map((x) => {
+        let cell;
+        if (x.undone_by) cell = pill("Undone", null);
+        else if (x.can_undo) {
+          const u = btn("Undo", { kind: "g", icon: "undo" });
+          u.addEventListener("click", () => act(u, s2, async () => {
+            const yes = await confirmDialog({
+              title: "Put back the rules from before this save?",
+              body: [
+                `The rules file goes back to how it was, with ${num(x.rules_before)} ${x.rules_before === 1 ? "rule" : "rules"}. Nothing changes in Immich.`,
+                "If these rules were already written for real, undo that job in History too.",
+              ],
+              ok: "Undo this save",
+            });
+            if (!yes) return;
+            await api(`rules/saves/${x.id}/undo`, {});
+            RE.dirty = false;
+            RE.rules = null;
+            await render(false);
+          }));
+          cell = u;
+        } else cell = h("span.muted", "\u2013");
+        return h("tr",
+          h("td", when(x.at)),
+          h("td", x.kind === "undo" ? "Undo of a save" : "Saved from this page"),
+          h("td.n", `${num(x.rules_before)} \u2192 ${num(x.rules_after)} rules`),
+          h("td", x.job ? h("a", { href: `#/plan/${x.job}` }, `Dry run #${x.job}`) : h("span.muted", "\u2013")),
+          h("td.r", cell));
+      });
+      return h("section.card",
+        h("h2", "Recent saves"),
+        h("div.scroll", h("table",
+          h("thead", h("tr", h("th", "When"), h("th", "What"), h("th", "Rules"), h("th", "Dry run"), h("th.r", "Undo"))),
+          h("tbody", ...rows))),
+        s2,
+        h("p.note", "Each save keeps the file it replaced. Undo works while the file is still the one that save wrote."));
+    }
+
+    const listSlot = h("div");
+    function paintList() {
+      listSlot.replaceChildren(ruleList());
+    }
+
+    function paint() {
+      const kids = [];
+      if (serverChanged) kids.push(h("div.error", { role: "alert" }, icon("alert"), h("span", ERRORS.rules_changed_on_disk)));
+      if (r.invalid) kids.push(h("div.error", { role: "alert" }, icon("alert"), h("span", "The rules file has a mistake in it, so it can't be shown. Undo the last save below, or build the rules again here and save.")));
+      if (!vocab.present) kids.push(h("p.note", "There is no tag mapping file yet, so there are no tags to suggest."));
+      kids.push(h("p.say", RE.dirty
+        ? "You have changes that aren't saved yet. Save runs a dry run straight after, so you see what would change first."
+        : "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."));
+      kids.push(h("div.rules-g", listSlot, editor()));
+      paintList();
+      if (RE.rules.some((x) => x.then.trash)) {
+        kids.push(h("p.note", allowTrash
+          ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."
+          : "Trash rules are off, so a rule that moves items to the trash only counts them. Turn on allow_trash in the rules part of Siftar's settings to use them."));
+      }
+      const sc = savesCard();
+      if (sc) kids.push(sc);
+      kids.push(h("datalist", { id: listId }, ...vocab.tags.map((t) => h("option", { value: t }))));
+      body.replaceChildren(...kids);
+    }
+
+    paint();
+    return [head("Rules", RE.dirty ? pill("Not saved", "warn") : null, discard, dry, save), slot, body];
   };
 
   // ------------------------------------------------------------ transfers

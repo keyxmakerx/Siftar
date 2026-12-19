@@ -16,7 +16,7 @@ page, which shows the rules you wrote yourself.
 | Jobs | Start a new job (always a dry run), continue, confirm or stop a paused one |
 | Dry runs | Open a dry run's result: counts, safety checks, **Write for real** |
 | History and undo | See every batch of changes; undo a whole job (dry run first, then for real) |
-| Rules | Read your rules in plain words and dry-run them |
+| Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
 | Settings | Servers, safety limits, theme, sign out |
