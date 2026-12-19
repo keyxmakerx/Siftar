@@ -1,0 +1,145 @@
+"""Safety rails: kill switch, write budget, same-tag stop and shift check.
+
+Each rail is checked before every write. A tripped rail pauses the job with a
+reason code. It never raises past the job runner and never skips silently.
+"""
+
+from __future__ import annotations
+
+import enum
+import os
+import sqlite3
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+from .db import kv_get
+
+
+class PauseReason(enum.StrEnum):
+    KILL_SWITCH = "kill_switch"
+    RUN_CAP = "run_cap"
+    SAME_TAG = "same_tag"
+    SHIFT = "shift"
+    BREAKER = "breaker"
+    WAITING_FOR_KEY = "waiting_for_key"
+    IDENTITY_CHANGED = "identity_changed"
+    OPERATOR = "operator"
+    SIFTER_FAULT = "sifter_fault"
+    CONFIRM_LARGE = "confirm_large"
+
+
+class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error
+    def __init__(self, reason: PauseReason) -> None:
+        self.reason = reason
+        super().__init__(reason.value)
+
+
+PAUSE_ENV = "SIFTER_PAUSE"
+PAUSE_FILE = "PAUSE"
+PAUSE_KV = "pause"
+
+
+class KillSwitch:
+    """Paused when any of: the env flag, a PAUSE file, or the database flag."""
+
+    def __init__(self, data_dir: Path, conn: sqlite3.Connection | None = None) -> None:
+        self.data_dir = data_dir
+        self.conn = conn
+
+    def engaged(self) -> bool:
+        if os.environ.get(PAUSE_ENV, "").strip() not in ("", "0", "false"):
+            return True
+        if (self.data_dir / PAUSE_FILE).exists():
+            return True
+        if self.conn is not None and kv_get(self.conn, PAUSE_KV) == "1":
+            return True
+        return False
+
+    def check(self) -> None:
+        if self.engaged():
+            raise RailTripped(PauseReason.KILL_SWITCH)
+
+
+@dataclass(frozen=True)
+class WriteLimits:
+    per_minute: int = 60
+    per_run: int = 2000
+    tags_per_asset: int = 25
+
+
+class WriteBudget:
+    """Rate limit (assets per minute) and a per-run cap on written assets."""
+
+    def __init__(
+        self,
+        limits: WriteLimits,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.limits = limits
+        self._clock = clock
+        self._sleep = sleep
+        self.written = 0
+        self._window: list[float] = []
+
+    def acquire(self) -> None:
+        """Wait for a slot, or raise RailTripped when the run cap is reached."""
+        if self.written >= self.limits.per_run:
+            raise RailTripped(PauseReason.RUN_CAP)
+        while True:
+            now = self._clock()
+            self._window = [t for t in self._window if now - t < 60.0]
+            if len(self._window) < self.limits.per_minute:
+                self._window.append(now)
+                self.written += 1
+                return
+            self._sleep(max(0.01, 60.0 - (now - self._window[0])))
+
+    def clamp_tags(self, n: int) -> int:
+        return min(n, self.limits.tags_per_asset)
+
+
+class SameTagStop:
+    """Pause when one tag lands on too many assets, a sign of a broken model.
+
+    Tags are tracked by opaque key (a tag id or a family-qualified hash), never
+    logged. Exempt families (by default Style and Rating) are skipped.
+    """
+
+    def __init__(self, ratio: float = 0.9, min_assets: int = 200) -> None:
+        self.ratio = ratio
+        self.min_assets = min_assets
+        self.assets = 0
+        self.counts: Counter[str] = Counter()
+
+    def observe(self, tag_keys: Iterable[str]) -> None:
+        self.assets += 1
+        self.counts.update(set(tag_keys))
+        if self.assets >= self.min_assets and self.counts:
+            _, top = self.counts.most_common(1)[0]
+            if top / self.assets > self.ratio:
+                raise RailTripped(PauseReason.SAME_TAG)
+
+
+def shift_ratio(before: dict[str, set[str]], after: dict[str, set[str]]) -> float:
+    """Share of existing (asset, tag) pairs that a re-plan would remove or add.
+
+    Compared against the tags already written, so a first run (nothing written)
+    has a shift of 0.
+    """
+    existing = sum(len(v) for v in before.values())
+    if existing == 0:
+        return 0.0
+    changed = 0
+    for asset, old in before.items():
+        new = after.get(asset, set())
+        changed += len(old ^ new)
+    return changed / existing
+
+
+def check_shift(before: dict[str, set[str]], after: dict[str, set[str]], limit: float) -> None:
+    if shift_ratio(before, after) > limit:
+        raise RailTripped(PauseReason.SHIFT)

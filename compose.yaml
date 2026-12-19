@@ -1,0 +1,41 @@
+# Example deployment. Sifter joins an internal network that has no route to
+# the internet. Add the same network to your Immich server service so Sifter
+# can reach it:
+#
+#   services:
+#     immich-server:
+#       networks: [default, sifter_internal]
+#   networks:
+#     sifter_internal:
+#       external: true
+#
+# Model downloads (a separate fetcher with its own narrow egress) arrive in a
+# later release.
+
+name: sifter
+
+services:
+  sifter:
+    image: ghcr.io/keyxmakerx/sifter:latest
+    command: ["status"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    cpus: 4
+    cpu_shares: 256
+    mem_limit: 6g
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    volumes:
+      - ./data:/data
+      - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
+      - ./secrets:/run/secrets/sifter:ro
+    networks: [sifter_internal]
+    restart: unless-stopped
+
+networks:
+  sifter_internal:
+    name: sifter_internal
+    internal: true

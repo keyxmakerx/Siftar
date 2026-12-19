@@ -1,0 +1,54 @@
+# Privacy
+
+Sifter organises private libraries. Nobody, human or AI, should have to see a
+library's content to build, run, debug or support it. These rules make that
+true by construction, and the test suite enforces them.
+
+## What never leaves the server
+
+Content, thumbnails, file names, paths, captions, descriptions, EXIF and
+per-asset results (which tags an asset got). Models run offline. Only the
+model fetcher has internet access, and only to Hugging Face.
+
+## What logs, metrics and reports may hold
+
+- Counts, ratios, durations and sizes.
+- Error classes and error codes defined in Sifter's code.
+- Opaque ids: Immich asset UUIDs, job ids, instance slugs.
+- Code locations (`module:line`) in crash reports.
+
+Nothing else. `sifter.safelog` refuses any plain string as a field value, never
+reads exception messages, and strips the message from third-party log
+records. In strict mode (`SIFTER_LOG_STRICT=1`, always on in CI) a violation
+fails the test; in production it is redacted and counted.
+
+## What the database holds
+
+Ids, scores, plans, the ledger and history. No table has a column for a file
+name, path, caption or description. Immich responses are parsed into models
+that keep only the fields Sifter needs, so the rest never exists in memory
+beyond the parse.
+
+## How it is tested
+
+- **Privacy canary**: the mock Immich puts a canary string in every file name,
+  path, caption, EXIF field, tag, user name and error body. Every scenario
+  (outages, timeouts, garbage responses, bad keys, failing assets) then checks
+  that the canary is absent from logs, reports, exception text, CLI output,
+  metrics and the database file.
+- **Code rules**: no `print`, no `logging` or `traceback` outside `safelog`, no
+  exception formatted into a string.
+- **Public images only**: development and tests use public, safe-for-work
+  images. No real library data is ever used.
+
+## Tag vocabulary
+
+The repository ships tag families, thresholds and a safe-for-work example
+mapping. The mapping from a model's raw labels to an operator's own tags is a
+local file the operator writes and keeps out of the repository.
+
+## Content that is never tagged
+
+From the tagging release on, Sifter drops, before planning, any model label that indicates a minor, with no
+setting to turn this off. It never writes, matches or reports such a label,
+apart from a count.

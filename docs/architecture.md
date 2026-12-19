@@ -1,0 +1,65 @@
+# Architecture
+
+Sifter is a small controller plus single-purpose workers. Workers never write
+to Immich on their own: they return results, and the controller writes,
+through every safety rail.
+
+| Part | Job | Network |
+|---|---|---|
+| Controller | Jobs, rules, plans, the ledger and every safety rail | Internal only (reaches Immich) |
+| Tagger | Routes and scores images and video frames, one model in memory at a time | Internal only |
+| Transfer | Streams originals between instances and verifies them | Internal only |
+| Captioner (optional) | Local vision-language model for descriptions | None |
+| Model fetcher | Downloads pinned model files to staging and verifies them | Hugging Face only |
+
+Everything is Python 3.12, SQLite and the Immich public API, in one image
+with the role chosen at start.
+
+## Flow of a job
+
+1. **Inventory** records which assets exist (id, type, `updatedAt`).
+2. **Route, score, plan**: models score each asset; scores are stored so a
+   rule change re-plans without re-running models.
+3. **Dry run**: the plan is reported as counts.
+4. **Write** in capped, checkpointed batches. Every change goes to the ledger
+   in the same transaction as the step that made it.
+5. **Undo** replays the ledger backwards, by job or batch.
+
+## Failure classes
+
+| Class | Example | Response |
+|---|---|---|
+| Asset | unreadable file, a 404 on that asset, bad model output | Fail that asset only; retry after 5 min, 30 min, 3 h, then park |
+| Service | Immich 5xx or 429, timeout, refused connection | Circuit breaker opens after 5 in a row, waits 300 s, probes once |
+| Auth | missing, wrong or expired key | Pause the job, waiting for a key |
+| Sifter | broken invariant, full disk, a bug | Stop the job, keep its state, alert |
+
+An asset that keeps causing server errors while the server answers a health
+probe is treated as a bad asset, not an outage.
+
+## Safety rails (defaults)
+
+- Writes: 60 assets a minute, 2,000 per run, then a checkpoint pause; at most
+  25 tags per asset.
+- Same-tag stop: pause if one tag lands on more than 90% of assets after 200.
+- Shift check: pause if a re-plan would change more than 30% of existing tags.
+- Kill switch: `SIFTER_PAUSE=1`, a `PAUSE` file in the data folder, or
+  `sifter pause`. Checked before every asset.
+- Pinned identity: each instance's server version and key owner are pinned;
+  a change pauses the job.
+
+## Code map
+
+| Module | Role |
+|---|---|
+| `safelog` | Structured, content-free logs, metrics and reports |
+| `failures` | Fault classes, error codes, retry schedule |
+| `health` | Circuit breaker and windowed health |
+| `rails` | Kill switch, write budget, same-tag stop, shift check |
+| `db` | SQLite connection, migrations, backups |
+| `ledger` | Change records and their inverses |
+| `jobs` | The runner that fences every asset |
+| `immich.client` | Minimal Immich API client that drops content at parse time |
+| `instances` | Client construction and identity pinning |
+| `inventory` | The first stage of every backfill |
+| `testing.mock_immich` | In-memory Immich with fault injection and a privacy canary |

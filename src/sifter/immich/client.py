@@ -1,0 +1,238 @@
+"""A small client for the Immich public API.
+
+Only the fields Sifter needs are parsed, into models that ignore everything
+else. File names, paths, descriptions and EXIF are dropped at the parse step,
+so they never exist in Sifter's objects, logs or database.
+
+Every call goes through the instance's circuit breaker. Errors are raised as
+Sifter faults with a class and a code, never with a response body.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from ..failures import (
+    AssetFault,
+    AuthFault,
+    ErrorCode,
+    FaultClass,
+    ServiceFault,
+    SifterError,
+    classify,
+)
+from ..health import CircuitBreaker
+
+
+class AssetType(enum.StrEnum):
+    IMAGE = "image"
+    VIDEO = "video"
+    AUDIO = "audio"
+    OTHER = "other"
+
+    @classmethod
+    def parse(cls, raw: str) -> AssetType:
+        try:
+            return cls(raw.lower())
+        except ValueError:
+            return cls.OTHER
+
+
+class _Lenient(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+
+class AssetRef(_Lenient):
+    """An asset, reduced to what Sifter is allowed to keep."""
+
+    id: str
+    type: str
+    updatedAt: str | None = None  # noqa: N815 - Immich's field name
+    isTrashed: bool = False  # noqa: N815
+
+    @property
+    def asset_type(self) -> AssetType:
+        return AssetType.parse(self.type)
+
+
+class _SearchPage(_Lenient):
+    items: list[AssetRef]
+    nextPage: str | None = None  # noqa: N815
+    nextCursor: str | None = None  # noqa: N815
+
+
+class _SearchResponse(_Lenient):
+    assets: _SearchPage
+
+
+class _Version(_Lenient):
+    major: int
+    minor: int
+    patch: int
+
+
+class _User(_Lenient):
+    id: str
+
+
+class _ApiKey(_Lenient):
+    permissions: list[str]
+
+
+@dataclass(frozen=True)
+class Identity:
+    """What a key is and where it points. Pinned per instance."""
+
+    server_version: str
+    key_owner: str
+
+
+class BusyError(ServiceFault):
+    """The breaker is open; the call was not made."""
+
+    code = ErrorCode.CONNECT
+
+
+class ImmichClient:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        breaker: CircuitBreaker,
+        *,
+        timeout_s: float = 30.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._http = httpx.Client(
+            base_url=base_url.rstrip("/") + "/api",
+            headers={"x-api-key": api_key, "accept": "application/json"},
+            timeout=httpx.Timeout(timeout_s),
+            transport=transport,
+            follow_redirects=False,
+        )
+        self.breaker = breaker
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> ImmichClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def set_key(self, api_key: str) -> None:
+        """Swap the key in place (rotation)."""
+        self._http.headers["x-api-key"] = api_key
+
+    # -- core request path ------------------------------------------------
+
+    def _request(self, method: str, path: str, *, asset_scoped: bool, json: Any = None) -> Any:
+        if not self.breaker.allow():
+            raise BusyError()
+        try:
+            resp = self._http.request(method, path, json=json)
+            resp.raise_for_status()
+            body = resp.json() if resp.content else None
+        except Exception as exc:  # noqa: BLE001 - every error is classified below
+            fault, code = classify(exc, asset_scoped=asset_scoped)
+            if fault is FaultClass.SERVICE:
+                self.breaker.failure()
+            elif fault is not FaultClass.AUTH:
+                # The server answered; this is not an outage.
+                self.breaker.success()
+            raise _fault(fault, code) from None
+        self.breaker.success()
+        return body
+
+    @staticmethod
+    def _parse(model: type[_Lenient], body: Any, *, asset_scoped: bool) -> Any:
+        try:
+            return model.model_validate(body)
+        except ValidationError:
+            if asset_scoped:
+                raise AssetFault(ErrorCode.BAD_RESPONSE) from None
+            raise ServiceFault(ErrorCode.BAD_RESPONSE) from None
+
+    # -- endpoints --------------------------------------------------------
+
+    def identity(self) -> Identity:
+        v = self._parse(
+            _Version,
+            self._request("GET", "/server/version", asset_scoped=False),
+            asset_scoped=False,
+        )
+        u = self._parse(
+            _User, self._request("GET", "/users/me", asset_scoped=False), asset_scoped=False
+        )
+        return Identity(server_version=f"{v.major}.{v.minor}.{v.patch}", key_owner=u.id)
+
+    def ping(self) -> None:
+        """Cheap liveness check, used to tell a bad asset from an outage."""
+        self._request("GET", "/server/ping", asset_scoped=False)
+
+    def key_permissions(self) -> list[str]:
+        k = self._parse(
+            _ApiKey,
+            self._request("GET", "/api-keys/me", asset_scoped=False),
+            asset_scoped=False,
+        )
+        return sorted(k.permissions)
+
+    def asset(self, asset_id: str) -> AssetRef:
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        return self._parse(AssetRef, body, asset_scoped=True)
+
+    def iter_assets(
+        self,
+        *,
+        page_size: int = 250,
+        updated_after: str | None = None,
+        start: str | None = None,
+    ) -> Iterator[tuple[list[AssetRef], str | None]]:
+        """Yield (page of assets, resume token). Supports page and cursor paging."""
+        token = start
+        while True:
+            body: dict[str, Any] = {"size": page_size, "withDeleted": False}
+            if updated_after:
+                body["updatedAfter"] = updated_after
+            if token is not None:
+                if token.startswith("c:"):
+                    body["cursor"] = token[2:]
+                else:
+                    body["page"] = int(token)
+            raw = self._request("POST", "/search/metadata", asset_scoped=False, json=body)
+            page = self._parse(_SearchResponse, raw, asset_scoped=False).assets
+            if page.nextCursor:
+                token = "c:" + page.nextCursor
+            elif page.nextPage:
+                token = page.nextPage
+            else:
+                token = None
+            yield list(page.items), token
+            if token is None:
+                return
+
+
+def _fault(fault: FaultClass, code: ErrorCode) -> SifterError:
+    cls: type[SifterError] = {
+        FaultClass.ASSET: AssetFault,
+        FaultClass.SERVICE: ServiceFault,
+        FaultClass.AUTH: AuthFault,
+    }.get(fault, SifterError)
+    return cls(code)
+
+
+def _uuid(value: str) -> str:
+    import uuid
+
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise AssetFault(ErrorCode.HTTP_4XX) from None

@@ -1,0 +1,1 @@
+"""Immich public API access."""

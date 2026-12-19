@@ -1,0 +1,163 @@
+"""Configuration, loaded from a TOML file.
+
+Config and rules live in files the operator keeps in version control, not in
+the control API. Every value has a safe default; writes are off (dry run) until
+the operator turns them on per job.
+"""
+
+from __future__ import annotations
+
+import enum
+import ipaddress
+import os
+import tomllib
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+TagSegment = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,63}$")]
+
+DEFAULT_CONFIG_PATH = Path("/etc/sifter/sifter.toml")
+CONFIG_ENV = "SIFTER_CONFIG"
+
+
+class Role(enum.StrEnum):
+    TAG = "tag"
+    REORGANIZE = "reorganize"
+    SOURCE = "source"
+    TARGET = "target"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class InstanceConfig(_Strict):
+    name: Slug
+    url: str
+    key_file: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
+    roles: list[Role] = Field(default_factory=lambda: [Role.TAG])
+    ml_url: str | None = None
+
+    @field_validator("url", "ml_url")
+    @classmethod
+    def _url_policy(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        check_instance_url(v)
+        return v.rstrip("/")
+
+
+class RailsConfig(_Strict):
+    writes_per_minute: int = Field(60, ge=1, le=6000)
+    max_writes_per_run: int = Field(2000, ge=1)
+    max_tags_per_asset: int = Field(25, ge=1, le=200)
+    same_tag_ratio: float = Field(0.9, gt=0, le=1)
+    same_tag_min_assets: int = Field(200, ge=1)
+    same_tag_exempt: list[str] = Field(default_factory=lambda: ["Style", "Rating"])
+    shift_ratio: float = Field(0.3, gt=0, le=1)
+    destructive_cap: int = Field(200, ge=0)
+    large_change_ratio: float = Field(0.25, gt=0, le=1)
+
+
+class BreakerSettings(_Strict):
+    consecutive_failures: int = Field(5, ge=1)
+    cooldown_s: float = Field(300, ge=1)
+    health_window_s: float = Field(300, ge=10)
+
+
+class TimeoutsConfig(_Strict):
+    http_s: float = Field(30, gt=0)
+    inference_s: float = Field(120, gt=0)
+    video_extract_s: float = Field(300, gt=0)
+
+
+class RetryConfig(_Strict):
+    schedule_s: list[int] = Field(default_factory=lambda: [300, 1800, 10800])
+
+
+class SifterConfig(_Strict):
+    data_dir: Path = Path("/data")
+    secrets_dir: Path = Path("/run/secrets/sifter")
+    parent_tag: TagSegment = "Sifter"
+    batch_size: int = Field(100, ge=1, le=1000)
+    log_level: Literal["debug", "info", "warning", "error"] = "info"
+
+
+class Config(_Strict):
+    sifter: SifterConfig = Field(default_factory=SifterConfig)
+    instances: list[InstanceConfig] = Field(default_factory=list)
+    rails: RailsConfig = Field(default_factory=RailsConfig)
+    breaker: BreakerSettings = Field(default_factory=BreakerSettings)
+    timeouts: TimeoutsConfig = Field(default_factory=TimeoutsConfig)
+    retry: RetryConfig = Field(default_factory=RetryConfig)
+
+    @field_validator("instances")
+    @classmethod
+    def _unique(cls, v: list[InstanceConfig]) -> list[InstanceConfig]:
+        names = [i.name for i in v]
+        if len(names) != len(set(names)):
+            raise ValueError("instance names must be unique")
+        return v
+
+    def instance(self, name: str) -> InstanceConfig:
+        for inst in self.instances:
+            if inst.name == name:
+                return inst
+        raise KeyError("unknown instance")
+
+    @property
+    def db_path(self) -> Path:
+        return self.sifter.data_dir / "sifter.db"
+
+
+_PRIVATE_SUFFIXES = (".local", ".internal", ".lan", ".home.arpa", ".ts.net")
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # mesh VPNs such as Tailscale
+
+
+class UrlPolicyError(ValueError):
+    pass
+
+
+def check_instance_url(url: str) -> None:
+    """Refuse a plain-internet URL unless it is HTTPS.
+
+    Plain HTTP is allowed only for addresses that can't be on the public
+    internet: private, loopback and CGNAT (mesh VPN) IPs, single-label Docker
+    service names, and private DNS suffixes. HTTPS certificates are always
+    verified by the client.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise UrlPolicyError("url must be http or https")
+    if parts.username or parts.password:
+        raise UrlPolicyError("url must not hold credentials")
+    if parts.query or parts.fragment:
+        raise UrlPolicyError("url must not have a query or fragment")
+    host = parts.hostname or ""
+    if not host:
+        raise UrlPolicyError("url has no host")
+    if parts.scheme == "https":
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if "." not in host or host.endswith(_PRIVATE_SUFFIXES):
+            return
+        raise UrlPolicyError("plain http is only allowed on private hosts") from None
+    if ip.is_private or ip.is_loopback or (ip.version == 4 and ip in _CGNAT):
+        return
+    raise UrlPolicyError("plain http is only allowed on private hosts")
+
+
+def load(path: Path | None = None) -> Config:
+    """Load config from ``path``, ``$SIFTER_CONFIG`` or the default location."""
+    p = path or Path(os.environ.get(CONFIG_ENV, str(DEFAULT_CONFIG_PATH)))
+    if not p.exists():
+        return Config()
+    with p.open("rb") as fh:
+        raw = tomllib.load(fh)
+    return Config.model_validate(raw)

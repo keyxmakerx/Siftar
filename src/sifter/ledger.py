@@ -1,0 +1,177 @@
+"""The ledger: every change Sifter makes, and how to reverse it.
+
+Each write to Immich is recorded with its before and after values, in the same
+transaction as the step that made it. Undo reads the ledger backwards and
+produces the inverse actions; the writer that applies them lands with tagging.
+Repeating a batch is a no-op, because writes are diffed against the ledger.
+"""
+
+from __future__ import annotations
+
+import enum
+import json
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from .db import utcnow
+
+
+class Action(enum.StrEnum):
+    TAG_ADD = "tag.add"
+    TAG_REMOVE = "tag.remove"
+    TAG_CREATE = "tag.create"
+    ALBUM_ADD = "album.add"
+    ALBUM_REMOVE = "album.remove"
+    ALBUM_CREATE = "album.create"
+    ALBUM_RENAME = "album.rename"
+    ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
+    ASSET_TRASH = "asset.trash"
+    ASSET_RESTORE = "asset.restore"
+    STACK_CREATE = "stack.create"
+    STACK_DELETE = "stack.delete"
+
+
+_INVERSE: dict[Action, Action] = {
+    Action.TAG_ADD: Action.TAG_REMOVE,
+    Action.TAG_REMOVE: Action.TAG_ADD,
+    Action.ALBUM_ADD: Action.ALBUM_REMOVE,
+    Action.ALBUM_REMOVE: Action.ALBUM_ADD,
+    Action.ASSET_UPDATE: Action.ASSET_UPDATE,
+    Action.ASSET_TRASH: Action.ASSET_RESTORE,
+    Action.ASSET_RESTORE: Action.ASSET_TRASH,
+    Action.STACK_CREATE: Action.STACK_DELETE,
+    Action.ALBUM_RENAME: Action.ALBUM_RENAME,
+    # Created tags and albums are left in place on undo; emptying them is enough,
+    # and a later cleanup removes empty Sifter-owned objects.
+}
+
+
+@dataclass(frozen=True)
+class Entry:
+    id: int
+    job_id: int
+    batch: int
+    instance: str
+    asset_id: str | None
+    action: Action
+    target: str | None
+    before: Any
+    after: Any
+
+
+@dataclass(frozen=True)
+class Change:
+    instance: str
+    asset_id: str | None
+    action: Action
+    target: str | None = None
+    before: Any = None
+    after: Any = None
+
+
+def record(conn: sqlite3.Connection, job_id: int, batch: int, change: Change) -> int:
+    """Append one change. Call inside the step's transaction."""
+    cur = conn.execute(
+        "INSERT INTO ledger(job_id, batch, instance, asset_id, action, target, before, after, at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            job_id,
+            batch,
+            change.instance,
+            change.asset_id,
+            change.action.value,
+            change.target,
+            _dump(change.before),
+            _dump(change.after),
+            utcnow(),
+        ),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def entries(
+    conn: sqlite3.Connection, job_id: int, batch: int | None = None, *, include_undone: bool = False
+) -> list[Entry]:
+    sql = "SELECT * FROM ledger WHERE job_id = ?"
+    args: list[Any] = [job_id]
+    if batch is not None:
+        sql += " AND batch = ?"
+        args.append(batch)
+    if not include_undone:
+        sql += " AND undone_by IS NULL"
+    sql += " ORDER BY id"
+    return [_row(r) for r in conn.execute(sql, args)]
+
+
+def inverse(entries_: Iterable[Entry]) -> list[tuple[Entry, Change]]:
+    """The changes that undo ``entries_``, newest first."""
+    out: list[tuple[Entry, Change]] = []
+    for e in sorted(entries_, key=lambda x: x.id, reverse=True):
+        inv = _INVERSE.get(e.action)
+        if inv is None:
+            continue
+        out.append(
+            (
+                e,
+                Change(
+                    instance=e.instance,
+                    asset_id=e.asset_id,
+                    action=inv,
+                    target=e.target,
+                    before=e.after,
+                    after=e.before,
+                ),
+            )
+        )
+    return out
+
+
+def mark_undone(conn: sqlite3.Connection, entry_id: int, undo_job_id: int) -> None:
+    conn.execute(
+        "UPDATE ledger SET undone_by = ? WHERE id = ? AND undone_by IS NULL",
+        (undo_job_id, entry_id),
+    )
+
+
+def current_targets(
+    conn: sqlite3.Connection, instance: str, asset_id: str, action_add: Action, action_rm: Action
+) -> set[str]:
+    """Targets Sifter has applied to an asset and not since removed or undone.
+
+    Used to diff a plan against what Sifter itself wrote, so it only ever
+    removes what it added.
+    """
+    live: set[str] = set()
+    rows = conn.execute(
+        "SELECT action, target FROM ledger WHERE instance = ? AND asset_id = ?"
+        " AND undone_by IS NULL AND action IN (?, ?) ORDER BY id",
+        (instance, asset_id, action_add.value, action_rm.value),
+    )
+    for r in rows:
+        if r["target"] is None:
+            continue
+        if r["action"] == action_add.value:
+            live.add(r["target"])
+        else:
+            live.discard(r["target"])
+    return live
+
+
+def _dump(v: Any) -> str | None:
+    return None if v is None else json.dumps(v, sort_keys=True, separators=(",", ":"))
+
+
+def _row(r: sqlite3.Row) -> Entry:
+    return Entry(
+        id=r["id"],
+        job_id=r["job_id"],
+        batch=r["batch"],
+        instance=r["instance"],
+        asset_id=r["asset_id"],
+        action=Action(r["action"]),
+        target=r["target"],
+        before=None if r["before"] is None else json.loads(r["before"]),
+        after=None if r["after"] is None else json.loads(r["after"]),
+    )

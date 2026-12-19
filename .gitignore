@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+/data/
+/secrets/
+*.db
+*.db-wal
+*.db-shm
+# Operator vocabulary and real config stay out of the repo
+config/mapping.local.toml
+config/sifter.toml
+deploy/private/
