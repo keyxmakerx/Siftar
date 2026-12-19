@@ -2,7 +2,7 @@
 
 The web page talks to a small control API, `sifter api`. Jobs it queues are
 run by `sifter worker`. In the example compose file, `web` runs the API and
-`sifter` runs the worker.
+`sifter` runs the worker. The web page itself is described in [web.md](web.md).
 
 ## Access
 

@@ -15,7 +15,9 @@ PAGE = 50
 
 
 def _job(r: sqlite3.Row) -> dict[str, Any]:
+    params = json.loads(r["params"] or "{}")
     return {
+        "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],
@@ -62,6 +64,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
             " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize')"
+            " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }
     return {
@@ -70,7 +73,12 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "write_cap_per_minute": cfg.rails.writes_per_minute,
         "write_cap_per_run": cfg.rails.max_writes_per_run,
         "instances": [
-            {"id": i.name, "roles": [r.value for r in i.roles], "pinned": pinned.get(i.name, False)}
+            {
+                "id": i.name,
+                "url": i.url,  # the operator's own setting, for the "Open Immich" button
+                "roles": [r.value for r in i.roles],
+                "pinned": pinned.get(i.name, False),
+            }
             for i in cfg.instances
         ],
         "jobs": jobs,
@@ -137,14 +145,17 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
                 "changes": {},
                 "undone": 0,
                 "total": 0,
+                "undoable": 0,
             },
         )
         g["changes"][row["action"]] = row["n"]
         g["undone"] += row["undone"]
         g["total"] += row["n"]
+        if not row["action"].endswith(".create"):  # made tags and albums are kept on undo
+            g["undoable"] += row["n"]
     items = list(groups.values())
     if undone is not None:
-        items = [g for g in items if (g["undone"] == g["total"]) == undone]
+        items = [g for g in items if (g["undoable"] > 0 and g["undone"] >= g["undoable"]) == undone]
     return {"page": page, "batches": items[page * PAGE : (page + 1) * PAGE]}
 
 

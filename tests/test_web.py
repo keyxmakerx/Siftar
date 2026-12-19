@@ -1,0 +1,45 @@
+"""Static checks on the web page: it stays self-contained and text-only."""
+
+from __future__ import annotations
+
+import re
+
+from sifter.api.app import WEB_DIR
+
+JS = (WEB_DIR / "app.js").read_text()
+HTML = (WEB_DIR / "index.html").read_text()
+CSS = (WEB_DIR / "app.css").read_text()
+
+
+def test_no_html_injection_sinks():
+    # Values from the API go on the page as text only.
+    for sink in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+    ):
+        assert sink not in JS, sink
+
+
+def test_nothing_loaded_from_other_sites():
+    for text in (JS, HTML, CSS):
+        urls = re.findall(r"https?://[^\s\"')]+", text)
+        assert all(u == "http://www.w3.org/2000/svg" for u in urls), urls
+
+
+def test_no_inline_script_or_style():
+    # The page's CSP allows only files from Sifter itself.
+    assert "<style" not in HTML
+    assert re.search(r"<script(?![^>]*\bsrc=)", HTML) is None
+    assert " style=" not in HTML
+    assert re.search(r"\son[a-z]+=", HTML) is None
+
+
+def test_server_error_text_is_never_shown():
+    # Errors map fixed codes to fixed words; the server's own text isn't used.
+    assert "data.error" in JS
+    assert "ERRORS[data.error]" in JS
+    assert "statusText" not in JS

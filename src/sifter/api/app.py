@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -51,6 +52,45 @@ class UndoBody(_Body):
 
 class ContinueBody(_Body):
     confirm: bool = False
+
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';"
+    " connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';"
+    " frame-ancestors 'none'"
+)
+HEADERS = [
+    (b"content-security-policy", CSP.encode()),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"x-frame-options", b"DENY"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+]
+
+
+class SecurityHeaders:
+    """Adds fixed security headers to every response; API answers are never cached."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        api = scope["path"].startswith("/api")
+
+        async def wrapped(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                names = {k for k, _ in HEADERS} | {b"cache-control"}
+                headers = [(k, v) for k, v in message.get("headers", []) if k not in names]
+                headers += HEADERS
+                if api:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, wrapped)
 
 
 def _err(code: str, status: int) -> JSONResponse:
@@ -287,4 +327,4 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         from starlette.staticfiles import StaticFiles
 
         routes.append(Mount("/", StaticFiles(directory=WEB_DIR, html=True)))
-    return Starlette(routes=routes)
+    return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])

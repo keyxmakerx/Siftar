@@ -120,6 +120,11 @@ def test_full_flow(api, conn):
     assert http.get(f"/api/jobs/{u['job']}", headers=AUTH).json()["counts"]["tags_removed"] == 6
     assert not any("Sifter/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
     assert http.post(f"/api/jobs/{dry}/undo", headers=AUTH, json={}).status_code == 409
+    assert http.get(f"/api/jobs/{u['job']}", headers=AUTH).json()["target"] == live
+    # Created tags stay on undo, so the tag batches count as fully undone.
+    done = http.get("/api/history?undone=1", headers=AUTH).json()["batches"]
+    assert {b["job"] for b in done} == {live}
+    assert http.get("/api/status", headers=AUTH).json()["totals"]["undoable_jobs"] == 0
 
     audit = [r["action"] for r in conn.execute("SELECT action FROM audit ORDER BY id")]
     assert audit[:3] == ["create.inventory", "create.tag", "write.tag"]
@@ -171,3 +176,20 @@ def test_pause_everything(api, conn):
     work()
     assert http.get(f"/api/jobs/{job}", headers=AUTH).json()["state"] == "done"
     assert http.post(f"/api/jobs/{job}/continue", headers=AUTH, json={}).status_code == 409
+
+
+def test_web_page_served_with_security_headers(api):
+    http, *_ = api
+    page = http.get("/")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    assert "app.js" in page.text
+    for path in ("/app.js", "/app.css", "/icon.svg", "/fonts/overpass-latin.woff2"):
+        assert http.get(path).status_code == 200, path
+    for r in (page, http.get("/api/status", headers=AUTH), http.get("/api/status")):
+        assert "default-src 'self'" in r.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["referrer-policy"] == "no-referrer"
+        assert r.headers["x-frame-options"] == "DENY"
+    assert http.get("/api/status", headers=AUTH).headers["cache-control"] == "no-store"

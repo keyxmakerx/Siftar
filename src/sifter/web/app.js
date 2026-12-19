@@ -1,0 +1,1101 @@
+/* Sifter's web page. Plain JavaScript, no build step, nothing loaded from
+ * other sites. Every value from the API is put on the page as text
+ * (textContent), never as HTML. Errors are shown in fixed words: server
+ * text is never echoed. The page shows counts, states and ids only. */
+"use strict";
+
+(() => {
+  const KEY = "sifter.key";        // sessionStorage: gone when the tab closes
+  const THEME = "sifter.theme";    // localStorage: "light", "dark" or unset
+  const INST = "sifter.instance";  // localStorage: the chosen instance id
+  const POLL_MS = 5000;
+
+  // ---------------------------------------------------------------- helpers
+
+  const SVG = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    sieve: "M3 8h18l-3 9a3 3 0 0 1-3 2H9a3 3 0 0 1-3-2z M8 12h.01 M12 12h.01 M16 12h.01 M10 15h.01 M14 15h.01 M7 4l2 2 M12 3v3 M17 4l-2 2",
+    home: "M3 11l9-7 9 7 M5 10v10h14V10 M10 20v-6h4v6",
+    list: "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
+    flask: "M9 3h6 M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3 M7 15h10",
+    undo: "M3 7v5h5 M3.5 12A9 9 0 1 0 6 5.3L3 8",
+    sliders: "M4 6h10 M18 6h2 M4 12h4 M12 12h8 M4 18h12 M20 18h0 M16 4v4 M10 10v4 M18 16v4",
+    swap: "M7 4L3 8l4 4 M3 8h14 M17 12l4 4-4 4 M21 16H7",
+    chip: "M9 3v2 M15 3v2 M9 19v2 M15 19v2 M3 9h2 M3 15h2 M19 9h2 M19 15h2 M6 5h12v14H6z M9 9h6v6H9z",
+    gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M21 21l-4.3-4.3",
+    sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z M12 1v2 M12 21v2 M4.2 4.2l1.4 1.4 M18.4 18.4l1.4 1.4 M1 12h2 M21 12h2 M4.2 19.8l1.4-1.4 M18.4 5.6l1.4-1.4",
+    moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+    menu: "M3 6h18 M3 12h18 M3 18h18",
+    pause: "M8 5v14 M16 5v14",
+    play: "M7 4l13 8-13 8z",
+    stop: "M6 6h12v12H6z",
+    out: "M14 3h7v7 M10 14L21 3 M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5",
+    check: "M20 6L9 17l-5-5",
+    alert: "M12 9v4 M12 17h.01 M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+    shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+    plus: "M12 5v14 M5 12h14",
+    refresh: "M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5",
+  };
+
+  function icon(name) {
+    const s = document.createElementNS(SVG, "svg");
+    s.setAttribute("class", "i");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    for (const d of ICONS[name].split(" M")) {
+      const p = document.createElementNS(SVG, "path");
+      p.setAttribute("d", d.startsWith("M") ? d : "M" + d);
+      s.appendChild(p);
+    }
+    return s;
+  }
+
+  // h("tag.class1.class2", {attrs}, ...children). Strings become text nodes.
+  function h(sel, attrs, ...kids) {
+    const [tag, ...cls] = sel.split(".");
+    const el = document.createElement(tag || "div");
+    if (cls.length) el.className = cls.join(" ");
+    if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) {
+      kids.unshift(attrs);
+      attrs = null;
+    }
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "text") el.textContent = v;
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+    add(el, kids);
+    return el;
+  }
+
+  function add(el, kids) {
+    for (const k of kids.flat(Infinity)) {
+      if (k === null || k === undefined || k === false) continue;
+      el.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+    }
+    return el;
+  }
+
+  const fmt = new Intl.NumberFormat();
+  const num = (n) => fmt.format(Number(n) || 0);
+  const nb = (n) => h("b.n", num(n));
+
+  function when(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const s = Math.round((Date.now() - d.getTime()) / 1000);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  }
+
+  function words(code) {
+    return String(code).replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
+  }
+
+  // ------------------------------------------------------------ plain words
+
+  const KINDS = {
+    inventory: "Check library",
+    tag: "Tag photos",
+    reorganize: "Apply rules",
+    transfer: "Transfer",
+    undo: "Undo",
+    score: "Test a model",
+  };
+  const kindName = (k) => KINDS[k] || words(k);
+
+  const REASONS = {
+    kill_switch: "Sifter is paused",
+    run_cap: "Reached the limit for one run",
+    same_tag: "Runaway-tag check stopped it",
+    shift: "Too many existing tags would change",
+    breaker: "Immich stopped answering",
+    waiting_for_key: "Waiting for an Immich key",
+    identity_changed: "The Immich server looks different",
+    operator: "Stopped by you",
+    sifter_fault: "Sifter hit a problem",
+    confirm_large: "Touches a large part of the library",
+    rules_changed: "Rules or tags changed since the dry run",
+    parked_items: "Items set aside after retries",
+  };
+  const reasonName = (r) => REASONS[r] || words(r);
+
+  const COUNTS = {
+    assets_changed: "Items to change",
+    assets_unchanged: "Items unchanged",
+    assets_ok: "Items done",
+    assets_failed: "Failed, will retry",
+    assets_parked: "Set aside",
+    assets_safety_skipped: "Dropped by child-safety filter",
+    assets_scored: "Items scored",
+    tags_added: "Tags added",
+    tags_removed: "Tags removed",
+    tags_created: "Tags created",
+    tags_kept: "Tags kept",
+    tags_already_present: "Tags already there",
+    tags_blocked_safety: "Tags blocked by safety filter",
+    tags_dropped_by_limit: "Tags over the per-group limit",
+    tags_gone_already: "Tags already gone",
+    fields_set: "Details set",
+    fields_restored: "Details put back",
+    fields_user_changed: "Left alone: you changed them",
+    albums_created: "Albums created",
+    album_adds: "Added to albums",
+    album_removes: "Taken out of albums",
+    rule_conflicts: "Rule overlaps (higher rule wins)",
+  };
+  const countName = (k) => COUNTS[k] || words(k);
+
+  const ACTIONS = {
+    "tag.add": "tags added",
+    "tag.remove": "tags removed",
+    "tag.create": "tags created",
+    "album.add": "added to albums",
+    "album.remove": "removed from albums",
+    "album.create": "albums created",
+    "asset.update": "details changed",
+  };
+
+  // Errors in fixed words only. Unknown codes get a generic line.
+  const ERRORS = {
+    unauthorised: "That key didn't work.",
+    not_found: "That isn't there any more.",
+    invalid: "Some of the choices aren't valid.",
+    model_required: "Pick a model to test.",
+    mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
+    rules_missing: "There is no rules file yet.",
+    rules_invalid: "The rules file has a mistake in it. Run sifter rules check on the server to see where.",
+    not_a_finished_dry_run: "Only a finished dry run can be written for real.",
+    cannot_undo: "Only a finished live job can be undone.",
+    not_paused: "That job isn't paused.",
+    not_stoppable: "That job can't be stopped now.",
+    network: "Couldn't reach Sifter. Check that it is running.",
+  };
+
+  class ApiError extends Error {
+    constructor(code, status) {
+      super(code);
+      this.code = code;
+      this.status = status;
+    }
+    get plain() {
+      return ERRORS[this.code] || `Something went wrong (code ${this.status || "?"}).`;
+    }
+  }
+
+  // ------------------------------------------------------------------- API
+
+  async function api(path, body) {
+    const opts = { headers: { Authorization: `Bearer ${sessionStorage.getItem(KEY) || ""}` } };
+    if (body !== undefined) {
+      opts.method = "POST";
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    let r;
+    try {
+      r = await fetch(`api/${path}`, opts);
+    } catch {
+      throw new ApiError("network", 0);
+    }
+    let data = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (r.status === 401) {
+      sessionStorage.removeItem(KEY);
+      showLogin(true);
+      throw new ApiError("unauthorised", 401);
+    }
+    if (!r.ok) {
+      const code = data && typeof data.error === "string" && ERRORS[data.error] ? data.error : "";
+      throw new ApiError(code, r.status);
+    }
+    return data;
+  }
+
+  // ----------------------------------------------------------------- theme
+
+  function applyTheme() {
+    const t = localStorage.getItem(THEME);
+    const dark = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.classList.toggle("dark", dark);
+    const b = document.getElementById("theme-btn");
+    if (b) {
+      b.replaceChildren(icon(dark ? "sun" : "moon"));
+      b.setAttribute("aria-label", dark ? "Use light theme" : "Use dark theme");
+    }
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+  // ------------------------------------------------------------- components
+
+  function btn(label, opts = {}) {
+    const cls = opts.kind ? `button.btn.${opts.kind}` : "button.btn";
+    return h(cls, { type: "button", onclick: opts.onclick, disabled: opts.disabled, title: opts.title },
+      opts.icon ? icon(opts.icon) : null, label);
+  }
+
+  function linkBtn(label, href, kind) {
+    return h(kind ? `a.btn.${kind}` : "a.btn", { href }, label);
+  }
+
+  function pill(text, kind) {
+    return h(kind ? `span.pill.${kind}` : "span.pill", text);
+  }
+
+  function modePill(mode) {
+    return mode === "live" ? pill("Live", "p") : pill("Dry run");
+  }
+
+  function statePill(state, reason) {
+    switch (state) {
+      case "pending": return pill("Queued");
+      case "running": return pill("Running", "p");
+      case "paused": return reason === "operator" ? pill("Stopped") : pill("Paused for you", "warn");
+      case "done": return pill("Done", "ok");
+      case "failed": return reason === "operator" ? pill("Stopped") : pill("Failed", "err");
+      default: return pill(words(state));
+    }
+  }
+
+  function card(title, ...kids) {
+    return h("section.card", title ? h("h2", title) : null, ...kids);
+  }
+
+  function stat(label, value, sub) {
+    return h("div.card.stat", h("i", label), h("b", num(value)), sub ? h("span.note", sub) : null);
+  }
+
+  function bar(done, total) {
+    const inner = h("div");
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    inner.style.width = `${pct}%`;
+    return h("div.bar", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct }, inner);
+  }
+
+  function countRow(counts, keys) {
+    const row = h("div.counts.n");
+    const list = keys || Object.keys(counts).filter((k) => typeof counts[k] === "number");
+    for (const k of list) {
+      if (counts[k] === undefined) continue;
+      add(row, [h("span", countName(k), nb(counts[k]))]);
+    }
+    return row;
+  }
+
+  function checkLine(state, lead, detail) {
+    const bad = state === "tripped" || state === "err";
+    const warn = state === "warn";
+    const ic = icon(bad || warn ? "alert" : "check");
+    ic.classList.add(bad ? "err" : warn ? "warn" : "ok");
+    return h("div.check", ic, h("div", h("b", lead), detail ? h("div.note", detail) : null));
+  }
+
+  function errorLine(err, retry) {
+    const msg = err instanceof ApiError ? err.plain : "Something went wrong on this page.";
+    return h("div.error", { role: "alert" }, icon("alert"), h("span", msg),
+      retry ? btn("Try again", { kind: "g", onclick: retry }) : null);
+  }
+
+  function skeleton(n = 3) {
+    return Array.from({ length: n }, () => h("div.skel", { "aria-hidden": "true" }));
+  }
+
+  // A confirm dialog. Resolves true when the main button is pressed.
+  function confirmDialog({ title, body, ok, danger, extra }) {
+    return new Promise((resolve) => {
+      const d = h("dialog", { "aria-labelledby": "dlg-t" });
+      const done = (v) => { d.close(); d.remove(); resolve(v); };
+      add(d, [
+        h("h2", { id: "dlg-t" }, title),
+        ...[].concat(body).map((p) => (p instanceof Node ? p : h("p.say", p))),
+        extra || null,
+        h("div.end",
+          btn("Cancel", { kind: "g", onclick: () => done(false) }),
+          btn(ok, { kind: danger ? "x" : undefined, onclick: () => done(true) })),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(false); });
+      document.body.appendChild(d);
+      d.showModal();
+    });
+  }
+
+  // Run an action from a button: busy while it runs, a plain error after it.
+  async function act(button, slot, fn) {
+    button.disabled = true;
+    slot.replaceChildren();
+    try {
+      await fn();
+    } catch (e) {
+      slot.replaceChildren(errorLine(e));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ state
+
+  const S = { status: null, q: "", timer: null, route: "" };
+
+  function instanceId() {
+    const ids = (S.status?.instances || []).map((i) => i.id);
+    const saved = localStorage.getItem(INST);
+    return ids.includes(saved) ? saved : ids[0] || "";
+  }
+
+  // ----------------------------------------------------------------- shell
+
+  const NAV = [
+    ["overview", "Overview", "home"],
+    ["jobs", "Jobs", "list"],
+    ["dry-runs", "Dry runs", "flask"],
+    ["history", "History and undo", "undo"],
+    "Library",
+    ["rules", "Rules", "sliders"],
+    ["transfers", "Transfers", "swap"],
+    "System",
+    ["models", "Models", "chip"],
+    ["settings", "Settings", "gear"],
+  ];
+
+  let mainEl, sideEl, stripEl, safeEl, instEl;
+
+  function buildShell() {
+    const app = document.getElementById("app");
+    const search = h("input", {
+      type: "search", placeholder: "Search jobs, rules and history", "aria-label": "Search",
+      oninput: (e) => { S.q = e.target.value.trim().toLowerCase(); render(false); },
+      onkeydown: (e) => {
+        if (e.key !== "Enter") return;
+        const n = Number(S.q.replace(/^#/, ""));
+        if (Number.isInteger(n) && n > 0) location.hash = `#/plan/${n}`;
+        else if (!["jobs", "dry-runs", "history", "rules"].includes(page())) location.hash = "#/jobs";
+      },
+    });
+    instEl = h("select", {
+      "aria-label": "Immich server",
+      onchange: (e) => { localStorage.setItem(INST, e.target.value); paintShell(); render(true); },
+    });
+    const instWrap = h("label.inst", { id: "inst" }, h("span.dot", { id: "inst-dot" }), instEl);
+    sideEl = h("nav.side", { "aria-label": "Sections" });
+    for (const item of NAV) {
+      if (typeof item === "string") add(sideEl, [h("small", item)]);
+      else add(sideEl, [h("a", { href: `#/${item[0]}`, "data-p": item[0] }, icon(item[2]), item[1])]);
+    }
+    safeEl = h("div.safe", { "aria-label": "Safety" });
+    add(sideEl, [safeEl]);
+    sideEl.addEventListener("click", (e) => { if (e.target.closest("a")) sideEl.classList.remove("open"); });
+    stripEl = h("div.strip", { hidden: true, role: "status" });
+    mainEl = h("main", { id: "main", tabindex: "-1" });
+    app.replaceChildren(
+      h("header.top",
+        h("button.icon-btn.menu-btn", {
+          type: "button", "aria-label": "Menu",
+          onclick: () => sideEl.classList.toggle("open"),
+        }, icon("menu")),
+        h("a.logo", { href: "#/overview" }, icon("sieve"), "Sifter"),
+        h("label.search", icon("search"), search),
+        h("div.end",
+          instWrap,
+          h("button.icon-btn", { id: "theme-btn", type: "button", onclick: () => {
+            const dark = document.documentElement.classList.contains("dark");
+            localStorage.setItem(THEME, dark ? "light" : "dark");
+            applyTheme();
+          } }),
+          h("a.btn.o", { id: "immich-btn", target: "_blank", rel: "noopener noreferrer", href: "#" },
+            h("span.lbl", "Open Immich"), icon("out")))),
+      stripEl,
+      h("div.body", sideEl, mainEl));
+    applyTheme();
+  }
+
+  function paintShell() {
+    const st = S.status;
+    if (!st) return;
+    const cur = instanceId();
+    instEl.replaceChildren(...st.instances.map((i) =>
+      h("option", { value: i.id, selected: i.id === cur }, i.id)));
+    document.getElementById("inst").hidden = st.instances.length === 0;
+    const inst = st.instances.find((i) => i.id === cur);
+    const dotEl = document.getElementById("inst-dot");
+    dotEl.className = inst && inst.pinned ? "dot" : "dot muted";
+    dotEl.title = inst && inst.pinned ? "Connected and checked" : "Not checked yet";
+    const ib = document.getElementById("immich-btn");
+    ib.hidden = !(inst && inst.url);
+    if (inst && inst.url) ib.href = inst.url;
+
+    for (const a of sideEl.querySelectorAll("a[data-p]")) {
+      const on = a.dataset.p === page() || (page() === "plan" && a.dataset.p === "dry-runs");
+      a.classList.toggle("cur", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    }
+
+    const slot = h("div");
+    const toggle = st.paused_by_you
+      ? btn("Resume", { kind: "o", icon: "play", onclick: (e) => act(e.currentTarget, slot, async () => { await api("resume", {}); await refresh(); }) })
+      : btn("Pause everything", { kind: "x", icon: "pause", disabled: st.paused, onclick: (e) => act(e.currentTarget, slot, async () => { await api("pause", {}); await refresh(); }) });
+    const state = st.paused_by_you ? "Paused by you" : st.paused ? "Paused: safety switch" : "All clear";
+    const dot = h(st.paused ? "span.dot.warn" : "span.dot");
+    safeEl.replaceChildren(
+      h("b", dot, state),
+      h("span", `Up to ${num(st.write_cap_per_minute)} writes a minute, ${num(st.write_cap_per_run)} a run`),
+      toggle, slot);
+
+    if (st.paused) {
+      stripEl.hidden = false;
+      stripEl.replaceChildren(icon("pause"),
+        h("span", st.paused_by_you
+          ? "Sifter is paused by you. Nothing will be written."
+          : "Sifter is paused by a safety switch outside this page (a PAUSE file or setting)."),
+        st.paused_by_you ? btn("Resume", { kind: "g", onclick: (e) => act(e.currentTarget, h("div"), async () => { await api("resume", {}); await refresh(); }) }) : null);
+    } else {
+      stripEl.hidden = true;
+      stripEl.replaceChildren();
+    }
+  }
+
+  async function refresh() {
+    S.status = await api("status");
+    paintShell();
+    render(false);
+  }
+
+  // ------------------------------------------------------------------ login
+
+  function showLogin(expired) {
+    stopPolling();
+    const app = document.getElementById("app");
+    const input = h("input.in", {
+      type: "password", id: "key", autocomplete: "current-password", required: true,
+      "aria-describedby": "key-note",
+    });
+    const slot = h("div");
+    const submit = h("button.btn", { type: "submit" }, "Sign in");
+    const form = h("form.login", {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        sessionStorage.setItem(KEY, input.value);
+        submit.disabled = true;
+        slot.replaceChildren();
+        try {
+          S.status = await api("status");
+          start();
+        } catch (err) {
+          // A wrong key re-draws this form with a note; anything else shows here.
+          if (!(err instanceof ApiError && err.code === "unauthorised")) slot.replaceChildren(errorLine(err));
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+    h("div.logo", icon("sieve"), "Sifter"),
+    h("p.say", "Enter Sifter's admin key to continue."),
+    expired ? h("div.error", { role: "alert" }, icon("alert"), "That key didn't work, or it has changed.") : null,
+    h("label.f", { for: "key" }, "Admin key", input),
+    h("p.note", { id: "key-note" }, "It is in Sifter's secrets folder. This page keeps it only until you close the tab."),
+    submit, slot);
+    app.replaceChildren(form);
+    applyTheme();
+    input.focus();
+  }
+
+  // ---------------------------------------------------------------- routing
+
+  function page() {
+    return (location.hash.replace(/^#\/?/, "").split("/")[0]) || "overview";
+  }
+
+  function routeArgs() {
+    return location.hash.replace(/^#\/?/, "").split("/").slice(1);
+  }
+
+  const SCREENS = {};
+  let renderSeq = 0;
+
+  // full = true on navigation (shows skeletons); false for a quiet refresh.
+  async function render(full) {
+    if (!mainEl) return;
+    const p = SCREENS[page()] ? page() : "overview";
+    if (!full) {
+      // Don't pull the page out from under someone using it.
+      if (document.querySelector("dialog[open]")) return;
+      if (mainEl.contains(document.activeElement) && document.activeElement !== mainEl) return;
+    }
+    const seq = ++renderSeq;
+    if (full) mainEl.replaceChildren(...skeleton());
+    let out;
+    try {
+      out = await SCREENS[p](...routeArgs());
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "unauthorised") return;
+      out = [h("div.head", h("h1", "Couldn't load this page")), errorLine(e, () => render(true))];
+    }
+    if (seq !== renderSeq) return; // a newer render won
+    mainEl.replaceChildren(...[].concat(out));
+    if (full) mainEl.focus({ preventScroll: true });
+  }
+
+  function head(title, ...actions) {
+    return h("div.head", h("h1", title), actions.length ? h("div.end", ...actions) : null);
+  }
+
+  const matches = (...texts) => !S.q || texts.join(" ").toLowerCase().includes(S.q);
+
+  // --------------------------------------------------------- job card parts
+
+  function jobTitle(j) {
+    return `${kindName(j.kind)} #${j.id}`;
+  }
+
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored"];
+
+  function jobCard(j, onChange) {
+    const slot = h("div");
+    const acts = h("div.act");
+    const run = (label, opts, fn) => {
+      const b = btn(label, opts);
+      b.addEventListener("click", () => act(b, slot, async () => { await fn(); await onChange(); }));
+      return b;
+    };
+    if (j.state === "paused" && j.reason !== "operator") {
+      const needsOk = j.reason === "confirm_large" || j.reason === "shift";
+      acts.appendChild(run(needsOk ? "Confirm and continue" : "Continue", { icon: "play" }, async () => {
+        if (needsOk) {
+          const yes = await confirmDialog({
+            title: "Continue this job?",
+            body: [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
+            ok: "Continue",
+          });
+          if (!yes) return;
+        }
+        await api(`jobs/${j.id}/continue`, { confirm: needsOk });
+      }));
+    }
+    if (j.state === "pending" || (j.state === "paused" && j.reason !== "operator")) {
+      acts.appendChild(run("Stop", { kind: "g", icon: "stop" }, () => api(`jobs/${j.id}/stop`, {})));
+    }
+    if (j.mode === "dry_run" && ["tag", "reorganize", "undo"].includes(j.kind)) {
+      acts.appendChild(linkBtn(j.state === "done" ? "Review" : "Open", `#/plan/${j.id}`, "o"));
+    }
+    if (j.mode === "live" && j.state === "done" && ["tag", "reorganize"].includes(j.kind)) {
+      acts.appendChild(linkBtn("Undo…", `#/history`, "g"));
+    }
+    const c = j.counts || {};
+    const done = (c.assets_ok || 0) + (c.assets_changed || 0) + (c.assets_unchanged || 0);
+    const left = c.assets_left || 0;
+    const desc = [
+      j.instance,
+      j.batch ? `batch ${num(j.batch)}` : null,
+      j.state === "paused" || (j.state === "failed" && j.reason) ? reasonName(j.reason) : null,
+      `started ${when(j.created_at)}`,
+    ].filter(Boolean).join(", ");
+    return h("section.card.job",
+      h("h3", jobTitle(j), modePill(j.mode), statePill(j.state, j.reason)),
+      acts,
+      h("p", desc),
+      countRow(c, MAIN_COUNTS),
+      j.state === "running" && left ? bar(done, done + left) : null,
+      slot);
+  }
+
+  async function jobs() {
+    return (await api("jobs")).jobs;
+  }
+
+  // ------------------------------------------------------------- overview
+
+  SCREENS.overview = async () => {
+    const [list, models] = await Promise.all([jobs(), api("models").catch(() => ({ models: [] }))]);
+    const st = S.status;
+    const inst = instanceId();
+    const running = list.filter((j) => j.state === "running");
+    const waits = st.waiting || [];
+    const waitN = waits.reduce((n, w) => n + (w.jobs || 0) + (w.items ? 1 : 0), 0);
+    const out = [head("Overview")];
+
+    if (!st.instances.length) {
+      out.push(card("No Immich server set up yet",
+        h("p.say", "Add one to Sifter's settings file, then reload this page. The README shows how.")));
+      return out;
+    }
+
+    let say;
+    if (running.length) {
+      const r = running[0];
+      say = `${jobTitle(r)} is running on ${r.instance} as a ${r.mode === "live" ? "live run" : "dry run"}.`;
+    } else {
+      say = "Nothing is running right now.";
+    }
+    say += waitN ? ` ${num(waitN)} ${waitN === 1 ? "thing waits" : "things wait"} for you.` : " Nothing waits for you.";
+    out.push(h("p.say", say));
+
+    if (!list.length) {
+      const slot = h("div");
+      const b = btn("Tag photos as a dry run", { icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const r = await api("jobs", { kind: "tag", instance: inst });
+        location.hash = `#/plan/${r.job}`;
+      }));
+      out.push(card("Nothing has run yet",
+        h("p.say", "Start with a dry run. It shows what Sifter would change and writes nothing."),
+        h("div.head", b), slot));
+    }
+
+    for (const r of running) out.push(jobCard(r, () => render(false)));
+
+    const waitCard = card("Waiting for you");
+    if (!waits.length) add(waitCard, [h("p.note", "Nothing waits for you.")]);
+    for (const w of waits) {
+      const detail = w.jobs ? `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}` : `${num(w.items)} items`;
+      add(waitCard, [h("div.wait", h("span.dot.warn"),
+        h("div.t", h("b", reasonName(w.reason)), h("span", detail)),
+        linkBtn("Review", "#/jobs", "g"))]);
+    }
+
+    const backend = (models.models || []).map((m) => m.backend).find(Boolean);
+    const health = card("Health",
+      ...st.instances.map((i) => h("div.check",
+        h(i.pinned ? "span.dot" : "span.dot.muted"),
+        h("div", h("b", i.id), h("div.note", i.pinned ? "Connected and checked" : "Not checked yet. Run a job to check it.")))),
+      checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (sifter bench) on the server."),
+      checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Sifter is paused." : "On"));
+    out.push(h("div.g2", waitCard, health));
+
+    const t = st.totals || {};
+    out.push(h("div.g4",
+      stat("Items with Sifter tags", t.items_with_sifter_tags),
+      stat("Tags Sifter owns", t.tags_owned),
+      stat("Albums Sifter owns", t.albums_owned),
+      stat("Jobs you can undo", t.undoable_jobs)));
+    return out;
+  };
+
+  function backendName(b) {
+    return { cpu: "Processor (CPU)", vulkan: "Graphics chip (Vulkan)", rocm: "Graphics chip (ROCm)" }[b] || words(b);
+  }
+
+  // ----------------------------------------------------------------- jobs
+
+  function newJobDialog() {
+    const st = S.status;
+    return new Promise((resolve) => {
+      const kind = h("select.in", { id: "nj-kind" },
+        h("option", { value: "tag" }, "Tag photos"),
+        h("option", { value: "rules" }, "Apply rules"),
+        h("option", { value: "inventory" }, "Check library"),
+        h("option", { value: "score" }, "Test a model"));
+      const inst = h("select.in", { id: "nj-inst" },
+        ...st.instances.map((i) => h("option", { value: i.id, selected: i.id === instanceId() }, i.id)));
+      const model = h("select.in", { id: "nj-model" });
+      const modelRow = h("label.f", { for: "nj-model", hidden: true }, "Model", model);
+      kind.addEventListener("change", async () => {
+        modelRow.hidden = kind.value !== "score";
+        if (!modelRow.hidden && !model.options.length) {
+          try {
+            const ms = (await api("models")).models.filter((m) => m.status === "active" || m.status === "tested");
+            model.replaceChildren(...[...new Set(ms.map((m) => m.name))].map((n) => h("option", { value: n }, n)));
+          } catch { /* the error shows when the job is made */ }
+        }
+      });
+      const slot = h("div");
+      const d = h("dialog", { "aria-labelledby": "nj-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Start dry run", { icon: "flask" });
+      go.addEventListener("click", () => act(go, slot, async () => {
+        const body = { kind: kind.value, instance: inst.value };
+        if (kind.value === "score") body.model = model.value || undefined;
+        const r = await api("jobs", body);
+        close(r.job);
+      }));
+      add(d, [
+        h("h2", { id: "nj-t" }, "New job"),
+        h("p.note", "Every new job starts as a dry run. Nothing is written until you look at the result and choose to."),
+        h("label.f", { for: "nj-kind" }, "What to do", kind),
+        h("label.f", { for: "nj-inst" }, "Immich server", inst),
+        modelRow,
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+    });
+  }
+
+  async function openNewJob() {
+    const id = await newJobDialog();
+    if (id) location.hash = `#/plan/${id}`;
+  }
+
+  function jobList(list, empty) {
+    const shown = list.filter((j) => matches(jobTitle(j), j.instance, j.state, j.kind));
+    if (!shown.length) return [card(null, h("p.say", S.q ? "Nothing matches your search." : empty))];
+    return shown.map((j) => jobCard(j, () => refresh()));
+  }
+
+  SCREENS.jobs = async () => {
+    const list = await jobs();
+    return [
+      head("Jobs", btn("New job", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      ...jobList(list, "No jobs yet. Start one with New job."),
+      h("p.note", "Every new job starts as a dry run. Writing for real is a separate step you take from its result, and every write can be undone from History."),
+    ];
+  };
+
+  SCREENS["dry-runs"] = async () => {
+    const list = (await jobs()).filter((j) => j.mode === "dry_run");
+    return [
+      head("Dry runs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      h("p.say", "A dry run works out what Sifter would change and writes nothing. Open one to see its counts and checks."),
+      ...jobList(list, "No dry runs yet."),
+    ];
+  };
+
+  // ------------------------------------------------------------ plan
+
+  SCREENS.plan = async (id) => {
+    const jid = Number(id);
+    if (!Number.isInteger(jid) || jid < 1) throw new ApiError("not_found", 404);
+    const p = await api(`jobs/${jid}/plan`);
+    const j = p.job;
+    const c = j.counts || {};
+    const isUndo = j.kind === "undo";
+    const title = isUndo ? `Undo dry run #${j.id}` : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : jobTitle(j);
+    const slot = h("div");
+    const actions = [];
+    let why = null;
+
+    if (j.state === "pending" || j.state === "running") {
+      return [
+        head(title, statePill(j.state, j.reason)),
+        h("p.say", j.state === "pending" ? "This dry run is queued. The page updates when it is done." : "This dry run is running. The page updates when it is done."),
+        countRow(c, MAIN_COUNTS),
+        ...skeleton(2),
+      ];
+    }
+
+    if (j.state === "paused" && j.reason !== "operator") {
+      actions.push(btn("Stop", { kind: "g", icon: "stop", onclick: (e) => act(e.currentTarget, slot, async () => { await api(`jobs/${jid}/stop`, {}); await render(false); }) }));
+    }
+
+    const tripped = p.checks.find((x) => x.state === "tripped");
+    if (!isUndo && j.mode === "dry_run") {
+      const nothing = j.kind === "reorganize" ? !c.assets_changed : !(c.tags_added || c.tags_removed);
+      const reason = tripped ? "A safety check stopped this dry run."
+        : j.state !== "done" ? "The dry run didn't finish."
+          : S.status.paused ? "Sifter is paused."
+            : nothing ? "There is nothing to change." : null;
+      why = j.state === "done" ? reason : null;
+      const w = btn("Write for real", { disabled: !p.can_write || !!reason, title: reason || undefined });
+      w.addEventListener("click", () => act(w, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Write this to ${j.instance}?`,
+          body: [writeSentence(j), "It runs in steps, pausing if a safety check trips. You can undo it from History."],
+          ok: "Write for real",
+        });
+        if (!yes) return;
+        await api(`jobs/${jid}/write`, {});
+        location.hash = "#/jobs";
+      }));
+      actions.push(w);
+    }
+
+    if (isUndo && j.target && j.state === "done" && j.mode === "dry_run") {
+      const target = Number(j.target);
+      const u = btn("Undo for real", { kind: "x", disabled: S.status.paused });
+      u.addEventListener("click", () => act(u, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Undo job #${target}?`,
+          body: [`Sifter puts back ${num(c.tags_removed || 0)} tags and ${num(c.fields_restored || 0)} details on ${j.instance}. Anything you changed yourself since is left alone.`],
+          ok: "Undo for real",
+          danger: true,
+        });
+        if (!yes) return;
+        await api(`jobs/${target}/undo`, { live: true });
+        location.hash = "#/history";
+      }));
+      actions.push(u);
+    }
+
+    const out = [head(title, ...actions)];
+    if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
+    else if (j.state === "done" && isUndo && j.mode === "dry_run") {
+      out.push(h("p.say", `If you undo job #${j.target}, Sifter removes ${num(c.tags_removed)} tags and puts back ${num(c.fields_restored)} details on ${j.instance}. Anything you changed yourself since is left alone.`));
+    }
+    else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
+    else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
+    if (why) out.push(h("p.note", `Write for real is off: ${why}`));
+    out.push(slot);
+
+    const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
+    if (j.kind === "tag") {
+      out.push(h("div.g4", stat("Items checked", checked), stat("Tags to add", c.tags_added), stat("Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
+    } else if (j.kind === "reorganize") {
+      out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds), stat("Details to set", c.fields_set)));
+    }
+
+    const checks = card("Safety checks");
+    for (const x of p.checks) if (!isUndo || x.name === "own_tags_only") add(checks, [checkFor(x)]);
+    if (isUndo) add(checks, [checkLine("ok", "Your own changes kept", "If you changed something yourself after Sifter did, the undo leaves it alone.")]);
+    const all = card("All counts");
+    const keys = Object.keys(c).filter((k) => typeof c[k] === "number").sort();
+    if (!keys.length) add(all, [h("p.note", "No counts yet.")]);
+    else add(all, [h("div.scroll", h("table", h("tbody", ...keys.map((k) => h("tr", h("td", countName(k)), h("td.r.n", num(c[k]))))))) ]);
+    out.push(h("div.g2", checks, all));
+    out.push(h("p.note", `Dry run on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
+    return out;
+  };
+
+  function writeSentence(j) {
+    const c = j.counts || {};
+    if (j.kind === "reorganize") {
+      return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.`;
+    }
+    return `If you write this, Sifter adds ${num(c.tags_added)} tags to ${num(c.assets_changed)} items on ${j.instance} and removes ${num(c.tags_removed)}.`;
+  }
+
+  function checkFor(x) {
+    switch (x.name) {
+      case "same_tag":
+        return checkLine(x.state, "Runaway-tag check", x.state === "tripped"
+          ? `One tag would go on more than ${Math.round(x.threshold * 100)}% of items, so this stopped.`
+          : `Stops if one tag would go on more than ${Math.round(x.threshold * 100)}% of items.`);
+      case "safety_filter":
+        return checkLine("ok", "Child-safety filter", `Always on. ${num(x.value)} items dropped.`);
+      case "own_tags_only":
+        return checkLine("ok", "Only Sifter's own tags", "Tags and albums you made yourself are never changed.");
+      case "failed_items":
+        return checkLine(x.state, "Failed items left out", `${num(x.value)} items couldn't be read and are left out. They are tried again later.`);
+      default:
+        return checkLine(x.state === "tripped" ? "tripped" : "ok", words(x.name), null);
+    }
+  }
+
+  // -------------------------------------------------------------- history
+
+  let historyFilter = "all";
+  const isUndone = (b) => b.undoable > 0 && b.undone >= b.undoable;
+
+  SCREENS.history = async () => {
+    const [hist, list] = await Promise.all([api("history"), jobs()]);
+    const byId = new Map(list.map((j) => [j.id, j]));
+    const chips = h("div.chips", { role: "group", "aria-label": "Show" },
+      ...[["all", "All"], ["tag", "Tags"], ["reorganize", "Albums and details"], ["undone", "Undone"]].map(([k, label]) =>
+        h(historyFilter === k ? "button.chip.cur" : "button.chip", {
+          type: "button", "aria-pressed": historyFilter === k ? "true" : "false",
+          onclick: () => { historyFilter = k; render(false); },
+        }, label)));
+    const rows = hist.batches.filter((b) => {
+      if (historyFilter === "undone") return isUndone(b);
+      if (historyFilter === "tag" || historyFilter === "reorganize") return b.kind === historyFilter;
+      return true;
+    }).filter((b) => matches(kindName(b.kind), `#${b.job}`));
+    const out = [head("History and undo"), chips];
+    if (!rows.length) {
+      out.push(card(null, h("p.say", hist.batches.length ? "Nothing matches." : "Nothing to undo yet.")));
+    } else {
+      const slot = h("div");
+      const tbody = h("tbody");
+      for (const b of rows) {
+        const j = byId.get(b.job);
+        const changes = Object.entries(b.changes).map(([a, n]) => `${num(n)} ${ACTIONS[a] || words(a)}`).join(", ");
+        let cell;
+        if (isUndone(b)) cell = pill("Undone", "ok");
+        else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
+        else {
+          const u = btn("Undo job", { kind: "g", icon: "undo" });
+          u.addEventListener("click", () => act(u, slot, async () => {
+            const yes = await confirmDialog({
+              title: `Undo ${jobTitle(j)}?`,
+              body: [`First Sifter works out what the undo would change, as a dry run on ${j.instance}. You then confirm it.`],
+              ok: "Start undo dry run",
+            });
+            if (!yes) return;
+            const r = await api(`jobs/${j.id}/undo`, { live: false });
+            location.hash = `#/plan/${r.job}`;
+          }));
+          cell = u;
+        }
+        add(tbody, [h("tr",
+          h("td", when(b.at)),
+          h("td", `${kindName(b.kind)} #${b.job}, batch ${num(b.batch)}`),
+          h("td.n", changes),
+          h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
+      }
+      out.push(h("section.card", h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "What"), h("th", "Change"), h("th.r", h("span", "Undo")))),
+        tbody))), slot);
+    }
+    out.push(h("p.note", "Undo puts back what Sifter changed, a whole job at a time. Anything you changed yourself since is left alone and counted."));
+    return out;
+  };
+
+  // ---------------------------------------------------------------- rules
+
+  SCREENS.rules = async () => {
+    let r;
+    const out = [];
+    const slot = h("div");
+    const dry = btn("Dry run", { icon: "flask", disabled: !S.status.instances.length });
+    dry.addEventListener("click", () => act(dry, slot, async () => {
+      const res = await api("jobs", { kind: "rules", instance: instanceId() });
+      location.hash = `#/plan/${res.job}`;
+    }));
+    try {
+      r = await api("rules");
+    } catch (e) {
+      return [head("Rules"), errorLine(e, () => render(true))];
+    }
+    out.push(head("Rules", r.present ? dry : null), slot);
+    if (!r.present) {
+      out.push(card("No rules yet",
+        h("p.say", "Rules say what to do with items that have certain Sifter tags, like adding them to an album or archiving them."),
+        h("p.note", "Copy config/rules.example.toml to config/rules.toml to start, then come back here.")));
+      return out;
+    }
+    out.push(h("p.say", "Your rules, in order. When two rules set the same thing, the higher one wins."));
+    const shown = r.rules.map((x, i) => [x, i]).filter(([x]) => matches(x.title, ...(x.when.all || []), ...(x.when.any || [])));
+    if (!shown.length) out.push(card(null, h("p.say", "Nothing matches your search.")));
+    for (const [x, i] of shown) {
+      const w = x.when;
+      const t = x.then;
+      const tags = (list) => (list || []).map((s) => h("span.tag", s));
+      const cond = h("div.tags");
+      if (w.all && w.all.length) add(cond, [h("span.muted", "has all of"), tags(w.all)]);
+      if (w.any && w.any.length) add(cond, [h("span.muted", w.all && w.all.length ? "and any of" : "has any of"), tags(w.any)]);
+      if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
+      if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
+      const then = h("div.tags", h("span.muted", "then"));
+      if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
+      if (t.archive !== undefined) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
+      if (t.favorite !== undefined) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
+      if (t.rating !== undefined) add(then, [pill(`Rating ${t.rating}`, "p")]);
+      out.push(h("section.card.job.one", h("h3", h("span.pill", `${i + 1}`), x.title), cond, then));
+    }
+    out.push(h("p.note", "Rules live in your rules file. Change them there and press Dry run to see the effect. Editing rules on this page comes in a later version."));
+    return out;
+  };
+
+  // ------------------------------------------------------------ transfers
+
+  SCREENS.transfers = async () => [
+    head("Transfers"),
+    card("Coming next",
+      h("p.say", "Copy items from one Immich server to another: pick a source album or a rule, pick the target server, and Sifter copies them, checking each copy byte for byte."),
+      h("p.note", "Copy is the default. Moving (removing from the source after the copy is checked) will need you to type the target's name to confirm.")),
+  ];
+
+  // --------------------------------------------------------------- models
+
+  const STATUS_PILL = {
+    active: ["Active", "ok"], tested: ["Tested", "p"], verified: ["Downloaded", null],
+    staged: ["Downloading", null], held: ["Held", "warn"], retired: ["Retired", null],
+  };
+
+  SCREENS.models = async () => {
+    const ms = (await api("models")).models;
+    const out = [head("Models")];
+    const active = ms.find((m) => m.status === "active" && m.backend);
+    out.push(h("div.g4",
+      stat("Models", ms.length),
+      stat("Active", ms.filter((m) => m.status === "active").length),
+      h("div.card.stat", h("i", "Runs on"), h("b", active ? backendName(active.backend) : "Not measured"))));
+    if (!ms.length) {
+      out.push(card(null, h("p.say", "No models yet. Run sifter models fetch on the server to download one.")));
+    } else {
+      out.push(h("section.card", h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
+        h("tbody", ...ms.map((m) => {
+          const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
+          const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
+        }))))));
+    }
+    out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. New versions are tested and never switched on by themselves."));
+    return out;
+  };
+
+  // ------------------------------------------------------------- settings
+
+  SCREENS.settings = async () => {
+    const st = S.status;
+    const theme = localStorage.getItem(THEME) || "system";
+    const themes = h("div.chips", { role: "group", "aria-label": "Theme" },
+      ...[["system", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, label]) =>
+        h(theme === k ? "button.chip.cur" : "button.chip", {
+          type: "button", "aria-pressed": theme === k ? "true" : "false",
+          onclick: () => {
+            if (k === "system") localStorage.removeItem(THEME); else localStorage.setItem(THEME, k);
+            applyTheme();
+            render(false);
+          },
+        }, label)));
+    return [
+      head("Settings"),
+      card("Immich servers", st.instances.length
+        ? h("div.scroll", h("table",
+          h("thead", h("tr", h("th", "Name"), h("th", "Used for"), h("th", "Checked"))),
+          h("tbody", ...st.instances.map((i) => h("tr",
+            h("td", h("b", i.id)),
+            h("td", i.roles.map(words).join(", ")),
+            h("td", i.pinned ? pill("Yes", "ok") : pill("Not yet")))))))
+        : h("p.note", "None yet.")),
+      card("Safety",
+        checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
+        checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
+        checkLine("ok", "Dry run first", "Every job starts as a dry run.")),
+      card("Look", themes),
+      card("This browser",
+        h("p.note", "The admin key is kept only until you close this tab."),
+        h("div.head", btn("Sign out", { kind: "g", onclick: () => { sessionStorage.removeItem(KEY); showLogin(false); } }))),
+      h("p.note", "Servers, limits and schedules are set in Sifter's settings file. Keys are never shown here."),
+    ];
+  };
+
+  // ---------------------------------------------------------------- start
+
+  function stopPolling() {
+    if (S.timer) clearInterval(S.timer);
+    S.timer = null;
+    mainEl = null;
+  }
+
+  function start() {
+    buildShell();
+    paintShell();
+    render(true);
+    S.timer = setInterval(() => {
+      if (document.hidden || !sessionStorage.getItem(KEY)) return;
+      refresh().catch(() => { /* the next tick tries again */ });
+    }, POLL_MS);
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (!mainEl) return;
+    paintShell();
+    render(true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") sideEl?.classList.remove("open");
+  });
+
+  applyTheme();
+  if (!sessionStorage.getItem(KEY)) {
+    showLogin(false);
+  } else {
+    api("status").then((st) => { S.status = st; start(); }).catch((e) => {
+      if (!(e instanceof ApiError && e.code === "unauthorised")) {
+        showLogin(false);
+      }
+    });
+  }
+})();
