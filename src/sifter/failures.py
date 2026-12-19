@@ -50,6 +50,8 @@ class ErrorCode(enum.StrEnum):
     DRY_RUN_REQUIRED = "dry_run_required"
     MAPPING = "mapping"
     DISK_FULL = "disk_full"
+    CHECKSUM = "checksum"  # a copied file did not match its source
+    TOO_LARGE = "too_large"
     DATABASE = "database"
     UNKNOWN = "unknown"
 

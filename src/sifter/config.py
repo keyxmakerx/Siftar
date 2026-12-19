@@ -128,6 +128,20 @@ class TaggingConfig(_Strict):
     dry_run_max_age_h: float = Field(72, gt=0)
 
 
+class TransferConfig(_Strict):
+    # Copying between Immich servers. Sizes are in bytes.
+    max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
+    batch_bytes: int = Field(
+        20 * 1024 * 1024 * 1024, ge=1024
+    )  # pause point: one batch copies at most this
+    min_free_bytes: int = Field(
+        10 * 1024 * 1024 * 1024, ge=0
+    )  # stop before the target has less free
+    tmp_dir: Path | None = None  # where one file is held while it is checked (default: data dir)
+    # A live run needs a finished dry run of the same transfer within this time.
+    dry_run_max_age_h: float = Field(72, gt=0)
+
+
 class SifterConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/sifter")
@@ -148,6 +162,7 @@ class Config(_Strict):
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
+    transfer: TransferConfig = Field(default_factory=TransferConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
 
     @field_validator("instances")

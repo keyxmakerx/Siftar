@@ -105,6 +105,14 @@ def run_one(
                 run_score_job(
                     conn, cfg, instance, client, str(params["model"]), job_id=job_id, **kw
                 )
+            elif kind is JobKind.TRANSFER:
+                from .transfer import TransferSpec, run_transfer_job
+
+                spec = TransferSpec.from_job(instance, params)
+                with client_factory(cfg, spec.source) as source:
+                    run_transfer_job(
+                        conn, cfg, spec, source, client, live=live, job_id=job_id, **kw
+                    )
             elif kind is JobKind.UNDO:
                 from .undo import run_undo
 

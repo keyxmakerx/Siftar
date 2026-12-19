@@ -267,6 +267,43 @@ def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
     return _job_out(job_id, result)
 
 
+def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
+    from .transfer import DryRunRequired as TransferDryRun
+    from .transfer import TransferSpec, run_transfer_job
+
+    conn = _open(cfg)
+    if args.transfer_command == "undo":
+        inst = cfg.instance(args.target)
+        with make_client(cfg, inst) as client:
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+        return _job_out(job_id, result)
+    spec = TransferSpec(
+        source=args.source,
+        target=args.target,
+        album=args.album,
+        tags=args.tag or [],
+        into=args.into,
+    )
+    with (
+        make_client(cfg, cfg.instance(spec.source)) as source,
+        make_client(cfg, cfg.instance(spec.target)) as target,
+    ):
+        try:
+            job_id, result = run_transfer_job(
+                conn,
+                cfg,
+                spec,
+                source,
+                target,
+                live=args.transfer_command == "apply",
+                job_id=args.resume,
+            )
+        except TransferDryRun:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
+
+
 def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -411,6 +448,23 @@ def build_parser() -> argparse.ArgumentParser:
     ru.add_argument("job", type=int)
     ru.add_argument("--instance", required=True)
     ru.add_argument("--live", action="store_true")
+    st = sub.add_parser("transfer", help="copy items from one Immich server to another")
+    tsub = st.add_subparsers(dest="transfer_command", required=True)
+    tp = tsub.add_parser("plan", help="dry run: count what would be copied (writes nothing)")
+    ta = tsub.add_parser("apply", help="copy for real (needs a recent dry run)")
+    for x in (tp, ta):
+        x.add_argument("--from", dest="source", required=True, help="source instance")
+        x.add_argument("--to", dest="target", required=True, help="target instance")
+        x.add_argument("--album", default=None, help="the source album's id (from its link)")
+        x.add_argument(
+            "--tag", action="append", help="a Sifter tag path; items need all given tags"
+        )
+        x.add_argument("--into", default=None, help="put the copies in this album on the target")
+        x.add_argument("--resume", type=int, default=None, help="job id to resume")
+    tu = tsub.add_parser("undo", help="move a transfer's copies to the target's trash")
+    tu.add_argument("job", type=int)
+    tu.add_argument("--to", dest="target", required=True, help="the transfer's target")
+    tu.add_argument("--live", action="store_true")
     sapi = sub.add_parser("api", help="serve the control API and web page")
     sapi.add_argument("--host", default=None)
     sapi.add_argument("--port", type=int, default=None)
@@ -453,6 +507,7 @@ _COMMANDS = {
     "tag": cmd_tag,
     "score": cmd_score,
     "rules": cmd_rules,
+    "transfer": cmd_transfer,
     "api": cmd_api,
     "worker": cmd_worker,
 }

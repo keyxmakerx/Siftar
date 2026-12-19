@@ -29,6 +29,7 @@ class Action(enum.StrEnum):
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
     ASSET_TRASH = "asset.trash"
     ASSET_RESTORE = "asset.restore"
+    ASSET_UPLOAD = "asset.upload"  # a copy Sifter made on a transfer target
     STACK_CREATE = "stack.create"
     STACK_DELETE = "stack.delete"
 
@@ -41,6 +42,7 @@ _INVERSE: dict[Action, Action] = {
     Action.ASSET_UPDATE: Action.ASSET_UPDATE,
     Action.ASSET_TRASH: Action.ASSET_RESTORE,
     Action.ASSET_RESTORE: Action.ASSET_TRASH,
+    Action.ASSET_UPLOAD: Action.ASSET_TRASH,  # a copy goes to the target's trash
     Action.STACK_CREATE: Action.STACK_DELETE,
     Action.ALBUM_RENAME: Action.ALBUM_RENAME,
     # Created tags and albums are left in place on undo; emptying them is enough,

@@ -10,11 +10,15 @@ It plugs into httpx as a transport, so the real client code runs unchanged.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from email.parser import BytesParser
+from email.policy import HTTP
 from typing import Any
 
 import httpx
@@ -82,6 +86,9 @@ class MockImmich:
     videos: dict[str, bytes] = field(default_factory=dict)  # playback bytes per video asset
     next_statuses: list[int] = field(default_factory=list)
     garbage_search: bool = False
+    free_bytes: int = 500 * 1024**3
+    corrupt_originals: set[str] = field(default_factory=set)  # downloads that come back damaged
+    upload_status: int | None = None  # fail every upload with this status
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
 
     calls: int = 0
@@ -130,6 +137,66 @@ class MockImmich:
         exif[0x010E] = CANARY  # ImageDescription
         img.save(buf, "JPEG", quality=85, exif=exif, comment=CANARY.encode())
         return buf.getvalue()
+
+    def original_bytes(self, asset_id: str) -> bytes:
+        a = self._by_id[asset_id]
+        if "_data" in a:
+            return a["_data"]
+        if a["type"] == "VIDEO":
+            return self.videos.get(asset_id, b"video-" + asset_id.encode())
+        return self.preview_bytes(asset_id)
+
+    def _fill(self, a: dict[str, Any]) -> dict[str, Any]:
+        """Real checksum and size, worked out when first asked for."""
+        if a.get("checksum") == "AAAA":
+            data = self.original_bytes(a["id"])
+            a["checksum"] = base64.b64encode(hashlib.sha1(data).digest()).decode()  # noqa: S324
+            a["exifInfo"]["fileSizeInByte"] = len(data)
+        return {k: v for k, v in a.items() if not k.startswith("_")}
+
+    def by_checksum(self, checksum: str) -> dict[str, Any] | None:
+        for a in self.assets:
+            if self._fill(a)["checksum"] == checksum:
+                return a
+        return None
+
+    def _upload(self, request: httpx.Request) -> httpx.Response:
+        if self.upload_status is not None:
+            return self._err(self.upload_status)
+        head = f"content-type: {request.headers['content-type']}\r\n\r\n".encode()
+        msg = BytesParser(policy=HTTP).parsebytes(head + request.content)
+        fields: dict[str, Any] = {}
+        data = b""
+        name = ""
+        for part in msg.iter_parts():
+            key = part.get_param("name", header="content-disposition")
+            if key == "assetData":
+                data = part.get_payload(decode=True) or b""
+                name = part.get_filename() or ""
+            else:
+                fields[key] = part.get_content().strip()
+        for k in ("deviceAssetId", "deviceId", "fileCreatedAt", "fileModifiedAt"):
+            if not fields.get(k):
+                return self._err(400)
+        checksum = base64.b64encode(hashlib.sha1(data).digest()).decode()  # noqa: S324
+        dup = self.by_checksum(checksum)
+        if dup is not None:
+            return httpx.Response(200, json={"id": dup["id"], "status": "duplicate"})
+        i = len(self.assets)
+        new = _asset(1000 + i, "VIDEO" if name.lower().endswith((".mp4", ".mov")) else "IMAGE")
+        new["id"] = str(uuid.uuid4())
+        new["originalFileName"] = name
+        new["fileCreatedAt"] = fields["fileCreatedAt"]
+        new["fileModifiedAt"] = fields["fileModifiedAt"]
+        new["isFavorite"] = fields.get("isFavorite") == "true"
+        new["tags"] = []
+        new["_data"] = data
+        new["checksum"] = checksum
+        new["exifInfo"]["fileSizeInByte"] = len(data)
+        self.assets.append(new)
+        self._by_id[new["id"]] = new
+        self.writes += 1
+        return httpx.Response(201, json={"id": new["id"], "status": "created"})
 
     def tag_values(self, asset_id: str) -> set[str]:
         """Full tag paths on an asset (test helper; tests never log these)."""
@@ -284,6 +351,57 @@ class MockImmich:
                 out.append({"id": aid, "success": ok})
             self.writes += 1
             return httpx.Response(200, json=out)
+        if method == "GET" and path == "/api/server/storage":
+            return httpx.Response(
+                200, json={"diskAvailableRaw": self.free_bytes, "diskSizeRaw": 10**13}
+            )
+        if method == "POST" and path == "/api/assets/bulk-upload-check":
+            out = []
+            for item in json.loads(request.content)["assets"]:
+                dup = self.by_checksum(item["checksum"])
+                if dup is None:
+                    out.append({"id": item["id"], "action": "accept"})
+                else:
+                    out.append(
+                        {
+                            "id": item["id"],
+                            "action": "reject",
+                            "reason": "duplicate",
+                            "assetId": dup["id"],
+                            "isTrashed": dup["isTrashed"],
+                        }
+                    )
+            return httpx.Response(200, json={"results": out})
+        if method == "POST" and path == "/api/assets":
+            return self._upload(request)
+        if method == "DELETE" and path == "/api/assets":
+            body = json.loads(request.content)
+            if body.get("force"):
+                return self._err(400)  # Sifter never hard-deletes
+            for aid in body["ids"]:
+                if aid not in self._by_id:
+                    return self._err(400)
+                self._by_id[aid]["isTrashed"] = True
+            self.writes += 1
+            return httpx.Response(204)
+        m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})/original", path)
+        if method == "GET" and m:
+            aid = m.group(1)
+            if aid in self.asset_status:
+                return self._err(self.asset_status[aid])
+            if aid not in self._by_id:
+                return self._err(404)
+            data = self.original_bytes(aid)
+            if aid in self.corrupt_originals:
+                data = data[:-1] + bytes([data[-1] ^ 0xFF])
+            return httpx.Response(
+                200,
+                content=data,
+                headers={
+                    "content-type": "application/octet-stream",
+                    "content-disposition": f'attachment; filename="{CANARY}.jpg"',
+                },
+            )
         if path == "/api/assets" and method == "PUT":
             body = json.loads(request.content)
             for aid in body["ids"]:
@@ -335,7 +453,7 @@ class MockImmich:
                 return self._err(self.asset_status[aid])
             for a in self.assets:
                 if a["id"] == aid:
-                    return httpx.Response(200, json=a)
+                    return httpx.Response(200, json=self._fill(a))
             return self._err(404)
         return self._err(404)
 
@@ -345,8 +463,14 @@ class MockImmich:
             start = int(body.get("cursor") or 0)
         else:
             start = (int(body.get("page") or 1) - 1) * size
-        items = self.assets[start : start + size]
-        more = start + size < len(self.assets)
+        pool = [a for a in self.assets if body.get("withDeleted") or not a["isTrashed"]]
+        for album in body.get("albumIds") or []:
+            held = self.albums.get(album, {}).get("assets", set())
+            pool = [a for a in pool if a["id"] in held]
+        for tid in body.get("tagIds") or []:
+            pool = [a for a in pool if any(t["id"] == tid for t in a["tags"])]
+        items = [self._fill(a) for a in pool[start : start + size]]
+        more = start + size < len(pool)
         page: dict[str, Any] = {"count": len(items), "items": items, "facets": []}
         if self.cursor_paging:
             page["nextCursor"] = str(start + size) if more else None

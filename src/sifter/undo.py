@@ -1,6 +1,8 @@
 """Undo a live job: put back exactly what it changed, newest change first.
 
-Works for tag jobs and rule jobs. A change is reversed only if nothing else
+Works for tag, rule and transfer jobs. Undoing a transfer moves Sifter's
+copies to the target's trash (Immich keeps them there for a while), and takes
+them out of the transfer's album first. A change is reversed only if nothing else
 has touched the same thing since: a later job's change to the same tag,
 album or field on the same asset is left alone and counted as a conflict,
 and so is a field the user has changed by hand. Undo is a dry run unless it
@@ -29,6 +31,7 @@ UNDOABLE = {
     Action.ALBUM_ADD,
     Action.ALBUM_REMOVE,
     Action.ASSET_UPDATE,
+    Action.ASSET_UPLOAD,
 }
 _FAMILY = {
     Action.TAG_ADD: "tag",
@@ -36,6 +39,7 @@ _FAMILY = {
     Action.ALBUM_ADD: "album",
     Action.ALBUM_REMOVE: "album",
     Action.ASSET_UPDATE: "field",
+    Action.ASSET_UPLOAD: "copy",
 }
 
 
@@ -102,7 +106,7 @@ def run_undo(
     except KeyError:
         raise CannotUndo() from None
     if (
-        row["kind"] not in (JobKind.TAG.value, JobKind.REORGANIZE.value)
+        row["kind"] not in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
         or row["mode"] != JobMode.LIVE.value
         or row["instance"] != instance
     ):
@@ -162,6 +166,7 @@ def run_undo(
                 Action.ALBUM_ADD: "album_adds",
                 Action.ALBUM_REMOVE: "album_removes",
                 Action.ASSET_UPDATE: "fields_set",
+                Action.ASSET_TRASH: "copies_trashed",
             }[c.action]
         )
 
@@ -216,6 +221,14 @@ def run_undo(
                             client.add_to_album(target, asset_id)
                         else:
                             client.remove_from_album(target, asset_id)
+                        record(conn, job_id, batch, c)
+                        count(c)
+                    else:
+                        rep.add("already_right")
+                elif c.action is Action.ASSET_TRASH:
+                    # A copy Sifter uploaded: into the target's trash, not deleted.
+                    if not client.asset(asset_id).isTrashed:
+                        client.trash([asset_id])
                         record(conn, job_id, batch, c)
                         count(c)
                     else:

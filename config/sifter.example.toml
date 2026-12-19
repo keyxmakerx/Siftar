@@ -16,6 +16,13 @@ url = "http://immich-server:2283"       # example value
 key_file = "main.key"                   # example value: file in secrets_dir
 roles = ["tag"]                         # tag, reorganize, source, target
 
+# A second instance, to copy albums to (see docs/transfers.md).
+# [[instances]]
+# name = "backup"                       # example value
+# url = "http://immich-backup:2283"     # example value
+# key_file = "backup.key"               # example value
+# roles = ["target"]                    # and add "source" to the roles above
+
 [rails]
 writes_per_minute = 60
 max_writes_per_run = 2000               # then the job pauses for a checkpoint
@@ -67,6 +74,13 @@ max_duration_s = 14400
 
 [rules]
 file = "/etc/sifter/rules.toml"         # your own rules (see rules.example.toml)
+
+[transfer]
+max_file_bytes = 21474836480            # 20 GB; bigger files are left out and counted
+batch_bytes = 21474836480               # pause for a look after copying this much
+min_free_bytes = 10737418240            # stop before the target has less than 10 GB free
+dry_run_max_age_h = 72
+# tmp_dir = "/data/tmp"                 # where one file waits while it is checked
 
 [api]
 host = "127.0.0.1"                      # the web page and control API; use a reverse proxy with sign-on

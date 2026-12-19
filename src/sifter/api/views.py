@@ -18,6 +18,9 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
     params = json.loads(r["params"] or "{}")
     return {
         "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
+        "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
+        # the operator's own album title for the copies, as they typed it
+        "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],
@@ -63,7 +66,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "tags_owned": conn.execute("SELECT COUNT(*) FROM owned WHERE kind = 'tag'").fetchone()[0],
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
-            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize')"
+            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize', 'transfer')"
             " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }
@@ -117,11 +120,24 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             "value": c.get("assets_failed", 0) + c.get("assets_parked", 0),
         },
     ]
+    if r["kind"] == JobKind.TRANSFER.value:
+        need = c.get("megabytes_to_copy", 0) * 1024 * 1024 + cfg.transfer.min_free_bytes
+        free = c.get("target_free_megabytes", 0) * 1024 * 1024
+        checks = [
+            {"name": "copy_only", "state": "on"},
+            {
+                "name": "target_space",
+                "state": "ok" if free >= need else "tripped",
+                "value": c.get("target_free_megabytes", 0),
+            },
+            {"name": "locked_stay", "state": "on", "value": c.get("locked_skipped", 0)},
+            checks[-1],
+        ]
     done = r["state"] == JobState.DONE.value
     writable = (
         done
         and r["mode"] == JobMode.DRY_RUN.value
-        and r["kind"] in (JobKind.TAG.value, JobKind.REORGANIZE.value)
+        and r["kind"] in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
     )
     return {"job": j, "checks": checks, "can_write": writable}
 

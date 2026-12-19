@@ -6,13 +6,21 @@ so they never exist in Sifter's objects, logs or database.
 
 Every call goes through the instance's circuit breaker. Errors are raised as
 Sifter faults with a class and a code, never with a response body.
+
+One exception to dropping file names: a transfer must give the copy the same
+name, or Immich can't tell its type. ``SourceFile.name`` carries it from the
+source's answer straight into the upload. It is hidden from ``repr``, never
+written to the database and never logged.
 """
 
 from __future__ import annotations
 
+import base64
 import enum
+import hashlib
+import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +64,7 @@ class AssetRef(_Lenient):
     type: str
     updatedAt: str | None = None  # noqa: N815 - Immich's field name
     isTrashed: bool = False  # noqa: N815
+    checksum: str | None = None  # base64 SHA-1 of the original file
 
     @property
     def asset_type(self) -> AssetType:
@@ -78,6 +87,50 @@ class _AssetState(AssetRef):
     isFavorite: bool = False  # noqa: N815
     visibility: str = "timeline"
     exifInfo: _Exif | None = None  # noqa: N815 - only the rating is read
+
+
+class _ExifSize(_Exif):
+    fileSizeInByte: int | None = None  # noqa: N815
+
+
+class _SourceAsset(AssetRef):
+    checksum: str
+    fileCreatedAt: str  # noqa: N815
+    fileModifiedAt: str  # noqa: N815
+    originalFileName: str = ""  # noqa: N815 - read for the upload only, see SourceFile
+    isFavorite: bool = False  # noqa: N815
+    visibility: str = "timeline"
+    livePhotoVideoId: str | None = None  # noqa: N815
+    duration: str | None = None
+    exifInfo: _ExifSize | None = None  # noqa: N815
+
+
+_BAD_NAME = re.compile(r"[\x00-\x1f\x7f/\\]")
+
+
+@dataclass(frozen=True)
+class SourceFile:
+    """What a transfer needs to copy one asset. ``name`` is never stored or logged."""
+
+    id: str
+    type: str
+    checksum: str
+    created: str
+    modified: str
+    favorite: bool
+    visibility: str
+    rating: int | None
+    size: int | None
+    has_motion_part: bool
+    duration: str | None
+    name: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class UploadCheck:
+    accept: bool
+    existing: str | None  # the target's asset id, for a duplicate
+    trashed: bool
 
 
 @dataclass(frozen=True)
@@ -193,11 +246,23 @@ class ImmichClient:
         json: Any = None,
         params: dict[str, str] | None = None,
         raw: bool = False,
+        files: Any = None,
+        data: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
     ) -> Any:
         if not self.breaker.allow():
             raise BusyError()
         try:
-            resp = self._http.request(method, path, json=json, params=params)
+            extra: dict[str, Any] = {}
+            if files is not None:
+                extra["files"] = files
+                extra["data"] = data
+            if timeout is not None:
+                extra["timeout"] = timeout
+            resp = self._http.request(
+                method, path, json=json, params=params, headers=headers, **extra
+            )
             resp.raise_for_status()
             if raw:
                 body = resp.content
@@ -271,13 +336,21 @@ class ImmichClient:
         Raises AssetFault(BAD_RESPONSE) past ``max_bytes``; the partial file is
         the caller's to delete.
         """
+        return self._stream_to(f"/assets/{_uuid(asset_id)}/video/playback", dest, max_bytes)[0]
+
+    def original_to(self, asset_id: str, dest: Path, *, max_bytes: int) -> tuple[int, str]:
+        """Stream the original file into ``dest``. Returns (bytes, base64 SHA-1)."""
+        return self._stream_to(f"/assets/{_uuid(asset_id)}/original", dest, max_bytes)
+
+    def _stream_to(self, path: str, dest: Path, max_bytes: int) -> tuple[int, str]:
         if not self.breaker.allow():
             raise BusyError()
         written = 0
         too_big = False
+        sha1 = hashlib.sha1()  # noqa: S324 - Immich's own checksum, not for security
         try:
             with (
-                self._http.stream("GET", f"/assets/{_uuid(asset_id)}/video/playback") as resp,
+                self._http.stream("GET", path) as resp,
                 dest.open("wb") as fh,
             ):
                 resp.raise_for_status()
@@ -286,6 +359,7 @@ class ImmichClient:
                     if written > max_bytes:
                         too_big = True
                         break
+                    sha1.update(chunk)
                     fh.write(chunk)
         except Exception as exc:  # noqa: BLE001 - every error is classified below
             if isinstance(exc, SifterError):
@@ -297,9 +371,11 @@ class ImmichClient:
                 self.breaker.success()
             raise _fault(fault, code) from None
         self.breaker.success()
-        if too_big or written == 0:
+        if too_big:
+            raise AssetFault(ErrorCode.TOO_LARGE)
+        if written == 0:
             raise AssetFault(ErrorCode.BAD_RESPONSE)
-        return written
+        return written, base64.b64encode(sha1.digest()).decode()
 
     def asset_state(self, asset_id: str) -> AssetState:
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
@@ -379,19 +455,93 @@ class ImmichClient:
             json={"ids": [_uuid(asset_id)]},
         )
 
+    # -- transfers ----------------------------------------------------------
+
+    def source_file(self, asset_id: str) -> SourceFile:
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        a = self._parse(_SourceAsset, body, asset_scoped=True)
+        ex = a.exifInfo
+        return SourceFile(
+            id=a.id,
+            type=a.type,
+            checksum=a.checksum,
+            created=a.fileCreatedAt,
+            modified=a.fileModifiedAt,
+            favorite=a.isFavorite,
+            visibility=a.visibility,
+            rating=ex.rating if ex else None,
+            size=ex.fileSizeInByte if ex else None,
+            has_motion_part=a.livePhotoVideoId is not None,
+            duration=a.duration,
+            name=_upload_name(a.originalFileName, a.id),
+        )
+
+    def upload_check(self, items: list[tuple[str, str]]) -> dict[str, UploadCheck]:
+        """Ask the target which (local id, checksum) pairs it already holds."""
+        if not items:
+            return {}
+        body = {"assets": [{"id": i, "checksum": c} for i, c in items]}
+        raw = self._request("POST", "/assets/bulk-upload-check", asset_scoped=False, json=body)
+        res = self._parse(_BulkCheck, raw, asset_scoped=False).results
+        return {r.id: UploadCheck(r.action == "accept", r.assetId, bool(r.isTrashed)) for r in res}
+
+    def upload(self, src: SourceFile, path: Path, *, device_id: str = "sifter") -> tuple[str, bool]:
+        """Upload ``path`` as a copy of ``src``. Returns (new id, True if it was a duplicate)."""
+        data = {
+            "deviceAssetId": f"sifter-{src.id}",
+            "deviceId": device_id,
+            "fileCreatedAt": src.created,
+            "fileModifiedAt": src.modified,
+            "isFavorite": "true" if src.favorite else "false",
+        }
+        if src.duration:
+            data["duration"] = src.duration
+        with path.open("rb") as fh:
+            raw = self._request(
+                "POST",
+                "/assets",
+                asset_scoped=True,
+                files={"assetData": (src.name, fh, "application/octet-stream")},
+                data=data,
+                headers={"x-immich-checksum": src.checksum},
+                timeout=httpx.Timeout(30.0, read=900.0, write=900.0),
+            )
+        r = self._parse(_Uploaded, raw, asset_scoped=True)
+        return r.id, r.status == "duplicate"
+
+    def trash(self, asset_ids: list[str]) -> None:
+        """Move assets to Immich's trash (recoverable there), never a hard delete."""
+        body = {"ids": [_uuid(a) for a in asset_ids], "force": False}
+        self._request("DELETE", "/assets", asset_scoped=True, json=body)
+
+    def free_bytes(self) -> int:
+        raw = self._request("GET", "/server/storage", asset_scoped=False)
+        return int(self._parse(_Storage, raw, asset_scoped=False).diskAvailableRaw)
+
+    # -- listing ------------------------------------------------------------
+
     def iter_assets(
         self,
         *,
         page_size: int = 250,
         updated_after: str | None = None,
         start: str | None = None,
+        album_id: str | None = None,
+        tag_ids: list[str] | None = None,
     ) -> Iterator[tuple[list[AssetRef], str | None]]:
-        """Yield (page of assets, resume token). Supports page and cursor paging."""
+        """Yield (page of assets, resume token). Supports page and cursor paging.
+
+        ``album_id`` limits it to one album, ``tag_ids`` to assets with any of the tags.
+        """
         token = start
         while True:
             body: dict[str, Any] = {"size": page_size, "withDeleted": False}
             if updated_after:
                 body["updatedAfter"] = updated_after
+            if album_id:
+                body["albumIds"] = [_uuid(album_id)]
+            if tag_ids:
+                body["tagIds"] = [_uuid(t) for t in tag_ids]
             if token is not None:
                 if token.startswith("c:"):
                     body["cursor"] = token[2:]
@@ -408,6 +558,35 @@ class ImmichClient:
             yield list(page.items), token
             if token is None:
                 return
+
+
+class _CheckResult(_Lenient):
+    id: str
+    action: str
+    assetId: str | None = None  # noqa: N815
+    isTrashed: bool | None = None  # noqa: N815
+
+
+class _BulkCheck(_Lenient):
+    results: list[_CheckResult]
+
+
+class _Uploaded(_Lenient):
+    id: str
+    status: str = "created"
+
+
+class _Storage(_Lenient):
+    diskAvailableRaw: int  # noqa: N815
+
+
+def _upload_name(name: str, asset_id: str) -> str:
+    """The original's base name, cleaned for a form field. Never logged."""
+    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    base = _BAD_NAME.sub("", base)[:255]
+    if not base or base in (".", ".."):
+        return f"{asset_id}.bin"
+    return base
 
 
 def _fault(fault: FaultClass, code: ErrorCode) -> SifterError:

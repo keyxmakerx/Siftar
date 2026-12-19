@@ -30,6 +30,7 @@ class PauseReason(enum.StrEnum):
     SIFTER_FAULT = "sifter_fault"
     CONFIRM_LARGE = "confirm_large"
     RULES_CHANGED = "rules_changed"  # the mapping or rules changed since the dry run
+    TARGET_SPACE = "target_space"  # the target server is running out of disk
 
 
 class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error

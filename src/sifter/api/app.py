@@ -41,9 +41,14 @@ class _Body(BaseModel):
 
 
 class NewJob(_Body):
-    kind: Literal["inventory", "tag", "rules", "score"]
-    instance: str
+    kind: Literal["inventory", "tag", "rules", "score", "transfer"]
+    instance: str  # for a transfer, the target
     model: str | None = None
+    # transfers only
+    source: str | None = None
+    album: str | None = None
+    tags: list[str] | None = None
+    into: str | None = None
 
 
 class UndoBody(_Body):
@@ -209,9 +214,31 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "tag": JobKind.TAG,
             "rules": JobKind.REORGANIZE,
             "score": JobKind.SCORE,
+            "transfer": JobKind.TRANSFER,
         }[nj.kind]
         params: dict[str, str | int] = {}
         version = None
+        if kind is JobKind.TRANSFER:
+            from ..transfer import RolesMismatch, TransferSpec, check_roles
+
+            spec = TransferSpec(
+                source=nj.source or "",
+                target=nj.instance,
+                album=nj.album,
+                tags=nj.tags or [],
+                into=nj.into,
+            )
+            cfg.instance(spec.source)  # KeyError -> 404
+            try:
+                check_roles(cfg, spec)
+            except RolesMismatch:
+                return _err("roles", 422)
+            params = spec.params()
+            version = spec.version()
+            with tx(conn):
+                ensure_row(conn, spec.source)
+        elif nj.source or nj.album or nj.tags or nj.into:
+            return _err("invalid", 422)
         if kind is JobKind.SCORE:
             if not nj.model:
                 return _err("model_required", 422)
@@ -262,9 +289,11 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_undo(conn, request, body):  # noqa: ANN001, ANN202
         ub = UndoBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
-        if r["kind"] not in (JobKind.TAG.value, JobKind.REORGANIZE.value) or (
-            r["mode"] != JobMode.LIVE.value
-        ):
+        if r["kind"] not in (
+            JobKind.TAG.value,
+            JobKind.REORGANIZE.value,
+            JobKind.TRANSFER.value,
+        ) or (r["mode"] != JobMode.LIVE.value):
             return _err("cannot_undo", 409)
         jid = create_job(
             conn,

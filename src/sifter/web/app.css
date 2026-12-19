@@ -93,6 +93,8 @@ td.r,th.r{text-align:right}
 dialog{border:0;border-radius:20px;padding:20px;background:var(--bg);color:var(--ink);max-width:440px;box-shadow:0 10px 40px rgb(0 0 0 / .25)}
 dialog::backdrop{background:rgb(0 0 0 / .4)}
 dialog h2{margin:0 0 8px;font-size:17px}
+dialog label.f{margin-top:12px}
+dialog label.f+.note{margin-top:4px}
 dialog .end{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 label.f{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted);font-weight:600}
 input.in,select.in{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--bg);color:var(--ink);font:inherit;min-height:40px}

@@ -116,7 +116,7 @@ def test_video_too_big_is_skipped(venv, conn, clock, tmp_path):
         immich.videos[aid] = make_video(tmp_path, "blue", seconds=3)
         assert len(immich.videos[aid]) > 1024
     _, res = run_score_job(conn, small, "main", client, NAME, sleep=clock.sleep, clock=clock)
-    assert res.report["assets_failed"] == 3 and res.report["error.bad_response"] == 3
+    assert res.report["assets_failed"] == 3 and res.report["error.too_large"] == 3
     assert list(vt.iterdir()) == []
 
 

@@ -103,7 +103,7 @@
     inventory: "Check library",
     tag: "Tag photos",
     reorganize: "Apply rules",
-    transfer: "Transfer",
+    transfer: "Copy to another server",
     undo: "Undo",
     score: "Test a model",
   };
@@ -121,6 +121,7 @@
     sifter_fault: "Sifter hit a problem",
     confirm_large: "Touches a large part of the library",
     rules_changed: "Rules or tags changed since the dry run",
+    target_space: "The target server is nearly full",
     parked_items: "Items set aside after retries",
   };
   const reasonName = (r) => REASONS[r] || words(r);
@@ -148,6 +149,23 @@
     album_adds: "Added to albums",
     album_removes: "Taken out of albums",
     rule_conflicts: "Rule overlaps (higher rule wins)",
+    picked: "Items picked",
+    already_there: "Already on the target",
+    to_copy: "Items to copy",
+    megabytes_to_copy: "Size to copy (MB)",
+    copied: "Items copied",
+    megabytes_copied: "Copied (MB)",
+    target_free_megabytes: "Free on the target (MB)",
+    locked_skipped: "Locked items left out",
+    hidden_skipped: "Hidden items left out",
+    too_large_skipped: "Too large, left out",
+    motion_parts_not_carried: "Live photo motion not copied",
+    in_target_trash: "In the target's trash, left alone",
+    details_carried: "Details carried over",
+    done_before: "Done in an earlier run",
+    tags_not_on_source: "Tags missing on the source",
+    other_types_skipped: "Other kinds left out",
+    copies_trashed: "Copies moved to the trash",
   };
   const countName = (k) => COUNTS[k] || words(k);
 
@@ -159,6 +177,8 @@
     "album.remove": "removed from albums",
     "album.create": "albums created",
     "asset.update": "details changed",
+    "asset.upload": "copies made",
+    "asset.trash": "moved to the trash",
   };
 
   // Errors in fixed words only. Unknown codes get a generic line.
@@ -174,6 +194,7 @@
     cannot_undo: "Only a finished live job can be undone.",
     not_paused: "That job isn't paused.",
     not_stoppable: "That job can't be stopped now.",
+    roles: "Those servers aren't set up for copying. In Sifter's settings, the source needs the source role and the target needs the target role.",
     network: "Couldn't reach Sifter. Check that it is running.",
   };
 
@@ -555,7 +576,7 @@
     return `${kindName(j.kind)} #${j.id}`;
   }
 
-  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored"];
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied"];
 
   function jobCard(j, onChange) {
     const slot = h("div");
@@ -582,17 +603,17 @@
     if (j.state === "pending" || (j.state === "paused" && j.reason !== "operator")) {
       acts.appendChild(run("Stop", { kind: "g", icon: "stop" }, () => api(`jobs/${j.id}/stop`, {})));
     }
-    if (j.mode === "dry_run" && ["tag", "reorganize", "undo"].includes(j.kind)) {
+    if (j.mode === "dry_run" && ["tag", "reorganize", "undo", "transfer"].includes(j.kind)) {
       acts.appendChild(linkBtn(j.state === "done" ? "Review" : "Open", `#/plan/${j.id}`, "o"));
     }
-    if (j.mode === "live" && j.state === "done" && ["tag", "reorganize"].includes(j.kind)) {
+    if (j.mode === "live" && j.state === "done" && ["tag", "reorganize", "transfer"].includes(j.kind)) {
       acts.appendChild(linkBtn("Undo…", `#/history`, "g"));
     }
     const c = j.counts || {};
     const done = (c.assets_ok || 0) + (c.assets_changed || 0) + (c.assets_unchanged || 0);
     const left = c.assets_left || 0;
     const desc = [
-      j.instance,
+      j.source ? `from ${j.source} to ${j.instance}` : j.instance,
       j.batch ? `batch ${num(j.batch)}` : null,
       j.state === "paused" || (j.state === "failed" && j.reason) ? reasonName(j.reason) : null,
       `started ${when(j.created_at)}`,
@@ -788,7 +809,9 @@
 
     const tripped = p.checks.find((x) => x.state === "tripped");
     if (!isUndo && j.mode === "dry_run") {
-      const nothing = j.kind === "reorganize" ? !c.assets_changed : !(c.tags_added || c.tags_removed);
+      const nothing = j.kind === "reorganize" ? !c.assets_changed
+        : j.kind === "transfer" ? !(c.to_copy || (c.already_there && j.into))
+          : !(c.tags_added || c.tags_removed);
       const reason = tripped ? "A safety check stopped this dry run."
         : j.state !== "done" ? "The dry run didn't finish."
           : S.status.paused ? "Sifter is paused."
@@ -814,7 +837,9 @@
       u.addEventListener("click", () => act(u, slot, async () => {
         const yes = await confirmDialog({
           title: `Undo job #${target}?`,
-          body: [`Sifter puts back ${num(c.tags_removed || 0)} tags and ${num(c.fields_restored || 0)} details on ${j.instance}. Anything you changed yourself since is left alone.`],
+          body: [c.copies_trashed
+            ? `Sifter moves ${num(c.copies_trashed)} copies to the trash on ${j.instance}. Nothing on the source changes.`
+            : `Sifter puts back ${num(c.tags_removed || 0)} tags and ${num(c.fields_restored || 0)} details on ${j.instance}. Anything you changed yourself since is left alone.`],
           ok: "Undo for real",
           danger: true,
         });
@@ -828,7 +853,9 @@
     const out = [head(title, ...actions)];
     if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
-      out.push(h("p.say", `If you undo job #${j.target}, Sifter removes ${num(c.tags_removed)} tags and puts back ${num(c.fields_restored)} details on ${j.instance}. Anything you changed yourself since is left alone.`));
+      out.push(h("p.say", c.copies_trashed
+        ? `If you undo job #${j.target}, Sifter moves ${num(c.copies_trashed)} copies it made to the trash on ${j.instance}. Immich keeps them there for a while, so they can still be restored. Items that were already there are left alone.`
+        : `If you undo job #${j.target}, Sifter removes ${num(c.tags_removed)} tags and puts back ${num(c.fields_restored)} details on ${j.instance}. Anything you changed yourself since is left alone.`));
     }
     else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
     else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
@@ -838,6 +865,8 @@
     const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
     if (j.kind === "tag") {
       out.push(h("div.g4", stat("Items checked", checked), stat("Tags to add", c.tags_added), stat("Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
+    } else if (j.kind === "transfer") {
+      out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
     } else if (j.kind === "reorganize") {
       out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds), stat("Details to set", c.fields_set)));
     }
@@ -854,8 +883,20 @@
     return out;
   };
 
+  const items = (n) => `${num(n)} ${Number(n) === 1 ? "item" : "items"}`;
+
+  function gb(mb) {
+    const n = Number(mb) || 0;
+    return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${num(n)} MB`;
+  }
+
   function writeSentence(j) {
     const c = j.counts || {};
+    if (j.kind === "transfer") {
+      const there = c.already_there ? ` ${items(c.already_there)} already there, so not copied again.` : "";
+      const into = j.into ? ` The copies go in the album "${j.into}".` : "";
+      return `If you write this, Sifter copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
+    }
     if (j.kind === "reorganize") {
       return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.`;
     }
@@ -874,6 +915,14 @@
         return checkLine("ok", "Only Sifter's own tags", "Tags and albums you made yourself are never changed.");
       case "failed_items":
         return checkLine(x.state, "Failed items left out", `${num(x.value)} items couldn't be read and are left out. They are tried again later.`);
+      case "copy_only":
+        return checkLine("ok", "Copy only", "Nothing on the source server is changed or deleted. Each copy is checked against the original, byte for byte.");
+      case "target_space":
+        return checkLine(x.state, "Space on the target", x.state === "tripped"
+          ? `Only ${gb(x.value)} free, not enough for this copy plus the safety margin.`
+          : `${gb(x.value)} free. Sifter stops before it gets too full.`);
+      case "locked_stay":
+        return checkLine("ok", "Locked folder stays put", `Items in the locked folder are never copied. ${num(x.value)} left out.`);
       default:
         return checkLine(x.state === "tripped" ? "tripped" : "ok", words(x.name), null);
     }
@@ -888,14 +937,14 @@
     const [hist, list] = await Promise.all([api("history"), jobs()]);
     const byId = new Map(list.map((j) => [j.id, j]));
     const chips = h("div.chips", { role: "group", "aria-label": "Show" },
-      ...[["all", "All"], ["tag", "Tags"], ["reorganize", "Albums and details"], ["undone", "Undone"]].map(([k, label]) =>
+      ...[["all", "All"], ["tag", "Tags"], ["reorganize", "Albums and details"], ["transfer", "Copies"], ["undone", "Undone"]].map(([k, label]) =>
         h(historyFilter === k ? "button.chip.cur" : "button.chip", {
           type: "button", "aria-pressed": historyFilter === k ? "true" : "false",
           onclick: () => { historyFilter = k; render(false); },
         }, label)));
     const rows = hist.batches.filter((b) => {
       if (historyFilter === "undone") return isUndone(b);
-      if (historyFilter === "tag" || historyFilter === "reorganize") return b.kind === historyFilter;
+      if (["tag", "reorganize", "transfer"].includes(historyFilter)) return b.kind === historyFilter;
       return true;
     }).filter((b) => matches(kindName(b.kind), `#${b.job}`));
     const out = [head("History and undo"), chips];
@@ -986,12 +1035,81 @@
 
   // ------------------------------------------------------------ transfers
 
-  SCREENS.transfers = async () => [
-    head("Transfers"),
-    card("Coming next",
-      h("p.say", "Copy items from one Immich server to another: pick a source album or a rule, pick the target server, and Sifter copies them, checking each copy byte for byte."),
-      h("p.note", "Copy is the default. Moving (removing from the source after the copy is checked) will need you to type the target's name to confirm.")),
-  ];
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+  function withRole(role) {
+    return S.status.instances.filter((i) => i.roles.includes(role));
+  }
+
+  function transferDialog() {
+    return new Promise((resolve) => {
+      const opts = (list) => list.map((i) => h("option", { value: i.id }, i.id));
+      const from = h("select.in", { id: "tr-from" }, ...opts(withRole("source")));
+      const to = h("select.in", { id: "tr-to" }, ...opts(withRole("target")));
+      const link = h("input.in", {
+        id: "tr-album", type: "text", autocomplete: "off", spellcheck: "false",
+        placeholder: "Paste the album's address", "aria-describedby": "tr-album-note",
+      });
+      const into = h("input.in", { id: "tr-into", type: "text", maxlength: 64, autocomplete: "off" });
+      const slot = h("div");
+      const d = h("dialog", { "aria-labelledby": "tr-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Start dry run", { icon: "flask" });
+      go.addEventListener("click", () => {
+        const m = UUID.exec(link.value);
+        if (!m) {
+          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "That doesn't look like an album link. Open the album in Immich and copy the address from the browser."));
+          link.focus();
+          return;
+        }
+        if (from.value === to.value) {
+          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "Pick two different servers."));
+          return;
+        }
+        act(go, slot, async () => {
+          const body = { kind: "transfer", source: from.value, instance: to.value, album: m[0].toLowerCase() };
+          if (into.value.trim()) body.into = into.value.trim();
+          const r = await api("jobs", body);
+          close(r.job);
+        });
+      });
+      add(d, [
+        h("h2", { id: "tr-t" }, "Copy an album to another server"),
+        h("p.note", "This starts as a dry run. It counts what would be copied and copies nothing."),
+        h("label.f", { for: "tr-from" }, "From", from),
+        h("label.f", { for: "tr-to" }, "To", to),
+        h("label.f", { for: "tr-album" }, "Album link", link),
+        h("p.note", { id: "tr-album-note" }, "Open the album in Immich on the source server and copy the address from your browser."),
+        h("label.f", { for: "tr-into" }, "Put the copies in an album named (optional)", into),
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+      link.focus();
+    });
+  }
+
+  SCREENS.transfers = async () => {
+    const ready = withRole("source").length > 0 && withRole("target").length > 0;
+    const list = (await jobs()).filter((j) => j.kind === "transfer");
+    const out = [
+      head("Transfers", btn("New transfer", {
+        icon: "plus", disabled: !ready,
+        onclick: async () => { const id = await transferDialog(); if (id) location.hash = `#/plan/${id}`; },
+      })),
+      h("p.say", "Copy an album from one Immich server to another. Copies only: nothing on the source is changed, and each copy is checked against the original."),
+    ];
+    if (!ready) {
+      out.push(card("Set up two servers first",
+        h("p.say", "Sifter needs one server marked as a source and another marked as a target in its settings file."),
+        h("p.note", "Add roles = [\"source\"] to the server you copy from and roles = [\"target\"] to the one you copy to, then reload this page.")));
+    }
+    out.push(...jobList(list, "No transfers yet."));
+    out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Sifter's copies to the target's trash. Moving (deleting from the source after copying) comes later."));
+    return out;
+  };
 
   // --------------------------------------------------------------- models
 

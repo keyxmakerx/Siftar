@@ -17,7 +17,7 @@ page, which shows the rules you wrote yourself.
 | Dry runs | Open a dry run's result: counts, safety checks, **Write for real** |
 | History and undo | See every batch of changes; undo a whole job (dry run first, then for real) |
 | Rules | Read your rules in plain words and dry-run them |
-| Transfers | Coming next: copy items between Immich servers |
+| Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
 | Settings | Servers, safety limits, theme, sign out |
 
