@@ -281,6 +281,7 @@ def scored_env(cfg, conn, breaker, clock, tmp_path):
     raw = cfg.model_dump(mode="json")
     raw["models"]["dir"] = str(tmp_path / "models")
     raw["sifter"]["batch_size"] = 4
+    raw["video"] = {"enabled": False}  # videos have their own tests
     c2 = Config.model_validate(raw)
     m = install_model(tmp_path / "models")
     with tx(conn):

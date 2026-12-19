@@ -12,6 +12,10 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.title="sifter" \
       org.opencontainers.image.description="Offline tagging, sorting and archiving for Immich" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
+# ffmpeg reads a few frames from each video (no network protocols are used).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin sifter
 COPY --from=build /deps /opt/sifter/deps
 COPY --from=build /app /opt/sifter/app

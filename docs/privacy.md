@@ -17,6 +17,11 @@ runs the model and drops it. Pictures are never written to disk, and their
 metadata (EXIF, comments) is never read. Only the model's label scores are
 kept, in the local database.
 
+Videos are the one exception to "never on disk": the playback file is held in
+a private temporary folder (a RAM disk in the example compose file) while a
+few frames are read, then deleted. ffmpeg runs with local files only and its
+output discarded.
+
 ## What logs, metrics and reports may hold
 
 - Counts, ratios, durations and sizes.

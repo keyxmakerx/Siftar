@@ -116,5 +116,16 @@ never saves the picture. Photos already scored by that version are skipped,
 so it can be stopped and resumed. Then `sifter tag plan` and `sifter tag
 apply` turn the scores into tags (see [tagging.md](tagging.md)).
 
+### Videos
+
+A video is scored from a few frames. Its playback version is streamed into
+a private temporary folder (`[video] tmp_dir`; the example compose file uses
+a RAM disk), ffmpeg reads `frames` evenly spaced frames into memory, and the
+file is deleted at once. A label counts only if at least `min_agree` frames
+show it, so one odd frame can't tag a whole video. Labels on the
+minor-safety list are the exception: one frame is enough to skip the video.
+Videos over `max_bytes` or `max_duration_s` are skipped and counted. Without
+ffmpeg, Immich's own preview frame is used instead.
+
 The backend is `[accel] backend`; with `auto`, the pick saved by
 `sifter accel bench --save` is used, otherwise the CPU.

@@ -77,6 +77,7 @@ class MockImmich:
     asset_status: dict[str, int] = field(default_factory=dict)
     tag_write_status: dict[str, int] = field(default_factory=dict)  # asset id -> status
     previews: dict[str, bytes] = field(default_factory=dict)  # override generated previews
+    videos: dict[str, bytes] = field(default_factory=dict)  # playback bytes per video asset
     next_statuses: list[int] = field(default_factory=list)
     garbage_search: bool = False
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
@@ -254,6 +255,16 @@ class MockImmich:
         m = re.fullmatch(r"/api/tags/([0-9a-f-]{36})/assets", path)
         if method == "DELETE" and m:
             return self._untag(m.group(1), json.loads(request.content or b"{}"))
+        m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})/video/playback", path)
+        if method == "GET" and m:
+            aid = m.group(1)
+            if aid in self.asset_status:
+                return self._err(self.asset_status[aid])
+            if aid not in self.videos:
+                return self._err(404)
+            return httpx.Response(
+                200, content=self.videos[aid], headers={"content-type": "video/mp4"}
+            )
         m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})/thumbnail", path)
         if method == "GET" and m:
             aid = m.group(1)

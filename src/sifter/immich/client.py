@@ -13,6 +13,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -236,6 +237,42 @@ class ImmichClient:
         if not isinstance(data, bytes) or not data or len(data) > max_bytes:
             raise AssetFault(ErrorCode.BAD_RESPONSE)
         return data
+
+    def video_to(self, asset_id: str, dest: Path, *, max_bytes: int) -> int:
+        """Stream the asset's playback video into ``dest``. Returns the byte count.
+
+        Raises AssetFault(BAD_RESPONSE) past ``max_bytes``; the partial file is
+        the caller's to delete.
+        """
+        if not self.breaker.allow():
+            raise BusyError()
+        written = 0
+        too_big = False
+        try:
+            with (
+                self._http.stream("GET", f"/assets/{_uuid(asset_id)}/video/playback") as resp,
+                dest.open("wb") as fh,
+            ):
+                resp.raise_for_status()
+                for chunk in resp.iter_bytes(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        too_big = True
+                        break
+                    fh.write(chunk)
+        except Exception as exc:  # noqa: BLE001 - every error is classified below
+            if isinstance(exc, SifterError):
+                raise
+            fault, code = classify(exc, asset_scoped=True)
+            if fault is FaultClass.SERVICE:
+                self.breaker.failure()
+            elif fault is not FaultClass.AUTH:
+                self.breaker.success()
+            raise _fault(fault, code) from None
+        self.breaker.success()
+        if too_big or written == 0:
+            raise AssetFault(ErrorCode.BAD_RESPONSE)
+        return written
 
     def asset_tags(self, asset_id: str) -> tuple[AssetRef, set[str]]:
         """The asset and the ids of the tags on it now (ids only, never names)."""

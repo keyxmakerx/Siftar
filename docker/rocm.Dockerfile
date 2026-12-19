@@ -9,7 +9,7 @@ ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-rocm
 FROM ${LLAMA_IMAGE}
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-venv migraphx \
+ && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg migraphx \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /opt/llama && ln -s /app /opt/llama/rocm
 

@@ -56,3 +56,11 @@ cpu_threads = 4
 [tagging]
 mapping = "/etc/sifter/mapping.toml"    # your own label-to-tag mapping (see mapping.example.toml)
 dry_run_max_age_h = 72                  # a live run needs a dry run of the same mapping this recent
+
+[video]
+enabled = true
+frames = 6                              # frames read, evenly spaced through each video
+min_agree = 2                           # a label must show on this many frames
+max_bytes = 419430400                   # 400 MB; bigger videos are skipped and counted
+max_duration_s = 14400
+# tmp_dir = "/tmp"                      # where a video waits while frames are read

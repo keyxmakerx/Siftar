@@ -99,6 +99,15 @@ class AccelConfig(_Strict):
     llama_cpp: dict[Literal["cpu", "vulkan", "rocm"], Path] = Field(default_factory=dict)
 
 
+class VideoConfig(_Strict):
+    enabled: bool = True
+    frames: int = Field(6, ge=1, le=64)  # evenly spaced through the video
+    min_agree: int = Field(2, ge=1, le=64)  # frames that must show a label
+    max_bytes: int = Field(400 * 1024 * 1024, ge=1024)  # bigger videos are skipped
+    max_duration_s: float = Field(4 * 3600, gt=0)
+    tmp_dir: Path | None = None  # where a video is held while frames are read (tmpfs is best)
+
+
 class TaggingConfig(_Strict):
     # The operator's own label-to-tag mapping. Kept outside the repository.
     mapping: Path = Path("/etc/sifter/mapping.toml")
@@ -124,6 +133,7 @@ class Config(_Strict):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     accel: AccelConfig = Field(default_factory=AccelConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
+    video: VideoConfig = Field(default_factory=VideoConfig)
 
     @field_validator("instances")
     @classmethod

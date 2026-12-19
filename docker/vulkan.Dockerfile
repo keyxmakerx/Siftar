@@ -7,7 +7,7 @@ ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-vulkan
 FROM ${LLAMA_IMAGE}
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-venv mesa-vulkan-drivers libvulkan1 \
+ && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg mesa-vulkan-drivers libvulkan1 \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /opt/llama && ln -s /app /opt/llama/vulkan
 
