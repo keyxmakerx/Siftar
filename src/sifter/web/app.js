@@ -106,6 +106,7 @@
     transfer: "Copy to another server",
     undo: "Undo",
     score: "Test a model",
+    model_switch: "Switch model version",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -203,6 +204,7 @@
     "stack.create": "stacks made",
     "stack.delete": "stacks taken apart",
     "asset.restore": "taken out of the trash",
+    "model.switch": "model version switched",
   };
 
   // Errors in fixed words only. Unknown codes get a generic line.
@@ -221,6 +223,14 @@
     roles: "Those servers aren't set up for copying. In Sifter's settings, the source needs the source role and the target needs the target role.",
     confirm_target: "The server name you typed doesn't match. Nothing was moved.",
     network: "Couldn't reach Sifter. Check that it is running.",
+    not_ready: "That version isn't ready to switch on. It may have been tested again since.",
+    same_version: "That version is already in use.",
+    paused: "Sifter is paused. Resume it first, then switch.",
+    busy: "A scoring or tagging job is running. Switch when it has finished.",
+    dry_run_first: "Look at what would change first, then switch.",
+    changed_since: "The model was switched since then, so this can't be put back.",
+    nothing_to_undo: "There is nothing to switch back.",
+    fetcher_unreachable: "Sifter's downloader can't be reached. Check that the fetcher is running and can see the requests folder.",
   };
 
   class ApiError extends Error {
@@ -1048,8 +1058,12 @@
         if (isUndone(b)) cell = pill("Undone", "ok");
         else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
         else {
-          const u = btn("Undo job", { kind: "g", icon: "undo" });
+          const u = btn(b.kind === "model_switch" ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
           u.addEventListener("click", () => act(u, slot, async () => {
+            if (b.kind === "model_switch") {
+              if (await switchBack(j.id)) render(true);
+              return;
+            }
             const yes = await confirmDialog({
               title: `Undo ${jobTitle(j)}?`,
               body: [`First Sifter works out what the undo would change, as a dry run on ${j.move ? `${j.source} and ${j.instance}` : j.instance}. You then confirm it.`],
@@ -1227,16 +1241,142 @@
     staged: ["Downloading", null], held: ["Held", "warn"], retired: ["Retired", null],
   };
 
+  const pct = (pm) => `${(Number(pm || 0) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+
+  const POLICY = {
+    notify: "Sifter looks for new versions on its own, downloads them and tests them. You decide when to switch.",
+    auto: "Sifter looks for new versions, tests them, and switches when they pass. You can always switch back.",
+    off: "Sifter only looks for new versions when you press Check for updates.",
+  };
+
+  // Preview, confirm, then switch back. Resolves true if it switched.
+  async function switchBack(jobId) {
+    const p = await api(`jobs/${jobId}/undo`, { live: false });
+    const yes = await confirmDialog({
+      title: `Switch ${p.name} back?`,
+      body: [p.to
+        ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
+        : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
+      "Photos keep the scores they already have from each version."],
+      ok: "Switch back",
+    });
+    if (!yes) return false;
+    await api(`jobs/${jobId}/undo`, { live: true });
+    return true;
+  }
+
+  function updateCard(u, slot) {
+    const sw = btn(u.from ? "Switch…" : "Switch on…", { icon: "play" });
+    sw.addEventListener("click", () => act(sw, slot, async () => {
+      const r = await api("models/switch", { name: u.name, version: u.to });
+      const p = r.preview;
+      const yes = await confirmDialog({
+        title: `Switch ${u.name} to version ${u.to}?`,
+        body: [
+          p.from
+            ? `It agreed with version ${p.from} on ${pct(p.agreement_pm)} of tags on ${num(p.compare_pictures)} test pictures (needs ${pct(p.agreement_needed_pm)}).`
+            : "This is the first version of this model. It passed its self-test.",
+          p.assets_to_rescore
+            ? `${num(p.assets_to_rescore)} photos were scored by the old version. They are scored again with the new one the next time scoring runs. Nothing changes in Immich until you tag.`
+            : "Nothing changes in Immich until you tag.",
+          p.from ? `Version ${p.from} stays on disk, so you can switch back at any time.` : "You can switch it off again at any time.",
+        ],
+        ok: "Switch now",
+      });
+      if (!yes) return;
+      await api("models/switch", { name: u.name, version: u.to, live: true });
+      render(true);
+    }));
+    const keep = btn("Keep current", { kind: "g" });
+    keep.addEventListener("click", () => act(keep, slot, async () => {
+      await api("models/keep", { name: u.name, version: u.to });
+      render(true);
+    }));
+    const lines = u.from
+      ? [`Agreed with version ${u.from} on ${pct(u.agreement_pm)} of tags (needs ${pct(u.agreement_needed_pm)}), on ${num(u.compare_pictures)} test pictures.`,
+        `${num(u.labels_added)} labels added, ${num(u.labels_removed)} removed. Every safety label is still there.`]
+      : ["Passed its self-test. This is the first version of this model."];
+    return h("section.card.job",
+      h("h3", u.from ? `New version of ${u.name}` : `${u.name} is ready to switch on`, pill("Ready", "ok")),
+      h("div.act", keep, sw),
+      h("p", `Version ${u.to}`),
+      ...lines.map((t) => h("p", t)),
+      slot);
+  }
+
+  function heldLine(x, slot) {
+    let why;
+    if (x.kept_by_you) why = "You kept the current version.";
+    else if (!x.self_test_passed) why = "It failed its self-test.";
+    else if (x.safety_labels_lost) why = "It dropped a label the safety filter relies on.";
+    else if (x.agreement_pm != null) why = `It agreed on ${pct(x.agreement_pm)} of tags, below the ${pct(x.agreement_needed_pm)} needed.`;
+    else why = "It didn't pass a check.";
+    let again = null;
+    if (x.kept_by_you) {
+      again = btn("Test again", { kind: "g" });
+      again.addEventListener("click", () => act(again, slot, async () => {
+        await api("models/keep", { name: x.name, version: x.version, undo: true });
+        render(true);
+      }));
+    }
+    return h("div.wait", h("span.dot.warn"), h("div.t", h("b", `${x.name} ${x.version}: not switched on`), h("span", why)), again);
+  }
+
   SCREENS.models = async () => {
-    const ms = (await api("models")).models;
-    const out = [head("Models")];
+    const res = await api("models");
+    const ms = res.models;
+    const up = res.updates || { ready: [], held: [] };
+    const slot = h("div");
+    const check = btn(up.checking ? "Checking…" : "Check for updates", { kind: "o", icon: "refresh", disabled: up.checking });
+    check.addEventListener("click", () => act(check, slot, async () => {
+      await api("models/check", {});
+      render(true);
+    }));
+    const out = [head("Models", check), slot];
     const active = ms.find((m) => m.status === "active" && m.backend);
     out.push(h("div.g4",
-      stat("Models", ms.length),
+      stat("Models", new Set(ms.map((m) => m.name)).size),
       stat("Active", ms.filter((m) => m.status === "active").length),
+      stat("Ready to switch", up.ready.length),
       h("div.card.stat", h("i", "Runs on"), h("b", active ? backendName(active.backend) : "Not measured"))));
+
+    const lc = up.last_check;
+    let checked;
+    if (up.checking) checked = "Checking for new versions now. This page updates when it's done.";
+    else if (!lc) checked = "Not checked for new versions yet.";
+    else {
+      const found = lc.found ? `found ${num(lc.found)} new ${lc.found === 1 ? "version" : "versions"}` : "nothing new";
+      const failed = lc.failed ? `, ${num(lc.failed)} couldn't be downloaded safely` : "";
+      const skipped = lc.skipped ? `, ${num(lc.skipped)} skipped for lack of disk space` : "";
+      checked = `Last checked ${when(lc.at)}: ${found}${failed}${skipped}.`;
+    }
+    const ls = up.last_switch;
+    const recent = [];
+    if (ls && !ls.undone) {
+      const back = btn("Switch back…", { kind: "g", icon: "undo" });
+      const bslot = h("div");
+      back.addEventListener("click", () => act(back, bslot, async () => {
+        if (await switchBack(ls.job)) render(true);
+      }));
+      recent.push(h("section.card.job",
+        h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p")),
+        h("div.act", back),
+        h("p", `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`),
+        bslot));
+    }
+    out.push(card("Updates",
+      h("p.say", checked),
+      h("p.note", POLICY[up.policy] || POLICY.notify),
+      up.test_pictures_set ? null : h("p.note", "Tip: point test_images in Sifter's settings at a folder of public, safe-for-work pictures to test new versions on real scenes as well as generated ones.")));
+    out.push(...recent);
+    for (const u of up.ready) out.push(updateCard(u, h("div")));
+    if (up.held.length) {
+      const hs = h("div");
+      out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
+    }
+
     if (!ms.length) {
-      out.push(card(null, h("p.say", "No models yet. Run sifter models fetch on the server to download one.")));
+      out.push(card(null, h("p.say", "No models yet. Add a manifest and run sifter models fetch on the server to download one.")));
     } else {
       out.push(h("section.card", h("div.scroll", h("table",
         h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
@@ -1246,7 +1386,7 @@
           return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
         }))))));
     }
-    out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. New versions are tested and never switched on by themselves."));
+    out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));
     return out;
   };
 

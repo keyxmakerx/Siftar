@@ -60,9 +60,69 @@ The result is counts only. A pass marks the version `tested`; a fail holds it.
 
 ## Updates
 
-`[models] update_policy` decides what happens when a new version is out:
-`off` (only when you ask), `notify` (fetch and test, then ask before switching;
-the default) or `auto` (switch when tag agreement and the safety checks pass).
+A manifest can follow a branch of its Hugging Face repository:
+
+```toml
+[source]
+repo = "example-org/example-tagger"
+revision = "<40-character commit id>"
+track = "main"                     # look for newer commits here
+```
+
+The fetcher (`sifter models watch` in the example compose file) asks
+Hugging Face where that branch points once every `check_every_h` hours, and
+when you press **Check for updates** on the web page. If it points at a newer
+commit, the fetcher writes a new manifest for it (same files and settings,
+version `<version>+<first 8 characters of the commit>`), takes every file's
+fingerprint from the listing at that commit, and downloads and verifies the
+files like any other version. A file missing at the new commit, a fingerprint
+that doesn't match, or too little disk space stops it; nothing half-done
+reaches the store. `sifter models check` does one round by hand.
+
+The worker then records the new version, runs its self-test, and runs it and
+the version in use on the same pictures: the generated ones, plus your own
+public test pictures if `[models] test_images` points at a folder with an
+`expect.toml` (see above). The new version is **ready** only if
+
+- its self-test passed,
+- of all labels either version found, at least `agreement_threshold` (95% by
+  default) were found by both, and
+- every label of the version in use that is on the minor-safety list still
+  exists, so the safety filter keeps working.
+
+Otherwise it is held, with the counts that failed. Results are counts only.
+
+`[models] update_policy` decides what happens next: `notify` (the default)
+shows the ready version on the web page's Models screen and waits for you;
+`auto` switches when it is ready; `off` only checks when you ask.
+
+Switching works like every other change Sifter makes:
+
+1. **Dry run first.** "Switch…" shows what would change: the agreement, the
+   label counts, and how many photos will be scored again with the new
+   version the next time scoring runs. Nothing changes in Immich until you tag.
+2. **Safety rails.** A switch is refused while Sifter is paused or while a
+   scoring or tagging job is running, and if the model was switched since the
+   dry run.
+3. **Ledger and undo.** The switch is written to the ledger and shows in
+   History. The old version stays on disk, so "Switch back" is instant.
+   "Keep current" sets a ready version aside; "Test again" brings it back.
+
+From the command line:
+
+```sh
+sifter models check                    # fetcher: look for new versions now
+sifter models tend                     # worker: record and test what was fetched
+sifter models updates                  # what is ready, as counts
+sifter models switch name@version      # dry run
+sifter models switch name@version --live
+sifter models undo-switch <job> --live # switch back
+sifter models keep name@version        # keep the current version
+```
+
+In the example compose file the web service mounts `./models/requests` so it
+can leave a "check now" note for the fetcher. Create that folder owned by
+the user Sifter runs as (1000 by default) before the first start.
 
 ## Manifest reference
 
