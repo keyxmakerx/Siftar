@@ -7,8 +7,15 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-First public version: a fresh rebuild, with no code or data carried over from
-earlier private versions.
+## [0.1.0-beta.1] - 2026-12-19
+
+The first public beta: a fresh rebuild, with no code or data carried over
+from earlier private versions. Please try it on a test library first.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.1/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
+`0.1.0-beta.1-vulkan` and `0.1.0-beta.1-rocm`.
 
 ### Added
 
@@ -47,6 +54,7 @@ earlier private versions.
   Models page before switching. Switching back is instant.
 - **Packaging:** CPU, Vulkan and ROCm images published to the GitHub
   Container Registry on each release, an example `compose.yaml`, and an
-  [install guide](docs/install.md).
+  install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/commits/main
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.1...HEAD
+[0.1.0-beta.1]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.1
