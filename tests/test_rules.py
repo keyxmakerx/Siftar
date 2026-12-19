@@ -1,17 +1,17 @@
-"""Rules: Sifter albums, archive, favourite and rating, with dry runs and undo."""
+"""Rules: Siftar albums, archive, favourite and rating, with dry runs and undo."""
 
 from __future__ import annotations
 
 import pytest
 from test_tagging import Env, _cfg
 
-from sifter.config import Config
-from sifter.jobs import JobState
-from sifter.rails import PauseReason
-from sifter.rules.job import DryRunRequired, check_rules, run_rules_job
-from sifter.rules.model import Rules, load_rules
-from sifter.testing.mock_immich import CANARY, USER_ALBUM_ID, MockImmich
-from sifter.undo import run_undo
+from siftar.config import Config
+from siftar.jobs import JobState
+from siftar.rails import PauseReason
+from siftar.rules.job import DryRunRequired, check_rules, run_rules_job
+from siftar.rules.model import Rules, load_rules
+from siftar.testing.mock_immich import CANARY, USER_ALBUM_ID, MockImmich
+from siftar.undo import run_undo
 
 RULES = """
 [[rules]]
@@ -58,9 +58,9 @@ class REnv(Env):
     def asset(self, i: int) -> dict:
         return self.immich._by_id[self.ids[i]]
 
-    def sifter_album(self) -> dict | None:
+    def siftar_album(self) -> dict | None:
         for a in self.immich.albums.values():
-            if a["albumName"] == "Sifter: Beach":
+            if a["albumName"] == "Siftar: Beach":
                 return a
         return None
 
@@ -70,7 +70,7 @@ def renv(cfg, conn, breaker, clock, tmp_path):
     e = REnv(_cfg(cfg), conn, breaker, clock, tmp_path, MockImmich(n_images=10))
     for i in range(10):
         e.score(i, {"sky": 0.9, "beach": 0.8 if i % 2 else 0.1, "dog": 0.6 if i < 3 else 0.0})
-    e.dry_then_live()  # Sifter tags: Sky on all, Beach on odd, Dog on 0-2
+    e.dry_then_live()  # Siftar tags: Sky on all, Beach on odd, Dog on 0-2
     yield e
     e.client.close()
 
@@ -109,7 +109,7 @@ def test_live_needs_a_dry_run(renv):
 def test_live_applies_rules(renv):
     _, res = renv.rules_dry_then_live()
     assert res.state is JobState.DONE
-    alb = renv.sifter_album()
+    alb = renv.siftar_album()
     assert alb is not None and alb["assets"] == {renv.ids[i] for i in (1, 3, 5, 7, 9)}
     for i in range(3):
         assert renv.asset(i)["visibility"] == "archive"
@@ -153,7 +153,7 @@ def test_undo_puts_everything_back(renv):
         clock=renv.clock,
     )
     assert res.state is JobState.DONE
-    assert renv.sifter_album()["assets"] == set()
+    assert renv.siftar_album()["assets"] == set()
     for i in range(10):
         a = renv.asset(i)
         assert a["visibility"] == "timeline" and a["isFavorite"] is False
@@ -166,7 +166,7 @@ def test_undo_puts_everything_back(renv):
 def test_undo_leaves_user_changes(renv):
     job, _ = renv.rules_dry_then_live()
     renv.asset(3)["isFavorite"] = False  # the user un-favourites one
-    renv.asset(3)["isFavorite"] = True  # and then favourites it again: same as Sifter set
+    renv.asset(3)["isFavorite"] = True  # and then favourites it again: same as Siftar set
     renv.asset(5)["isFavorite"] = False
     _, res = run_undo(
         renv.conn,
@@ -191,9 +191,9 @@ def test_large_change_needs_confirmation(cfg, conn, breaker, clock, tmp_path):
     e.dry_then_live()
     _, res = e.rules_dry_then_live()
     assert res.state is JobState.PAUSED and res.reason is PauseReason.CONFIRM_LARGE
-    assert e.sifter_album() is None
+    assert e.siftar_album() is None
     _, res = e.rules(True, confirm_large=True)
-    assert res.state is JobState.DONE and len(e.sifter_album()["assets"]) == 30
+    assert res.state is JobState.DONE and len(e.siftar_album()["assets"]) == 30
 
 
 def test_rules_canary(renv, logbuf, cfg):
@@ -231,7 +231,7 @@ def test_example_rules_and_cli_check(tmp_path, logbuf):
     from contextlib import redirect_stdout
     from pathlib import Path
 
-    from sifter import cli
+    from siftar import cli
 
     ex = Path(__file__).parent.parent / "config/rules.example.toml"
     out = io.StringIO()

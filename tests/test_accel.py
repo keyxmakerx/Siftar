@@ -10,12 +10,12 @@ pytest.importorskip("onnxruntime")
 
 from onnx import TensorProto, helper  # noqa: E402
 
-from sifter.accel import Backend  # noqa: E402
-from sifter.accel import bench as bmod  # noqa: E402
-from sifter.accel.agree import max_abs_diff, topk_agreement  # noqa: E402
-from sifter.accel.bench import Outcome, override_attempts, parse_llama_bench, run_bench  # noqa: E402
-from sifter.accel.onnx import open_session  # noqa: E402
-from sifter.accel.probe import Probe, gfx_name, probe  # noqa: E402
+from siftar.accel import Backend  # noqa: E402
+from siftar.accel import bench as bmod  # noqa: E402
+from siftar.accel.agree import max_abs_diff, topk_agreement  # noqa: E402
+from siftar.accel.bench import Outcome, override_attempts, parse_llama_bench, run_bench  # noqa: E402
+from siftar.accel.onnx import open_session  # noqa: E402
+from siftar.accel.probe import Probe, gfx_name, probe  # noqa: E402
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ def test_probe_reads_an_apu(tmp_path):
 def test_override_attempts():
     pr = Probe(gpus=[])
     assert override_attempts(pr, "auto") == [None]
-    pr.gpus = [__import__("sifter.accel.probe", fromlist=["GpuInfo"]).GpuInfo(gfx="gfx1103")]
+    pr.gpus = [__import__("siftar.accel.probe", fromlist=["GpuInfo"]).GpuInfo(gfx="gfx1103")]
     assert override_attempts(pr, "auto") == [None, "11.0.0"]
     assert override_attempts(pr, "off") == [None]
     assert override_attempts(pr, "11.0.2") == ["11.0.2"]
@@ -112,7 +112,7 @@ def test_bench_cpu_for_real(tiny_model, logbuf):
 
 
 def test_bench_picks_a_fast_gpu_only_when_it_agrees(tiny_model, monkeypatch, logbuf):
-    from sifter.accel.probe import GpuInfo
+    from siftar.accel.probe import GpuInfo
 
     pr = Probe(
         render_nodes=1,
@@ -182,7 +182,7 @@ def test_parse_llama_bench():
 
 
 def test_llama_bench_retries_rocm_with_override(tmp_path):
-    from sifter.accel.probe import GpuInfo
+    from siftar.accel.probe import GpuInfo
 
     rocm = tmp_path / "rocm"
     rocm.mkdir()

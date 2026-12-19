@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sifter"
+name = "siftar"
 version = "2.0.0.dev0"
 description = "Self-hosted, offline tagging, sorting and archiving companion for Immich"
 readme = "README.md"
@@ -31,14 +31,14 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "onnx>=1.17",
-    "sifter[infer]",
+    "siftar[infer]",
 ]
 
 [project.scripts]
-sifter = "sifter.cli:main"
+siftar = "siftar.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sifter"]
+packages = ["src/siftar"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from sifter import safelog
-from sifter.failures import AssetFault, ErrorCode
-from sifter.safelog import Event, PrivacyViolation, Ref, Report, Site
+from siftar import safelog
+from siftar.failures import AssetFault, ErrorCode
+from siftar.safelog import Event, PrivacyViolation, Ref, Report, Site
 
 EV = Event("test.thing")
 
@@ -29,7 +29,7 @@ def test_allowed_values(logbuf):
         kind=Kind.A,
         asset=Ref("5F7E0000-0000-4000-8000-000000000001"),
         job=Ref("job-4"),
-        where=Site("sifter.jobs:12"),
+        where=Site("siftar.jobs:12"),
     )
     (rec,) = lines(logbuf)
     assert rec["event"] == "test.thing"
@@ -88,7 +88,7 @@ def test_exc_fields_drop_messages(logbuf):
     assert "holiday" not in out and "ValueError" in out
 
 
-def test_sifter_errors_carry_codes_only():
+def test_siftar_errors_carry_codes_only():
     e = AssetFault(ErrorCode.DECODE)
     assert str(e) == "decode"
     assert safelog.exc_fields(e)["error_code"] is ErrorCode.DECODE

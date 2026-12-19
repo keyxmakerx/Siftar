@@ -1,0 +1,374 @@
+"""The control API: a small Starlette app. Run it with ``siftar api``.
+
+Auth: every ``/api`` request needs ``Authorization: Bearer <admin key>``,
+read from the secrets folder. It binds to localhost by default; put a
+reverse proxy with single sign-on in front for anything else. No CORS
+headers are sent, so other sites can't read responses.
+
+Actions never run a job here. They queue a pending job (always a dry run
+first) for the worker, and every action is written to the audit table.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Mount, Route
+
+from ..config import Config
+from ..db import connect, kv_set, migrate, tx, utcnow
+from ..instances import ensure_row
+from ..jobs import JobKind, JobMode, JobState, create_job, job_row
+from ..rails import PAUSE_KV
+from ..secrets import SecretStore
+from . import views
+
+WEB_DIR = Path(__file__).parent.parent / "web"
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewJob(_Body):
+    kind: Literal["inventory", "tag", "rules", "score", "transfer"]
+    instance: str  # for a transfer, the target
+    model: str | None = None
+    # transfers only
+    source: str | None = None
+    album: str | None = None
+    tags: list[str] | None = None
+    into: str | None = None
+    mode: Literal["copy", "move"] | None = None
+
+
+class WriteBody(_Body):
+    # A move needs the target's name typed out, as a second confirmation.
+    confirm_target: str | None = None
+
+
+class UndoBody(_Body):
+    live: bool = False
+
+
+class ContinueBody(_Body):
+    confirm: bool = False
+
+
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';"
+    " connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';"
+    " frame-ancestors 'none'"
+)
+HEADERS = [
+    (b"content-security-policy", CSP.encode()),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"x-frame-options", b"DENY"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+]
+
+
+class SecurityHeaders:
+    """Adds fixed security headers to every response; API answers are never cached."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        api = scope["path"].startswith("/api")
+
+        async def wrapped(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                names = {k for k, _ in HEADERS} | {b"cache-control"}
+                headers = [(k, v) for k, v in message.get("headers", []) if k not in names]
+                headers += HEADERS
+                if api:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, wrapped)
+
+
+def _err(code: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": code}, status_code=status)
+
+
+def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
+    key = (
+        admin_key
+        if admin_key is not None
+        else SecretStore(cfg.siftar.secrets_dir).read(cfg.api.admin_key_file)
+    )
+    if len(key) < 16:
+        raise ValueError("admin key too short")
+    expected = f"Bearer {key}".encode()
+
+    def db() -> sqlite3.Connection:
+        conn = connect(cfg.db_path)
+        migrate(conn)
+        return conn
+
+    def audit(conn: sqlite3.Connection, action: str, job_id: int | None = None) -> None:
+        conn.execute(
+            "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', ?, ?)",
+            (utcnow(), action, job_id),
+        )
+
+    def endpoint(fn: Callable[..., Any]) -> Callable[[Request], Any]:
+        async def handler(request: Request) -> Response:
+            got = request.headers.get("authorization", "").encode()
+            if not hmac.compare_digest(got, expected):
+                return _err("unauthorised", 401)
+            body: dict[str, Any] = {}
+            if request.method == "POST":
+                raw = await request.body()
+                if raw:
+                    try:
+                        body = json.loads(raw)
+                    except ValueError:
+                        return _err("bad_json", 400)
+                    if not isinstance(body, dict):
+                        return _err("bad_json", 400)
+            conn = db()
+            try:
+                return fn(conn, request, body)
+            except KeyError:
+                return _err("not_found", 404)
+            except ValidationError as exc:
+                fields = [".".join(str(p) for p in e["loc"]) for e in exc.errors()]
+                return JSONResponse({"error": "invalid", "fields": fields}, status_code=422)
+            finally:
+                conn.close()
+
+        return handler
+
+    def _int(request: Request, name: str) -> int:
+        try:
+            return int(request.path_params[name])
+        except (KeyError, ValueError):
+            raise KeyError(name) from None
+
+    def _page(request: Request) -> int:
+        try:
+            return max(0, int(request.query_params.get("page", "0")))
+        except ValueError:
+            return 0
+
+    # -- reads -----------------------------------------------------------------
+
+    def get_status(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(views.status(conn, cfg))
+
+    def get_jobs(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(views.jobs(conn, page=_page(request)))
+
+    def get_job(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(views.job(conn, _int(request, "id")))
+
+    def get_plan(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(views.plan(conn, cfg, _int(request, "id")))
+
+    def get_history(conn, request, body):  # noqa: ANN001, ANN202
+        u = request.query_params.get("undone")
+        undone = None if u is None else u == "1"
+        return JSONResponse(views.history(conn, page=_page(request), undone=undone))
+
+    def get_models(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(views.models(conn))
+
+    def get_rules(conn, request, body):  # noqa: ANN001, ANN202
+        try:
+            return JSONResponse(views.rules(cfg))
+        except (OSError, ValueError):
+            return _err("rules_invalid", 422)
+
+    # -- actions ---------------------------------------------------------------
+
+    def post_pause(conn, request, body):  # noqa: ANN001, ANN202
+        # One click, no confirm: the web page's "Pause everything".
+        with tx(conn):
+            kv_set(conn, PAUSE_KV, "1")
+            audit(conn, "pause")
+        return JSONResponse({"paused": True})
+
+    def post_resume(conn, request, body):  # noqa: ANN001, ANN202
+        with tx(conn):
+            kv_set(conn, PAUSE_KV, None)
+            audit(conn, "resume")
+        return JSONResponse({"paused": False})
+
+    def post_job(conn, request, body):  # noqa: ANN001, ANN202
+        nj = NewJob.model_validate(body)
+        cfg.instance(nj.instance)  # KeyError -> 404 for an unknown instance
+        kind = {
+            "inventory": JobKind.INVENTORY,
+            "tag": JobKind.TAG,
+            "rules": JobKind.REORGANIZE,
+            "score": JobKind.SCORE,
+            "transfer": JobKind.TRANSFER,
+        }[nj.kind]
+        params: dict[str, str | int] = {}
+        version = None
+        if kind is JobKind.TRANSFER:
+            from ..transfer import RolesMismatch, TransferSpec, check_roles
+
+            spec = TransferSpec(
+                source=nj.source or "",
+                target=nj.instance,
+                album=nj.album,
+                tags=nj.tags or [],
+                into=nj.into,
+                mode=nj.mode or "copy",
+            )
+            cfg.instance(spec.source)  # KeyError -> 404
+            try:
+                check_roles(cfg, spec)
+            except RolesMismatch:
+                return _err("roles", 422)
+            params = spec.params()
+            version = spec.version()
+            with tx(conn):
+                ensure_row(conn, spec.source)
+        elif nj.source or nj.album or nj.tags or nj.into or nj.mode:
+            return _err("invalid", 422)
+        if kind is JobKind.SCORE:
+            if not nj.model:
+                return _err("model_required", 422)
+            params["model"] = nj.model
+        if kind is JobKind.TAG:
+            from ..tagging.job import mapping_version
+
+            if not cfg.tagging.mapping.exists():
+                return _err("mapping_missing", 422)
+            version = mapping_version(cfg.tagging.mapping)
+        if kind is JobKind.REORGANIZE:
+            from ..rules.job import rules_version
+
+            if not cfg.rules.file.exists():
+                return _err("rules_missing", 422)
+            version = rules_version(cfg.rules.file)
+        with tx(conn):
+            ensure_row(conn, nj.instance)
+        jid = create_job(
+            conn,
+            kind,
+            JobMode.DRY_RUN,
+            instance=nj.instance,
+            rules_version=version,
+            params=params,
+        )
+        with tx(conn):
+            audit(conn, f"create.{kind.value}", jid)
+        return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
+
+    def post_write(conn, request, body):  # noqa: ANN001, ANN202
+        wb = WriteBody.model_validate(body)
+        r = job_row(conn, _int(request, "id"))
+        p = views.plan(conn, cfg, r["id"])
+        if not p["can_write"]:
+            return _err("not_a_finished_dry_run", 409)
+        params = json.loads(r["params"] or "{}")
+        # Moves and trashing rules need the server's name typed out.
+        if params.get("mode") == "move" or params.get("trash"):
+            if wb.confirm_target != r["instance"]:
+                return _err("confirm_target", 422)
+            if params.get("trash"):
+                params["confirm_trash"] = 1
+        jid = create_job(
+            conn,
+            JobKind(r["kind"]),
+            JobMode.LIVE,
+            instance=r["instance"],
+            rules_version=r["rules_version"],
+            params=params,
+        )
+        with tx(conn):
+            audit(conn, f"write.{r['kind']}", jid)
+        return JSONResponse({"job": jid, "mode": "live"}, status_code=201)
+
+    def post_undo(conn, request, body):  # noqa: ANN001, ANN202
+        ub = UndoBody.model_validate(body)
+        r = job_row(conn, _int(request, "id"))
+        if r["kind"] not in (
+            JobKind.TAG.value,
+            JobKind.REORGANIZE.value,
+            JobKind.TRANSFER.value,
+        ) or (r["mode"] != JobMode.LIVE.value):
+            return _err("cannot_undo", 409)
+        jid = create_job(
+            conn,
+            JobKind.UNDO,
+            JobMode.LIVE if ub.live else JobMode.DRY_RUN,
+            instance=r["instance"],
+            params={"target": int(r["id"])},
+        )
+        with tx(conn):
+            audit(conn, "undo.live" if ub.live else "undo.dry_run", jid)
+        return JSONResponse({"job": jid, "mode": "live" if ub.live else "dry_run"}, status_code=201)
+
+    def post_continue(conn, request, body):  # noqa: ANN001, ANN202
+        cb = ContinueBody.model_validate(body)
+        r = job_row(conn, _int(request, "id"))
+        if r["state"] != JobState.PAUSED.value:
+            return _err("not_paused", 409)
+        params = json.loads(r["params"] or "{}")
+        if cb.confirm:
+            params["confirm"] = 1
+        with tx(conn):
+            conn.execute(
+                "UPDATE jobs SET state = 'pending', pause_reason = NULL, params = ?,"
+                " updated_at = ? WHERE id = ?",
+                (json.dumps(params, sort_keys=True), utcnow(), r["id"]),
+            )
+            audit(conn, "continue.confirmed" if cb.confirm else "continue", r["id"])
+        return JSONResponse({"job": r["id"], "state": "pending"})
+
+    def post_stop(conn, request, body):  # noqa: ANN001, ANN202
+        r = job_row(conn, _int(request, "id"))
+        if r["state"] not in (JobState.PENDING.value, JobState.PAUSED.value):
+            return _err("not_stoppable", 409)
+        with tx(conn):
+            conn.execute(
+                "UPDATE jobs SET state = 'failed', pause_reason = 'operator', updated_at = ?"
+                " WHERE id = ?",
+                (utcnow(), r["id"]),
+            )
+            audit(conn, "stop", r["id"])
+        return JSONResponse({"job": r["id"], "state": "stopped"})
+
+    routes = [
+        Route("/api/status", endpoint(get_status)),
+        Route("/api/jobs", endpoint(get_jobs)),
+        Route("/api/jobs", endpoint(post_job), methods=["POST"]),
+        Route("/api/jobs/{id}", endpoint(get_job)),
+        Route("/api/jobs/{id}/plan", endpoint(get_plan)),
+        Route("/api/jobs/{id}/write", endpoint(post_write), methods=["POST"]),
+        Route("/api/jobs/{id}/undo", endpoint(post_undo), methods=["POST"]),
+        Route("/api/jobs/{id}/continue", endpoint(post_continue), methods=["POST"]),
+        Route("/api/jobs/{id}/stop", endpoint(post_stop), methods=["POST"]),
+        Route("/api/history", endpoint(get_history)),
+        Route("/api/models", endpoint(get_models)),
+        Route("/api/rules", endpoint(get_rules)),
+        Route("/api/pause", endpoint(post_pause), methods=["POST"]),
+        Route("/api/resume", endpoint(post_resume), methods=["POST"]),
+    ]
+    if WEB_DIR.is_dir():
+        from starlette.staticfiles import StaticFiles
+
+        routes.append(Mount("/", StaticFiles(directory=WEB_DIR, html=True)))
+    return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])

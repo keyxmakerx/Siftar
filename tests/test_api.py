@@ -6,13 +6,13 @@ import pytest
 from starlette.testclient import TestClient
 from test_tagging import MAPPING, MODEL
 
-from sifter.api.app import create_app
-from sifter.config import Config
-from sifter.db import tx, utcnow
-from sifter.instances import make_client
-from sifter.tagging import scores
-from sifter.testing.mock_immich import CANARY, MockImmich
-from sifter.worker import run_one
+from siftar.api.app import create_app
+from siftar.config import Config
+from siftar.db import tx, utcnow
+from siftar.instances import make_client
+from siftar.tagging import scores
+from siftar.testing.mock_immich import CANARY, MockImmich
+from siftar.worker import run_one
 
 KEY = "k" * 24
 AUTH = {"authorization": f"Bearer {KEY}"}
@@ -24,7 +24,7 @@ def api(cfg, conn, breaker, clock, tmp_path, logbuf):
     mapping.write_text(MAPPING)
     raw = cfg.model_dump(mode="json")
     raw["tagging"] = {"mapping": str(mapping)}
-    raw["sifter"]["batch_size"] = 4
+    raw["siftar"]["batch_size"] = 4
     c2 = Config.model_validate(raw)
     immich = MockImmich(n_images=6)
 
@@ -101,14 +101,14 @@ def test_full_flow(api, conn):
     live = http.post(f"/api/jobs/{dry}/write", headers=AUTH).json()["job"]
     work()
     assert http.get(f"/api/jobs/{live}", headers=AUTH).json()["state"] == "done"
-    assert all("Sifter/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
+    assert all("Siftar/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
 
     hist = http.get("/api/history", headers=AUTH).json()["batches"]
     assert sum(b["changes"].get("tag.add", 0) for b in hist) == 6
 
     status = http.get("/api/status", headers=AUTH).json()
     assert (
-        status["totals"]["items_with_sifter_tags"] == 6 and status["totals"]["undoable_jobs"] == 1
+        status["totals"]["items_with_siftar_tags"] == 6 and status["totals"]["undoable_jobs"] == 1
     )
 
     # Undo: dry run first, then live.
@@ -118,7 +118,7 @@ def test_full_flow(api, conn):
     u = http.post(f"/api/jobs/{live}/undo", headers=AUTH, json={"live": True}).json()
     work()
     assert http.get(f"/api/jobs/{u['job']}", headers=AUTH).json()["counts"]["tags_removed"] == 6
-    assert not any("Sifter/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
+    assert not any("Siftar/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
     assert http.post(f"/api/jobs/{dry}/undo", headers=AUTH, json={}).status_code == 409
     assert http.get(f"/api/jobs/{u['job']}", headers=AUTH).json()["target"] == live
     # Created tags stay on undo, so the tag batches count as fully undone.
@@ -138,7 +138,7 @@ def test_full_flow(api, conn):
         f"/api/jobs/{dry}/plan",
     ):
         body = http.get(path, headers=AUTH).text
-        assert CANARY not in body and "Sifter/" not in body
+        assert CANARY not in body and "Siftar/" not in body
 
 
 def test_changed_mapping_pauses_the_live_run(api, conn):

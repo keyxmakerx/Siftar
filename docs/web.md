@@ -1,8 +1,8 @@
 # Web page
 
-`sifter api` also serves Sifter's web page at the same address
+`siftar api` also serves Siftar's web page at the same address
 (`http://127.0.0.1:8780/` by default). It has the layout and type of Immich's
-own pages, in Sifter's teal, with light and dark themes.
+own pages, in Siftar's teal, with light and dark themes.
 
 ## What it shows
 
@@ -32,10 +32,10 @@ tab closes.
 
 ## Safety
 
-- Everything is served by Sifter itself; no fonts, scripts or images come
+- Everything is served by Siftar itself; no fonts, scripts or images come
   from other sites. Overpass is bundled under the SIL Open Font License
-  (`src/sifter/web/fonts/OFL.txt`).
-- Responses carry a strict Content-Security-Policy (only Sifter's own files),
+  (`src/siftar/web/fonts/OFL.txt`).
+- Responses carry a strict Content-Security-Policy (only Siftar's own files),
   `X-Frame-Options: DENY`, `nosniff` and `no-referrer`. API answers are not
   cached.
 - Values from the API are written to the page as plain text, never as HTML.

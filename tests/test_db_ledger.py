@@ -2,11 +2,11 @@ import sqlite3
 
 import pytest
 
-from sifter import ledger
-from sifter.db import SCHEMA_VERSION, connect, migrate, schema_version, tx
-from sifter.failures import InvariantBroken
-from sifter.jobs import JobKind, JobMode, create_job
-from sifter.ledger import Action, Change
+from siftar import ledger
+from siftar.db import SCHEMA_VERSION, connect, migrate, schema_version, tx
+from siftar.failures import InvariantBroken
+from siftar.jobs import JobKind, JobMode, create_job
+from siftar.ledger import Action, Change
 
 
 def test_migrate_is_idempotent(tmp_path, logbuf):

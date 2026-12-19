@@ -9,20 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from sifter import config as config_mod
-from sifter.config import Config
-from sifter.db import tx, utcnow
-from sifter.instances import make_client
-from sifter.inventory import run_inventory
-from sifter.jobs import JobState
-from sifter.ledger import Action, entries
-from sifter.rails import PauseReason
-from sifter.tagging import safety, scores
-from sifter.tagging.job import DryRunRequired, check_mapping, run_tag_job
-from sifter.tagging.plan import ModelScores, plan_tags
-from sifter.tagging.undo import CannotUndo, run_undo
-from sifter.tagging.vocab import Mapping, load_mapping, pretty
-from sifter.testing.mock_immich import CANARY, USER_TAG, MockImmich
+from siftar import config as config_mod
+from siftar.config import Config
+from siftar.db import tx, utcnow
+from siftar.instances import make_client
+from siftar.inventory import run_inventory
+from siftar.jobs import JobState
+from siftar.ledger import Action, entries
+from siftar.rails import PauseReason
+from siftar.tagging import safety, scores
+from siftar.tagging.job import DryRunRequired, check_mapping, run_tag_job
+from siftar.tagging.plan import ModelScores, plan_tags
+from siftar.tagging.undo import CannotUndo, run_undo
+from siftar.tagging.vocab import Mapping, load_mapping, pretty
+from siftar.testing.mock_immich import CANARY, USER_TAG, MockImmich
 
 ROOT = Path(__file__).parent.parent
 MODEL = "example-tagger"
@@ -95,7 +95,7 @@ def test_safety_filter_has_no_setting():
     # No config field, section or env var can name it.
     fields = str(Config.model_json_schema()).lower()
     assert "safety" not in fields and "minor" not in fields
-    src = (ROOT / "src/sifter/tagging/safety.py").read_text()
+    src = (ROOT / "src/siftar/tagging/safety.py").read_text()
     assert "environ" not in src and "config" not in src.replace("configure", "")
     assert config_mod  # imported to make sure no module-level switch exists
 
@@ -114,25 +114,25 @@ def _plan(sc: dict[str, float], **kw):
     return plan_tags(
         [ModelScores(MODEL, sc, kw.pop("cats", {}))],
         m,
-        parent="Sifter",
+        parent="Siftar",
         max_per_asset=kw.pop("max_per_asset", 25),
     )
 
 
 def test_plan_thresholds_and_parent():
     p = _plan({"sky": 0.9, "dog": 0.3, "unmapped": 0.99})
-    assert p.tags == {"Sifter/Scene/Sky"}  # dog below the default 0.35
+    assert p.tags == {"Siftar/Scene/Sky"}  # dog below the default 0.35
 
 
 def test_plan_family_limit_keeps_best():
     p = _plan({"sky": 0.5, "beach": 0.9, "forest": 0.7})
-    assert p.tags == {"Sifter/Scene/Beach", "Sifter/Scene/Forest"}
+    assert p.tags == {"Siftar/Scene/Beach", "Siftar/Scene/Forest"}
     assert p.dropped_by_limit == 1
 
 
 def test_plan_asset_limit():
     p = _plan({"sky": 0.9, "beach": 0.8, "dog": 0.95, "photo": 0.5}, max_per_asset=2)
-    assert p.tags == {"Sifter/Animal/Dog", "Sifter/Scene/Sky"}
+    assert p.tags == {"Siftar/Animal/Dog", "Siftar/Scene/Sky"}
     assert p.dropped_by_limit == 2
 
 
@@ -157,7 +157,7 @@ def test_plan_categories_and_blocked_paths():
         mapping=m,
         cats={"apple_pie": "food", "kids_meal": "food", "bad/label": "food"},
     )
-    assert p.tags == {"Sifter/Food/Apple Pie"}
+    assert p.tags == {"Siftar/Food/Apple Pie"}
     # A tag path that itself names a minor is never written, even below safety's bar.
     m2 = Mapping.model_validate(
         {"labels": [{"model": MODEL, "label": "playground", "tag": "Scene/Kids Playground"}]}
@@ -234,14 +234,14 @@ class Env:
         assert dry.state is JobState.DONE
         return self.run(True, **kw)
 
-    def sifter_tags(self, i: int) -> set[str]:
-        return {t for t in self.immich.tag_values(self.ids[i]) if t.startswith("Sifter/")}
+    def siftar_tags(self, i: int) -> set[str]:
+        return {t for t in self.immich.tag_values(self.ids[i]) if t.startswith("Siftar/")}
 
 
 def _cfg(cfg: Config, **rails) -> Config:
     raw = cfg.model_dump(mode="json")
     raw["rails"].update(rails)
-    raw["sifter"]["batch_size"] = 4
+    raw["siftar"]["batch_size"] = 4
     return Config.model_validate(raw)
 
 
@@ -263,7 +263,7 @@ def test_dry_run_writes_nothing(env):
     assert c["tags_added"] == 10 + 5 + 3
     assert c["tags_created"] == 3
     assert env.immich.writes == 0
-    assert env.immich.tag_id("Sifter/Scene/Sky") is None
+    assert env.immich.tag_id("Siftar/Scene/Sky") is None
 
 
 def test_live_needs_a_dry_run(env):
@@ -274,8 +274,8 @@ def test_live_needs_a_dry_run(env):
 def test_live_writes_and_keeps_user_tags(env):
     _, res = env.dry_then_live()
     assert res.state is JobState.DONE
-    assert env.sifter_tags(1) == {"Sifter/Scene/Sky", "Sifter/Scene/Beach", "Sifter/Animal/Dog"}
-    assert env.sifter_tags(9) == {"Sifter/Scene/Sky", "Sifter/Scene/Beach"}
+    assert env.siftar_tags(1) == {"Siftar/Scene/Sky", "Siftar/Scene/Beach", "Siftar/Animal/Dog"}
+    assert env.siftar_tags(9) == {"Siftar/Scene/Sky", "Siftar/Scene/Beach"}
     for aid in env.ids:
         assert USER_TAG["value"] in env.immich.tag_values(aid)
     assert res.report["tags_added"] == 18
@@ -290,38 +290,38 @@ def test_rerun_is_a_no_op(env):
     assert res.report["assets_unchanged"] == 10
 
 
-def test_changed_scores_remove_only_sifter_tags(env):
+def test_changed_scores_remove_only_siftar_tags(env):
     env.dry_then_live()
     env.score(1, {"sky": 0.9, "beach": 0.1, "dog": 0.0})
     env.run(False)
     _, res = env.run(True)
     assert res.state is JobState.DONE
-    assert env.sifter_tags(1) == {"Sifter/Scene/Sky"}
+    assert env.siftar_tags(1) == {"Siftar/Scene/Sky"}
     assert USER_TAG["value"] in env.immich.tag_values(env.ids[1])
     assert res.report["tags_removed"] == 2
 
 
 def test_tag_user_already_had_is_not_claimed(env):
-    # The user put the same tag on an asset by hand before Sifter ran.
-    env.immich._upsert(["Sifter/Scene/Sky"])
-    tid = env.immich.tag_id("Sifter/Scene/Sky")
+    # The user put the same tag on an asset by hand before Siftar ran.
+    env.immich._upsert(["Siftar/Scene/Sky"])
+    tid = env.immich.tag_id("Siftar/Scene/Sky")
     env.immich._tag_assets({"assetIds": [env.ids[0]], "tagIds": [tid]})
     _, res = env.dry_then_live()
     assert res.report["tags_already_present"] == 1
-    # Sifter later drops the tag from its plan; the user's copy stays.
+    # Siftar later drops the tag from its plan; the user's copy stays.
     env.score(0, {"sky": 0.0})
     env.run(False)
     env.run(True, force_shift=True)
-    assert "Sifter/Scene/Sky" in env.immich.tag_values(env.ids[0])
+    assert "Siftar/Scene/Sky" in env.immich.tag_values(env.ids[0])
 
 
-def test_safety_skip_removes_sifter_tags(env):
+def test_safety_skip_removes_siftar_tags(env):
     env.dry_then_live()
     env.score(2, {"sky": 0.9, "beach": 0.9, "dog": 0.9, "child": 0.3})
     env.run(False)
     _, res = env.run(True)
     assert res.report["assets_safety_skipped"] == 1
-    assert env.sifter_tags(2) == set()
+    assert env.siftar_tags(2) == set()
     assert USER_TAG["value"] in env.immich.tag_values(env.ids[2])
 
 
@@ -336,12 +336,12 @@ def test_shift_check_pauses_before_writing(env):
     assert env.immich.writes == w
     _, res = env.run(True, force_shift=True)
     assert res.state is JobState.DONE
-    assert env.sifter_tags(0) == {"Sifter/Scene/Forest"}
+    assert env.siftar_tags(0) == {"Siftar/Scene/Forest"}
 
 
 def test_deleted_tag_is_created_again(env):
     env.dry_then_live()
-    tid = env.immich.tag_id("Sifter/Animal/Dog")
+    tid = env.immich.tag_id("Siftar/Animal/Dog")
     for a in env.immich.assets:
         a["tags"] = [t for t in a["tags"] if t["id"] != tid]
     del env.immich.tags[tid]
@@ -349,7 +349,7 @@ def test_deleted_tag_is_created_again(env):
     env.run(False)
     _, res = env.run(True, force_shift=True)
     assert res.state is JobState.DONE
-    assert "Sifter/Animal/Dog" in env.sifter_tags(5)
+    assert "Siftar/Animal/Dog" in env.siftar_tags(5)
 
 
 def test_write_failure_fails_one_asset_only(env):
@@ -357,8 +357,8 @@ def test_write_failure_fails_one_asset_only(env):
     _, res = env.dry_then_live()
     assert res.state is JobState.DONE
     assert res.report["assets_failed"] == 1
-    assert env.sifter_tags(3) == set()
-    assert env.sifter_tags(4) == {"Sifter/Scene/Sky"}
+    assert env.siftar_tags(3) == set()
+    assert env.siftar_tags(4) == {"Siftar/Scene/Sky"}
     # The ledger only holds what landed.
     adds = [e for e in entries(env.conn, 2) if e.action is Action.TAG_ADD]
     assert all(e.asset_id != env.ids[3] for e in adds)
@@ -372,7 +372,7 @@ def test_run_cap_pauses(cfg, conn, breaker, clock, tmp_path):
     assert dry.state is JobState.DONE
     _, res = e.run(True)
     assert res.state is JobState.PAUSED and res.reason is PauseReason.RUN_CAP
-    assert sum(1 for i in range(10) if e.sifter_tags(i)) == 3
+    assert sum(1 for i in range(10) if e.siftar_tags(i)) == 3
 
 
 def test_same_tag_stop(cfg, conn, breaker, clock, tmp_path):
@@ -433,7 +433,7 @@ def test_undo_dry_run_then_live(env):
     )
     assert res.state is JobState.DONE and res.report["tags_removed"] == 18
     for i in range(10):
-        assert env.sifter_tags(i) == set()
+        assert env.siftar_tags(i) == set()
         assert USER_TAG["value"] in env.immich.tag_values(env.ids[i])
     # Undoing again finds nothing left to do.
     _, again = run_undo(
@@ -454,7 +454,7 @@ def test_undo_restores_removed_tags(env):
     env.score(1, {"sky": 0.9, "beach": 0.0, "dog": 0.0})
     env.run(False)
     job2, _ = env.run(True)
-    assert env.sifter_tags(1) == {"Sifter/Scene/Sky"}
+    assert env.siftar_tags(1) == {"Siftar/Scene/Sky"}
     _, res = run_undo(
         env.conn,
         env.cfg,
@@ -466,7 +466,7 @@ def test_undo_restores_removed_tags(env):
         clock=env.clock,
     )
     assert res.report["tags_added"] == 2
-    assert env.sifter_tags(1) == {"Sifter/Scene/Sky", "Sifter/Scene/Beach", "Sifter/Animal/Dog"}
+    assert env.siftar_tags(1) == {"Siftar/Scene/Sky", "Siftar/Scene/Beach", "Siftar/Animal/Dog"}
 
 
 def test_undo_skips_changes_a_later_job_touched(env):
@@ -485,7 +485,7 @@ def test_undo_skips_changes_a_later_job_touched(env):
         clock=env.clock,
     )
     assert res.report["undo_conflicts"] == 2
-    assert env.sifter_tags(1) == set()
+    assert env.siftar_tags(1) == set()
 
 
 def test_undo_refuses_dry_runs_and_unknown_jobs(env):
@@ -529,7 +529,7 @@ def test_tagging_canary(env, logbuf, cfg):
         assert CANARY.encode() not in data
     # Logs and reports never hold tag paths or labels either.
     for b in blobs[:4]:
-        for word in ("Sifter/", "Scene", "sky", "child"):
+        for word in ("Siftar/", "Scene", "sky", "child"):
             assert word not in b
 
 
@@ -541,8 +541,8 @@ def test_cli_tag_flow(tmp_path, monkeypatch, logbuf, secrets_dir):
     import json
     from contextlib import redirect_stdout
 
-    from sifter import cli
-    from sifter.db import connect, migrate
+    from siftar import cli
+    from siftar.db import connect, migrate
 
     immich = MockImmich(n_images=4)
     real = cli.make_client
@@ -552,9 +552,9 @@ def test_cli_tag_flow(tmp_path, monkeypatch, logbuf, secrets_dir):
     mapping = tmp_path / "mapping.toml"
     mapping.write_text(MAPPING)
     data = tmp_path / "data"
-    conf = tmp_path / "sifter.toml"
+    conf = tmp_path / "siftar.toml"
     conf.write_text(
-        f'[sifter]\ndata_dir = "{data}"\nsecrets_dir = "{secrets_dir}"\n'
+        f'[siftar]\ndata_dir = "{data}"\nsecrets_dir = "{secrets_dir}"\n'
         f'[tagging]\nmapping = "{mapping}"\n'
         '[[instances]]\nname = "main"\nurl = "http://immich-server:2283"\nkey_file = "main.key"\n'
     )
@@ -568,7 +568,7 @@ def test_cli_tag_flow(tmp_path, monkeypatch, logbuf, secrets_dir):
 
     assert run("tag", "check-mapping")[1]["label_rules"] == 5
     assert run("inventory", "--instance", "main")[0] == 0
-    conn = connect(data / "sifter.db")
+    conn = connect(data / "siftar.db")
     migrate(conn)
     with tx(conn):
         conn.execute(

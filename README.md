@@ -1,6 +1,6 @@
-# Sifter
+# Siftar
 
-Sifter is a self-hosted companion for [Immich](https://immich.app). It tags,
+Siftar is a self-hosted companion for [Immich](https://immich.app). It tags,
 sorts and archives the assets in an Immich library with AI models that run on
 your own machine, and it can move assets between Immich instances. Nothing
 leaves your server, every change can be undone, and nobody, human or AI, has to
@@ -11,7 +11,7 @@ look through the library to organise it.
 ## What it does
 
 - **Tags** images and videos with local models, under one parent tag you choose.
-- **Sorts** assets with rules you write: Sifter-owned albums, archive,
+- **Sorts** assets with rules you write: Siftar-owned albums, archive,
   favourite, star rating and stacks.
 - **Moves or copies** assets between Immich instances, verifying every byte
   before the source is touched.
@@ -29,14 +29,14 @@ Immich's database directly. It uses the public Immich API only.
   fails the build if a canary string ever reaches a log line.
 - **Dry run first.** Every new job runs as a plan. Writes need an explicit
   switch, come in capped batches, and pause themselves when something looks off.
-- **Sifter owns only what it made.** It adds and removes only tags under its
+- **Siftar owns only what it made.** It adds and removes only tags under its
   parent tag and albums it created.
 - **Fail safe.** A bad asset fails alone. An outage opens a circuit breaker and
-  waits. A Sifter bug stops the job with its state kept.
+  waits. A Siftar bug stops the job with its state kept.
 
 ## Hardware
 
-Sifter runs on a CPU by default. GPU acceleration is optional and checked
+Siftar runs on a CPU by default. GPU acceleration is optional and checked
 against CPU results before use. AMD integrated graphics (for example the
 Radeon 780M) are a first-class target, through Vulkan or ROCm.
 
@@ -46,7 +46,7 @@ Radeon 780M) are a first-class target, through Vulkan or ROCm.
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 pytest
-sifter --config config/sifter.example.toml check-config
+siftar --config config/siftar.example.toml check-config
 ```
 
 See [docs/architecture.md](docs/architecture.md), [docs/models.md](docs/models.md),

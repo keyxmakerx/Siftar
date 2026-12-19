@@ -6,7 +6,7 @@ import sqlite3
 import httpx
 import pytest
 
-from sifter.failures import ErrorCode, FaultClass, classify, classify_status, next_retry
+from siftar.failures import ErrorCode, FaultClass, classify, classify_status, next_retry
 
 
 def _status_error(code: int) -> httpx.HTTPStatusError:
@@ -25,7 +25,7 @@ def _status_error(code: int) -> httpx.HTTPStatusError:
         (404, True, FaultClass.ASSET),
         (404, False, FaultClass.SERVICE),
         (400, True, FaultClass.ASSET),
-        (422, False, FaultClass.SIFTER),
+        (422, False, FaultClass.SIFTAR),
     ],
 )
 def test_status_classes(status, scoped, fault):
@@ -41,9 +41,9 @@ def test_transport_errors_are_service_faults():
 
 def test_other_errors():
     assert classify(json.JSONDecodeError("x", "y", 0))[0] is FaultClass.ASSET
-    assert classify(OSError(errno.ENOSPC, "full")) == (FaultClass.SIFTER, ErrorCode.DISK_FULL)
+    assert classify(OSError(errno.ENOSPC, "full")) == (FaultClass.SIFTAR, ErrorCode.DISK_FULL)
     assert classify(sqlite3.OperationalError("x"))[1] is ErrorCode.DATABASE
-    assert classify(KeyError("x"))[0] is FaultClass.SIFTER
+    assert classify(KeyError("x"))[0] is FaultClass.SIFTAR
 
 
 def test_retry_schedule_then_park():

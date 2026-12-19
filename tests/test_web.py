@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from sifter.api.app import WEB_DIR
+from siftar.api.app import WEB_DIR
 
 JS = (WEB_DIR / "app.js").read_text()
 HTML = (WEB_DIR / "index.html").read_text()
@@ -31,7 +31,7 @@ def test_nothing_loaded_from_other_sites():
 
 
 def test_no_inline_script_or_style():
-    # The page's CSP allows only files from Sifter itself.
+    # The page's CSP allows only files from Siftar itself.
     assert "<style" not in HTML
     assert re.search(r"<script(?![^>]*\bsrc=)", HTML) is None
     assert " style=" not in HTML
