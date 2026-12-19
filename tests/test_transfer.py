@@ -282,3 +282,137 @@ def test_from_the_web_page(two, clock):
     for path in ("/api/status", "/api/jobs", "/api/history", f"/api/jobs/{dry}/plan"):
         assert CANARY not in http.get(path, headers=AUTH).text
     http.close()
+
+
+# -- move ---------------------------------------------------------------------
+
+
+def _trashed(m):
+    return {a["id"] for a in m.assets if a["isTrashed"]}
+
+
+def test_move_dry_run_counts_and_writes_nothing(two, clock):
+    c2, conn, src, dst, client = two
+    src.assets[1]["livePhotoVideoId"] = src.asset_ids()[5]
+    _, res = run(c2, conn, client, spec(mode="move"), clock)
+    r = res.report
+    assert r["to_copy"] == 3 and r["already_there"] == 1
+    assert r["to_move"] == 3 and r["kept_on_source_motion"] == 1
+    assert src.writes == 0 and dst.writes == 0
+
+
+def test_move_checks_then_trashes_originals_and_undo_restores(two, clock):
+    c2, conn, src, dst, client = two
+    ids = src.asset_ids()
+    sp = spec(mode="move")
+    run(c2, conn, client, sp, clock)
+    job, res = run(c2, conn, client, sp, clock, live=True)
+    assert res.state is JobState.DONE
+    assert res.report["copied"] == 3 and res.report["moved"] == 4
+    assert _trashed(src) == set(ids[:4])  # in the trash, not gone
+    assert not _trashed(dst)
+    # Every moved original has a matching copy on the target.
+    held = {dst._fill(a)["checksum"] for a in dst.assets if not a["isTrashed"]}
+    assert all(src._fill(src._by_id[i])["checksum"] in held for i in ids[:4])
+
+    _, u = run_undo(
+        conn,
+        c2,
+        "backup",
+        client("backup"),
+        job,
+        live=True,
+        others={"main": client("main")},
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    assert u.report["originals_restored"] == 4 and u.report["copies_trashed"] == 3
+    assert not _trashed(src)
+    assert len(_trashed(dst)) == 3
+    assert not dst._by_id["d0000000-0000-4000-8000-000000000001"]["isTrashed"]
+
+
+def test_undo_of_a_move_needs_the_source(two, clock):
+    c2, conn, src, dst, client = two
+    sp = spec(mode="move")
+    run(c2, conn, client, sp, clock)
+    job, _ = run(c2, conn, client, sp, clock, live=True)
+    from sifter.undo import CannotUndo
+
+    with pytest.raises(CannotUndo):
+        run_undo(conn, c2, "backup", client("backup"), job, sleep=clock.sleep, clock=clock)
+
+
+def test_move_pauses_at_the_removal_cap(two, clock):
+    c2, conn, src, dst, client = two
+    raw = c2.model_dump(mode="json")
+    raw["rails"]["destructive_cap"] = 2
+    small = Config.model_validate(raw)
+    sp = spec(mode="move")
+    run(small, conn, client, sp, clock)
+    job, res = run(small, conn, client, sp, clock, live=True)
+    assert res.state is JobState.PAUSED and res.reason is PauseReason.DESTRUCTIVE_CAP
+    assert len(_trashed(src)) == 2
+    for _ in range(3):
+        job, res = run(small, conn, client, sp, clock, live=True, job_id=job)
+    assert res.state is JobState.DONE and len(_trashed(src)) == 4
+
+
+def test_move_finishes_an_original_after_a_failed_trash_call(two, clock):
+    c2, conn, src, dst, client = two
+    sp = spec(mode="move")
+    run(c2, conn, client, sp, clock)
+    failed = {"n": 0}
+
+    def flaky(request):
+        import httpx
+
+        if request.method == "DELETE" and request.url.path == "/api/assets" and not failed["n"]:
+            failed["n"] += 1
+            return httpx.Response(503, json={"message": CANARY})
+        return None
+
+    src.hook = flaky
+    _, res = run(c2, conn, client, sp, clock, live=True)
+    assert res.state is JobState.DONE and failed["n"] == 1
+    assert res.report["copied"] == 3 and res.report["moved"] == 4
+    assert len(dst.assets) == 4  # no second copy of the one that failed to move
+
+
+def test_move_from_the_web_page_needs_the_target_typed(two, clock):
+    c2, conn, src, dst, client = two
+
+    def work():
+        return run_one(
+            conn, c2, client_factory=lambda cfg, name: client(name), sleep=clock.sleep, clock=clock
+        )
+
+    http = TestClient(create_app(c2, admin_key=KEY))
+    body = {
+        "kind": "transfer",
+        "instance": "backup",
+        "source": "main",
+        "album": ALBUM,
+        "mode": "move",
+    }
+    dry = http.post("/api/jobs", headers=AUTH, json=body).json()["job"]
+    work()
+    plan = http.get(f"/api/jobs/{dry}/plan", headers=AUTH).json()
+    assert plan["job"]["move"] and {c["name"] for c in plan["checks"]} >= {
+        "move_gate",
+        "destructive_cap",
+    }
+    url = f"/api/jobs/{dry}/write"
+    assert http.post(url, headers=AUTH).json() == {"error": "confirm_target"}
+    assert (
+        http.post(url, headers=AUTH, json={"confirm_target": "main"}).json()["error"]
+        == "confirm_target"
+    )
+    live = http.post(url, headers=AUTH, json={"confirm_target": "backup"}).json()["job"]
+    work()
+    assert http.get(f"/api/jobs/{live}", headers=AUTH).json()["counts"]["moved"] == 4
+    u = http.post(f"/api/jobs/{live}/undo", headers=AUTH, json={"live": True}).json()["job"]
+    work()
+    counts = http.get(f"/api/jobs/{u}", headers=AUTH).json()["counts"]
+    assert counts["originals_restored"] == 4 and not _trashed(src)
+    http.close()

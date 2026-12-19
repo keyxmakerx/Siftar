@@ -21,6 +21,7 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
         # the operator's own album title for the copies, as they typed it
         "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
+        "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],
@@ -123,14 +124,28 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     if r["kind"] == JobKind.TRANSFER.value:
         need = c.get("megabytes_to_copy", 0) * 1024 * 1024 + cfg.transfer.min_free_bytes
         free = c.get("target_free_megabytes", 0) * 1024 * 1024
+        move = j["move"]
         checks = [
-            {"name": "copy_only", "state": "on"},
+            {"name": "move_gate", "state": "on", "value": c.get("to_move", c.get("moved", 0))}
+            if move
+            else {"name": "copy_only", "state": "on"},
             {
                 "name": "target_space",
                 "state": "ok" if free >= need else "tripped",
                 "value": c.get("target_free_megabytes", 0),
             },
             {"name": "locked_stay", "state": "on", "value": c.get("locked_skipped", 0)},
+            *(
+                [
+                    {
+                        "name": "destructive_cap",
+                        "state": "on",
+                        "threshold": cfg.rails.destructive_cap,
+                    }
+                ]
+                if move
+                else []
+            ),
             checks[-1],
         ]
     done = r["state"] == JobState.DONE.value

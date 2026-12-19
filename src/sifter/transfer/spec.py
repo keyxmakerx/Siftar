@@ -1,5 +1,9 @@
 """What a transfer copies: from where, to where, and which items.
 
+A transfer copies by default. A move also sends each original to the
+source's trash once its copy on the target has been checked; Immich keeps it
+there for a while, and undo brings it back.
+
 Items are picked on the source by one album (its id, from the album's link
 in Immich) and/or by Sifter tags (items that have all of them). Copies can
 go into a Sifter-owned album on the target, named by the operator.
@@ -9,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -38,6 +42,8 @@ class TransferSpec(BaseModel):
     album: AlbumId | None = None
     tags: list[TagPath] = Field(default_factory=list, max_length=8)
     into: Title | None = None  # a Sifter-owned album on the target for the copies
+    # "move": after a checked copy, the original goes to the source's trash.
+    mode: Literal["copy", "move"] = "copy"
 
     @model_validator(mode="after")
     def _sane(self) -> TransferSpec:
@@ -59,6 +65,8 @@ class TransferSpec(BaseModel):
             out["tags"] = ",".join(self.tags)  # tag paths can't hold a comma
         if self.into:
             out["into"] = self.into
+        if self.mode == "move":
+            out["mode"] = "move"
         return out
 
     @classmethod
@@ -70,6 +78,7 @@ class TransferSpec(BaseModel):
             album=params.get("album"),
             tags=[t for t in str(tags).split(",") if t],
             into=params.get("into"),
+            mode=params.get("mode") or "copy",
         )
 
 

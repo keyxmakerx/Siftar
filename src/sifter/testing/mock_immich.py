@@ -384,6 +384,14 @@ class MockImmich:
                 self._by_id[aid]["isTrashed"] = True
             self.writes += 1
             return httpx.Response(204)
+        if method == "POST" and path == "/api/trash/restore/assets":
+            ids = json.loads(request.content)["ids"]
+            for aid in ids:
+                if aid not in self._by_id:
+                    return self._err(400)
+                self._by_id[aid]["isTrashed"] = False
+            self.writes += 1
+            return httpx.Response(200, json={"count": len(ids)})
         m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})/original", path)
         if method == "GET" and m:
             aid = m.group(1)

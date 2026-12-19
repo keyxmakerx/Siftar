@@ -49,6 +49,12 @@ class NewJob(_Body):
     album: str | None = None
     tags: list[str] | None = None
     into: str | None = None
+    mode: Literal["copy", "move"] | None = None
+
+
+class WriteBody(_Body):
+    # A move needs the target's name typed out, as a second confirmation.
+    confirm_target: str | None = None
 
 
 class UndoBody(_Body):
@@ -227,6 +233,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 album=nj.album,
                 tags=nj.tags or [],
                 into=nj.into,
+                mode=nj.mode or "copy",
             )
             cfg.instance(spec.source)  # KeyError -> 404
             try:
@@ -237,7 +244,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             version = spec.version()
             with tx(conn):
                 ensure_row(conn, spec.source)
-        elif nj.source or nj.album or nj.tags or nj.into:
+        elif nj.source or nj.album or nj.tags or nj.into or nj.mode:
             return _err("invalid", 422)
         if kind is JobKind.SCORE:
             if not nj.model:
@@ -270,10 +277,15 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
 
     def post_write(conn, request, body):  # noqa: ANN001, ANN202
+        wb = WriteBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
+        if json.loads(r["params"] or "{}").get("mode") == "move" and (
+            wb.confirm_target != r["instance"]
+        ):
+            return _err("confirm_target", 422)
         jid = create_job(
             conn,
             JobKind(r["kind"]),

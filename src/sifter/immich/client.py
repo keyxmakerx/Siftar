@@ -514,6 +514,11 @@ class ImmichClient:
         body = {"ids": [_uuid(a) for a in asset_ids], "force": False}
         self._request("DELETE", "/assets", asset_scoped=True, json=body)
 
+    def restore(self, asset_ids: list[str]) -> None:
+        """Bring assets back out of Immich's trash."""
+        body = {"ids": [_uuid(a) for a in asset_ids]}
+        self._request("POST", "/trash/restore/assets", asset_scoped=True, json=body)
+
     def free_bytes(self) -> int:
         raw = self._request("GET", "/server/storage", asset_scoped=False)
         return int(self._parse(_Storage, raw, asset_scoped=False).diskAvailableRaw)

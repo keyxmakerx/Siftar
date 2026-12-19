@@ -273,9 +273,19 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
 
     conn = _open(cfg)
     if args.transfer_command == "undo":
+        import contextlib
+
+        from .worker import _moved_from
+
         inst = cfg.instance(args.target)
-        with make_client(cfg, inst) as client:
-            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+        with make_client(cfg, inst) as client, contextlib.ExitStack() as stack:
+            others = {
+                n: stack.enter_context(make_client(cfg, cfg.instance(n)))
+                for n in _moved_from(conn, args.job)
+            }
+            job_id, result = run_undo(
+                conn, cfg, inst.name, client, args.job, live=args.live, others=others
+            )
         return _job_out(job_id, result)
     spec = TransferSpec(
         source=args.source,
@@ -283,7 +293,15 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
         album=args.album,
         tags=args.tag or [],
         into=args.into,
+        mode="move" if args.move else "copy",
     )
+    if (
+        spec.mode == "move"
+        and args.transfer_command == "apply"
+        and args.confirm_target != spec.target
+    ):
+        _out({"error": "confirm_target", "hint": "add --confirm-target with the target's name"})
+        return 2
     with (
         make_client(cfg, cfg.instance(spec.source)) as source,
         make_client(cfg, cfg.instance(spec.target)) as target,
@@ -460,8 +478,16 @@ def build_parser() -> argparse.ArgumentParser:
             "--tag", action="append", help="a Sifter tag path; items need all given tags"
         )
         x.add_argument("--into", default=None, help="put the copies in this album on the target")
+        x.add_argument(
+            "--move",
+            action="store_true",
+            help="after each checked copy, send the original to the source's trash",
+        )
         x.add_argument("--resume", type=int, default=None, help="job id to resume")
-    tu = tsub.add_parser("undo", help="move a transfer's copies to the target's trash")
+    ta.add_argument("--confirm-target", default=None, help="for --move: type the target's name")
+    tu = tsub.add_parser(
+        "undo", help="restore moved originals and send a transfer's copies to the trash"
+    )
     tu.add_argument("job", type=int)
     tu.add_argument("--to", dest="target", required=True, help="the transfer's target")
     tu.add_argument("--live", action="store_true")

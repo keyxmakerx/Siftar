@@ -32,6 +32,7 @@ UNDOABLE = {
     Action.ALBUM_REMOVE,
     Action.ASSET_UPDATE,
     Action.ASSET_UPLOAD,
+    Action.ASSET_RETIRE,
 }
 _FAMILY = {
     Action.TAG_ADD: "tag",
@@ -40,6 +41,7 @@ _FAMILY = {
     Action.ALBUM_REMOVE: "album",
     Action.ASSET_UPDATE: "field",
     Action.ASSET_UPLOAD: "copy",
+    Action.ASSET_RETIRE: "retire",
 }
 
 
@@ -98,9 +100,13 @@ def run_undo(
     *,
     live: bool = False,
     job_id: int | None = None,
+    others: dict[str, ImmichClient] | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
+    """Undo ``target_job``. ``others`` holds clients for other instances a job
+    touched: a move's source, where its originals are restored."""
+    clients = {instance: client, **(others or {})}
     try:
         row = job_row(conn, target_job)
     except KeyError:
@@ -113,10 +119,15 @@ def run_undo(
         raise CannotUndo()
 
     todo = [e for e in entries(conn, target_job) if e.action in UNDOABLE and e.asset_id]
+    if any(e.instance not in clients for e in todo):
+        raise CannotUndo()
     by_asset: dict[str, list[Entry]] = defaultdict(list)
     for e in todo:
         by_asset[e.asset_id or ""].append(e)
-    order = sorted(by_asset)
+    # Moved originals come back first, so nothing sits only in a trash.
+    order = sorted(
+        by_asset, key=lambda a: (all(e.action is not Action.ASSET_RETIRE for e in by_asset[a]), a)
+    )
 
     if job_id is None:
         job_id = create_job(
@@ -137,7 +148,7 @@ def run_undo(
         kill=KillSwitch(Path(cfg.sifter.data_dir), conn),
         breaker=client.breaker,
         limits=RunnerLimits(retry_schedule_s=tuple(cfg.retry.schedule_s)),
-        before_batch=lambda: verify(conn, instance, client),
+        before_batch=lambda: [verify(conn, n, c) for n, c in sorted(clients.items())],
         probe=client.ping,
         **kwargs,
     )
@@ -167,6 +178,7 @@ def run_undo(
                 Action.ALBUM_REMOVE: "album_removes",
                 Action.ASSET_UPDATE: "fields_set",
                 Action.ASSET_TRASH: "copies_trashed",
+                Action.ASSET_RESTORE: "originals_restored",
             }[c.action]
         )
 
@@ -198,6 +210,17 @@ def run_undo(
         state: AssetState | None = None
         for e, c in ready:
             target = c.target or ""
+            if c.action is Action.ASSET_RESTORE:
+                src = clients[e.instance]
+                with tx(conn):
+                    if src.asset(asset_id).isTrashed:
+                        src.restore([asset_id])
+                        record(conn, job_id, batch, c)
+                        count(c)
+                    else:
+                        rep.add("already_right")
+                    mark_undone(conn, e.id, job_id)
+                continue
             with tx(conn):
                 if c.action in (Action.TAG_ADD, Action.TAG_REMOVE):
                     if tags is None:

@@ -1,6 +1,9 @@
 """The transfer job: copy picked items from a source Immich to a target Immich.
 
-Copy only: nothing on the source is changed. For each item:
+A copy changes nothing on the source. A move does the same, then sends each
+original to the source's trash once its copy on the target checks out (not
+for live photos, whose moving part isn't copied), at most
+``rails.destructive_cap`` a run. For each item:
 
 1. Ask the target whether it already holds the same file (by checksum). If
    it does, the item is "already there" and is not copied again.
@@ -13,7 +16,8 @@ Copy only: nothing on the source is changed. For each item:
    Sifter-owned album on the target.
 
 Locked-folder items, hidden items and files over the size limit are left
-out and counted. Undo moves Sifter's copies to the target's trash.
+out and counted. Undo brings moved originals back from the source's trash,
+then moves Sifter's copies to the target's trash.
 
 A live run needs a recent dry run of the same transfer. It pauses before
 the target's free space drops below ``min_free_bytes``, and after copying
@@ -31,7 +35,7 @@ from ..config import Config
 from ..db import tx, utcnow
 from ..failures import AssetFault, ErrorCode, SifterError
 from ..health import CircuitBreaker
-from ..immich.client import ImmichClient, UploadCheck
+from ..immich.client import ImmichClient, SourceFile, UploadCheck
 from ..instances import ensure_row, verify
 from ..jobs import (
     JobKind,
@@ -67,11 +71,15 @@ class _Both:
         return max(self.a.seconds_until_probe(), self.b.seconds_until_probe())
 
 
-def _done(conn: sqlite3.Connection, job_id: int, asset_id: str) -> bool:
+def _earlier(conn: sqlite3.Connection, job_id: int, asset_id: str) -> tuple[str, str] | None:
+    """(state, target asset) if an earlier run of this job got as far as a checked copy."""
     row = conn.execute(
-        "SELECT state FROM transfers WHERE job_id = ? AND source_asset = ?", (job_id, asset_id)
+        "SELECT state, target_asset FROM transfers WHERE job_id = ? AND source_asset = ?",
+        (job_id, asset_id),
     ).fetchone()
-    return row is not None and row["state"] in ("copied", "linked")
+    if row is None or row["state"] not in ("copied", "linked", "moved"):
+        return None
+    return row["state"], row["target_asset"]
 
 
 def _note(
@@ -187,16 +195,52 @@ def run_transfer_job(
     checks: dict[str, UploadCheck] = {}
     size = cfg.sifter.batch_size
 
+    def wanted(items: list) -> list:  # noqa: ANN001
+        pick = [a for a in items if a.type.lower() in ("image", "video") and a.checksum]
+        rep.add("other_types_skipped", len(items) - len(pick))
+        return pick
+
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
         pages = source.iter_assets(
             page_size=size, start=cursor, album_id=spec.album, tag_ids=tag_ids or None
         )
         items, token = next(pages)
-        pick = [a for a in items if a.type.lower() in ("image", "video") and a.checksum]
-        rep.add("other_types_skipped", len(items) - len(pick))
+        pick = wanted(items)
         checks.clear()
         checks.update(target.upload_check([(a.id, a.checksum or "") for a in pick]))
         return [a.id for a in pick], token
+
+    def snapshot() -> None:
+        """Move mode: write down every picked item before trashing any of them.
+
+        Trashing originals shifts the source's search pages, so a live move
+        works from this fixed list instead. It is written in one go, so a
+        failed listing leaves nothing behind and the next start lists again.
+        """
+        have = conn.execute("SELECT 1 FROM transfers WHERE job_id = ? LIMIT 1", (job_id,))
+        if have.fetchone():
+            return
+        picked = []
+        for items, _ in source.iter_assets(
+            page_size=size, album_id=spec.album, tag_ids=tag_ids or None
+        ):
+            picked.extend(wanted(items))
+        with tx(conn):
+            for a in picked:
+                _note(conn, job_id, spec, a.id, None, "picked", a.checksum)
+
+    def fetch_listed(cursor: str | None) -> tuple[list[str], str | None]:
+        rows = conn.execute(
+            "SELECT source_asset, checksum FROM transfers WHERE job_id = ?"
+            " AND source_asset > ? ORDER BY source_asset LIMIT ?",
+            (job_id, cursor or "", size),
+        ).fetchall()
+        checks.clear()
+        ask = [(r[0], r[1]) for r in rows if r[1]]
+        if ask:
+            checks.update(target.upload_check(ask))
+        ids = [r[0] for r in rows]
+        return ids, (ids[-1] if len(ids) == size else None)
 
     def album_id(batch: int) -> str | None:
         if spec.into is None:
@@ -244,10 +288,54 @@ def run_transfer_job(
             )
         rep.add("album_adds")
 
+    moving = spec.mode == "move"
+    retired = {"n": 0}
+
+    def retire(asset_id: str, copy_id: str, src: SourceFile, batch: int) -> None:
+        """Move mode: the original goes to the source's trash, once its copy checks out."""
+        if not moving:
+            return
+        if src.has_motion_part:
+            rep.add("kept_on_source_motion")  # its moving part wasn't copied
+            return
+        if not live:
+            rep.add("to_move")
+            return
+        copy = target.asset(copy_id)
+        if copy.isTrashed or copy.checksum != src.checksum:
+            rep.add("kept_on_source_unchecked")
+            return
+        with tx(conn):
+            source.trash([asset_id])
+            record(
+                conn,
+                job_id,
+                batch,
+                Change(spec.source, asset_id, Action.ASSET_RETIRE, copy_id),
+            )
+            _note(conn, job_id, spec, asset_id, copy_id, "moved", src.checksum)
+        retired["n"] += 1
+        rep.add("moved")
+
     def work(asset_id: str, batch: int) -> None:
         rep.add("picked")
-        if _done(conn, job_id, asset_id):
-            rep.add("done_before")
+        if live and moving and retired["n"] >= cfg.rails.destructive_cap:
+            raise RailTripped(PauseReason.DESTRUCTIVE_CAP)
+        before = _earlier(conn, job_id, asset_id) if live else None
+        if before is not None:
+            state, copy_id = before
+            if state == "moved" or not moving:
+                rep.add("done_before")
+                return
+            # Copied in an earlier run that paused before the original was moved.
+            retire(asset_id, copy_id, source.source_file(asset_id), batch)
+            return
+        src = source.source_file(asset_id)
+        if src.visibility == "locked":
+            rep.add("locked_skipped")  # locked-folder items never leave the source
+            return
+        if src.visibility == "hidden":
+            rep.add("hidden_skipped")
             return
         chk = checks.get(asset_id)
         if chk is not None and not chk.accept:
@@ -259,13 +347,7 @@ def run_transfer_job(
                 with tx(conn):
                     _note(conn, job_id, spec, asset_id, chk.existing, "linked", None)
                 into_album(asset_id, chk.existing, batch)
-            return
-        src = source.source_file(asset_id)
-        if src.visibility == "locked":
-            rep.add("locked_skipped")  # locked-folder items never leave the source
-            return
-        if src.visibility == "hidden":
-            rep.add("hidden_skipped")
+            retire(asset_id, chk.existing, src, batch)
             return
         if src.size is not None and src.size > tc.max_file_bytes:
             rep.add("too_large_skipped")
@@ -276,6 +358,7 @@ def run_transfer_job(
         rep.add("to_copy")
         rep.add("megabytes_to_copy", -(-need // MB))
         if not live:
+            retire(asset_id, "", src, batch)
             return
 
         if space["free"] - need < tc.min_free_bytes:
@@ -302,6 +385,7 @@ def run_transfer_job(
             with tx(conn):
                 _note(conn, job_id, spec, asset_id, copy_id, "linked", None)
             into_album(asset_id, copy_id, batch)
+            retire(asset_id, copy_id, src, batch)
             return
         with tx(conn):
             record(
@@ -342,5 +426,12 @@ def run_transfer_job(
         rep.add("copied")
         rep.add("megabytes_copied", -(-got // MB))
         rep.add("details_carried", carried + (1 if src.favorite else 0))
+        retire(asset_id, copy_id, src, batch)
 
+    if live and spec.mode == "move":
+        try:
+            runner.guard(snapshot)
+        except RailTripped as trip:
+            return job_id, runner.pause(trip.reason)
+        return job_id, runner.run(fetch_listed, work)
     return job_id, runner.run(fetch, work)

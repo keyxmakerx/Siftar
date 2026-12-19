@@ -31,6 +31,7 @@ class PauseReason(enum.StrEnum):
     CONFIRM_LARGE = "confirm_large"
     RULES_CHANGED = "rules_changed"  # the mapping or rules changed since the dry run
     TARGET_SPACE = "target_space"  # the target server is running out of disk
+    DESTRUCTIVE_CAP = "destructive_cap"  # removals in one run reached rails.destructive_cap
 
 
 class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error

@@ -1,7 +1,9 @@
 # Transfers
 
 A transfer copies items from one Immich server (the source) to another (the
-target). It only copies: nothing on the source is changed or deleted.
+target). By default it only copies: nothing on the source is changed or
+deleted. A **move** copies too, then sends each original to the source's
+trash once its copy checks out (see [Moving](#moving)).
 
 ## Setting up
 
@@ -24,7 +26,9 @@ roles = ["target"]
 The source key needs `asset.read`, `asset.download`, `album.read` and
 `tag.read`. The target key needs `asset.upload`, `asset.read`,
 `asset.update`, `asset.delete` (undo only moves copies to the trash),
-`album.create`, `album.read` and `albumAsset.create`.
+`album.create`, `album.read` and `albumAsset.create`. For moves, the source
+key also needs `asset.delete`, which covers sending originals to the trash
+and, for undo, taking them back out.
 
 ## Picking what to copy
 
@@ -67,11 +71,31 @@ with it). Each is counted on the result page.
 Undo moves Sifter's copies to the target's trash, where Immich keeps them
 for a while. Items that were already on the target are left alone.
 
+## Moving
+
+A move is a copy followed by one more step per item: once the copy on the
+target is there, not in the trash, and has the same checksum as the
+original, the original goes to the source's trash. Nothing is deleted
+outright, and Immich keeps trashed items for a while (30 days by default).
+
+- The dry run counts the originals that would go to the trash.
+- Writing it for real asks you to type the target's name
+  (`--confirm-target` on the command line, `confirm_target` in the API).
+- Sifter lists everything it will move before it starts, so trashing
+  originals can't shift what comes next.
+- It pauses after `rails.destructive_cap` originals in one run, so you can
+  look before it goes on.
+- Parts of live photos stay on the source, because their moving part isn't
+  copied. Items whose copy doesn't check out stay too. Both are counted.
+- Undo takes the originals back out of the source's trash first, then moves
+  the copies to the target's trash. It needs both servers.
+
 ## Command line
 
 ```sh
-sifter transfer plan  --from main --to backup --album <album id> [--into "Holiday"]
+sifter transfer plan  --from main --to backup --album <album id> [--into "Holiday"] [--move]
 sifter transfer apply --from main --to backup --album <album id> [--into "Holiday"]
+sifter transfer apply --from main --to backup --album <album id> --move --confirm-target backup
 sifter transfer undo  <job id> --to backup [--live]
 ```
 
@@ -80,6 +104,3 @@ sifter transfer undo  <job id> --to backup [--live]
 Logs, reports and the database hold counts, ids and checksums only. The file
 name is read from the source and handed straight to the upload, so the copy
 keeps its name; it is never stored or logged.
-
-Moving (removing from the source after a checked copy) will come with the
-trash and locked-folder work, behind its own confirmation.

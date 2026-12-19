@@ -8,6 +8,7 @@ since its dry run is not run: it pauses with ``rules_changed``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import time
@@ -116,22 +117,38 @@ def run_one(
             elif kind is JobKind.UNDO:
                 from .undo import run_undo
 
-                run_undo(
-                    conn,
-                    cfg,
-                    instance,
-                    client,
-                    int(params["target"]),
-                    live=live,
-                    job_id=job_id,
-                    **kw,
-                )
+                target = int(params["target"])
+                with contextlib.ExitStack() as stack:
+                    others = {
+                        name: stack.enter_context(client_factory(cfg, name))
+                        for name in _moved_from(conn, target)
+                    }
+                    run_undo(
+                        conn,
+                        cfg,
+                        instance,
+                        client,
+                        target,
+                        live=live,
+                        job_id=job_id,
+                        others=others,
+                        **kw,
+                    )
             else:
                 raise SifterError()
     except (SifterError, KeyError, ValueError, OSError) as exc:
         set_state(conn, job_id, JobState.FAILED, PauseReason.SIFTER_FAULT)
         safelog.emit(WORKER_FAILED, job=Ref(f"job-{job_id}"), **safelog.exc_fields(exc))
     return job_id
+
+
+def _moved_from(conn: sqlite3.Connection, job_id: int) -> list[str]:
+    """Instances a job moved originals off (they need a client to restore them)."""
+    rows = conn.execute(
+        "SELECT DISTINCT instance FROM ledger WHERE job_id = ? AND action = 'asset.retire'",
+        (job_id,),
+    )
+    return sorted(r["instance"] for r in rows)
 
 
 def _changed(cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
