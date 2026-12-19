@@ -98,6 +98,7 @@ def run_one(
                     live=live,
                     job_id=job_id,
                     confirm_large=bool(params.get("confirm")),
+                    confirm_trash=bool(params.get("confirm_trash")),
                     **kw,
                 )
             elif kind is JobKind.SCORE:

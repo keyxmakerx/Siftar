@@ -22,6 +22,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         # the operator's own album title for the copies, as they typed it
         "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
+        # rules that send items to the trash: writing needs the server's name typed
+        "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],
@@ -148,11 +150,22 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             ),
             checks[-1],
         ]
+    if j["trash"]:
+        checks[2:2] = [
+            {
+                "name": "trash_gate",
+                "state": "on" if cfg.rules.allow_trash else "tripped",
+                "value": c.get("to_trash", c.get("trashed", 0)),
+            },
+            {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
+            {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
+        ]
     done = r["state"] == JobState.DONE.value
     writable = (
         done
         and r["mode"] == JobMode.DRY_RUN.value
         and r["kind"] in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
+        and not (j["trash"] and not cfg.rules.allow_trash)
     )
     return {"job": j, "checks": checks, "can_write": writable}
 
@@ -216,4 +229,8 @@ def rules(cfg: Config) -> dict[str, Any]:
     if not path.exists():
         return {"rules": [], "present": False}
     r = load_rules(path)
-    return {"present": True, "rules": [x.model_dump(exclude_none=True) for x in r.rules]}
+    return {
+        "present": True,
+        "allow_trash": cfg.rules.allow_trash,
+        "rules": [x.model_dump(exclude_none=True) for x in r.rules],
+    }

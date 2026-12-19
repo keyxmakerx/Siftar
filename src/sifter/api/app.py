@@ -282,17 +282,20 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
-        if json.loads(r["params"] or "{}").get("mode") == "move" and (
-            wb.confirm_target != r["instance"]
-        ):
-            return _err("confirm_target", 422)
+        params = json.loads(r["params"] or "{}")
+        # Moves and trashing rules need the server's name typed out.
+        if params.get("mode") == "move" or params.get("trash"):
+            if wb.confirm_target != r["instance"]:
+                return _err("confirm_target", 422)
+            if params.get("trash"):
+                params["confirm_trash"] = 1
         jid = create_job(
             conn,
             JobKind(r["kind"]),
             JobMode.LIVE,
             instance=r["instance"],
             rules_version=r["rules_version"],
-            params=json.loads(r["params"] or "{}"),
+            params=params,
         )
         with tx(conn):
             audit(conn, f"write.{r['kind']}", jid)

@@ -12,6 +12,12 @@ what Sifter did before:
   the one Sifter set. If the user changed it, their value stays and Sifter
   lets go.
 
+* **Trash.** A rule can send an item to Immich's trash (never a hard
+  delete). Only with ``rules.allow_trash`` on, a typed confirmation, and at
+  most ``rails.destructive_cap`` items per run. Favourites are never trashed.
+  Sifter trashes an item once: if you take it back out, it stays out. Undo
+  takes it out of the trash again.
+
 A live run needs a recent dry run of the same rules, and pauses before any
 write if more than ``large_change_ratio`` of assets would change.
 """
@@ -40,13 +46,19 @@ from ..jobs import (
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import registry
-from .model import FIELDS, Rules, desired, load_rules
+from .model import FIELDS, Rules, desired, has_trash, load_rules, wants_trash
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
 
 class DryRunRequired(SifterError):
     code = ErrorCode.DRY_RUN_REQUIRED
+
+
+class ConfirmRequired(SifterError):
+    """Rules that trash need the instance's name typed before a live run."""
+
+    code = ErrorCode.CONFIRM_REQUIRED
 
 
 def rules_version(path: Path) -> str:
@@ -60,6 +72,7 @@ def check_rules(r: Rules) -> dict[str, int]:
         "archive_rules": sum(1 for x in r.rules if x.then.archive is not None),
         "favorite_rules": sum(1 for x in r.rules if x.then.favorite is not None),
         "rating_rules": sum(1 for x in r.rules if x.then.rating is not None),
+        "trash_rules": sum(1 for x in r.rules if x.then.trash),
     }
 
 
@@ -111,6 +124,7 @@ def run_rules_job(
     rules_path: Path | None = None,
     job_id: int | None = None,
     confirm_large: bool = False,
+    confirm_trash: bool = False,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
@@ -122,6 +136,9 @@ def run_rules_job(
             raise SifterError(ErrorCode.MAPPING) from None
     version = rules_version(path) if path.exists() else "rules-inline"
     parent = cfg.sifter.parent_tag
+    trashing = has_trash(rules)
+    if live and trashing and not confirm_trash:
+        raise ConfirmRequired()
     with tx(conn):
         ensure_row(conn, instance)
     if job_id is None:
@@ -135,7 +152,21 @@ def run_rules_job(
             JobMode.LIVE if live else JobMode.DRY_RUN,
             instance=instance,
             rules_version=version,
+            params=({"trash": 1, "confirm_trash": 1} if live else {"trash": 1})
+            if trashing
+            else None,
         )
+    elif trashing:
+        # A job made by the API or worker: mark it, so writing it asks for the name.
+        with tx(conn):
+            row = conn.execute("SELECT params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            params = json.loads(row["params"] or "{}")
+            if not params.get("trash"):
+                params["trash"] = 1
+                conn.execute(
+                    "UPDATE jobs SET params = ? WHERE id = ?",
+                    (json.dumps(params, sort_keys=True), job_id),
+                )
 
     kwargs = {}
     if sleep is not None:
@@ -172,6 +203,22 @@ def run_rules_job(
                 out.add(p[len(parent) + 1 :])
         return out
 
+    def trashed_before(asset_id: str) -> bool:
+        """Sifter trashed it already (and no undo put it back): never again."""
+        row = conn.execute(
+            "SELECT 1 FROM ledger WHERE instance = ? AND asset_id = ? AND action = ?"
+            " AND undone_by IS NULL LIMIT 1",
+            (instance, asset_id, Action.ASSET_RETIRE.value),
+        ).fetchone()
+        return row is not None
+
+    def to_trash(asset_id: str, asset_type: str) -> bool:
+        return (
+            trashing
+            and wants_trash(rules, sifter_tags(asset_id), asset_type)
+            and not trashed_before(asset_id)
+        )
+
     def plan(asset_id: str, asset_type: str):  # noqa: ANN202
         titles, fields, conflicts = desired(rules, sifter_tags(asset_id), asset_type)
         have_albums = current_targets(
@@ -180,6 +227,8 @@ def run_rules_job(
         return titles, fields, conflicts, have_albums, _holds(conn, instance, asset_id)
 
     def changes(asset_id: str, asset_type: str) -> int:
+        if to_trash(asset_id, asset_type):
+            return 1
         titles, fields, _, have, holds = plan(asset_id, asset_type)
         cached = _albums_cached(conn, instance)
         want = {cached.get(t, "new:" + t) for t in titles}
@@ -196,6 +245,8 @@ def run_rules_job(
         )
         return [(r["asset_id"], r["type"]) for r in rows]
 
+    if live and trashing and not cfg.rules.allow_trash:
+        return job_id, runner.pause(PauseReason.TRASH_OFF)
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
     if live and fresh:
         try:
@@ -252,7 +303,39 @@ def run_rules_job(
         rep.add("albums_created")
         return aid
 
+    trashed = {"n": 0}
+
+    def trash(asset_id: str, batch: int) -> None:
+        """Into Immich's trash, once, never a favourite, within the per-run cap."""
+        a = client.asset(asset_id)
+        if a.isTrashed:
+            rep.add("already_in_trash")
+            return
+        if a.isFavorite:
+            rep.add("trash_skipped_favorite")
+            return
+        rep.add("assets_changed")
+        if not live:
+            rep.add("to_trash")
+            return
+        if trashed["n"] >= cfg.rails.destructive_cap:
+            raise RailTripped(PauseReason.DESTRUCTIVE_CAP)
+        budget.acquire()
+        with tx(conn):
+            client.trash([asset_id])
+            record(
+                conn,
+                job_id,
+                batch,
+                Change(instance, asset_id, Action.ASSET_RETIRE, "rule", before=False, after=True),
+            )
+        trashed["n"] += 1
+        rep.add("trashed")
+
     def work(asset_id: str, batch: int) -> None:
+        if to_trash(asset_id, kinds.get(asset_id, "image")):
+            trash(asset_id, batch)
+            return
         titles, fields, conflicts, have, holds = plan(asset_id, kinds.get(asset_id, "image"))
         rep.add("rule_conflicts", conflicts)
         n = changes(asset_id, kinds.get(asset_id, "image"))

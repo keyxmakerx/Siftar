@@ -110,6 +110,8 @@ class ApiConfig(_Strict):
 class RulesConfig(_Strict):
     # The operator's own rules file. Kept outside the repository.
     file: Path = Path("/etc/sifter/rules.toml")
+    # Rules may send items to Immich's trash only when this is on. Off by default.
+    allow_trash: bool = False
 
 
 class VideoConfig(_Strict):

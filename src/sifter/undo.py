@@ -1,6 +1,7 @@
 """Undo a live job: put back exactly what it changed, newest change first.
 
-Works for tag, rule and transfer jobs. Undoing a transfer moves Sifter's
+Works for tag, rule and transfer jobs. Items a rule or a move sent to the
+trash are taken back out first. Undoing a transfer moves Sifter's
 copies to the target's trash (Immich keeps them there for a while), and takes
 them out of the transfer's album first. A change is reversed only if nothing else
 has touched the same thing since: a later job's change to the same tag,

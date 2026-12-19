@@ -64,6 +64,7 @@ class AssetRef(_Lenient):
     type: str
     updatedAt: str | None = None  # noqa: N815 - Immich's field name
     isTrashed: bool = False  # noqa: N815
+    isFavorite: bool = False  # noqa: N815
     checksum: str | None = None  # base64 SHA-1 of the original file
 
     @property

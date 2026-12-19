@@ -60,15 +60,16 @@ class Then(_Strict):
     archive: bool | None = None
     favorite: bool | None = None
     rating: int | None = Field(None, ge=0, le=5)
+    # Into Immich's trash (never a hard delete). Needs rules.allow_trash and a
+    # typed confirmation; favourites are never trashed.
+    trash: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _not_empty(self) -> Then:
-        if (
-            self.album is None
-            and self.archive is None
-            and self.favorite is None
-            and (self.rating is None)
-        ):
+        others = (self.album, self.archive, self.favorite, self.rating)
+        if self.trash and any(v is not None for v in others):
+            raise ValueError("trash goes in a rule of its own")
+        if self.trash is None and all(v is None for v in others):
             raise ValueError("a rule needs an action")
         return self
 
@@ -91,6 +92,14 @@ def load_rules(path: Path) -> Rules:
 
 # The asset fields a rule can hold, and the Immich field each one sets.
 FIELDS = {"favorite": "isFavorite", "visibility": "visibility", "rating": "rating"}
+
+
+def has_trash(rules: Rules) -> bool:
+    return any(r.then.trash for r in rules.rules)
+
+
+def wants_trash(rules: Rules, tags: set[str], asset_type: str) -> bool:
+    return any(r.then.trash and r.when.matches(tags, asset_type) for r in rules.rules)
 
 
 def desired(

@@ -52,6 +52,7 @@ class ErrorCode(enum.StrEnum):
     DISK_FULL = "disk_full"
     CHECKSUM = "checksum"  # a copied file did not match its source
     TOO_LARGE = "too_large"
+    CONFIRM_REQUIRED = "confirm_required"  # a destructive write needs its typed confirmation
     DATABASE = "database"
     UNKNOWN = "unknown"
 

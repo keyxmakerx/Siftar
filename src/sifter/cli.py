@@ -236,6 +236,7 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
+    from .rules.job import ConfirmRequired as RulesConfirm
     from .rules.job import DryRunRequired as RulesDryRun
     from .rules.job import check_rules, run_rules_job
     from .rules.model import load_rules
@@ -260,9 +261,13 @@ def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
                 rules_path=args.file,
                 job_id=args.resume,
                 confirm_large=getattr(args, "confirm_large", False),
+                confirm_trash=getattr(args, "confirm_trash", None) == inst.name,
             )
         except RulesDryRun:
             _out({"error": "dry_run_required"})
+            return 2
+        except RulesConfirm:
+            _out({"error": "confirm_trash"})
             return 2
     return _job_out(job_id, result)
 
@@ -461,6 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("--resume", type=int, default=None, help="job id to resume")
     ra.add_argument(
         "--confirm-large", action="store_true", help="go ahead although many assets change"
+    )
+    ra.add_argument(
+        "--confirm-trash",
+        metavar="INSTANCE",
+        default=None,
+        help="type the instance's name to let trash rules run",
     )
     ru = rsub.add_parser("undo", help="reverse a rules job (dry run unless --live)")
     ru.add_argument("job", type=int)

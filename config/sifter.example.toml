@@ -74,6 +74,7 @@ max_duration_s = 14400
 
 [rules]
 file = "/etc/sifter/rules.toml"         # your own rules (see rules.example.toml)
+allow_trash = false                     # let rules send items to Immich's trash
 
 [transfer]
 max_file_bytes = 21474836480            # 20 GB; bigger files are left out and counted

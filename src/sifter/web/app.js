@@ -124,6 +124,7 @@
     target_space: "The target server is nearly full",
     parked_items: "Items set aside after retries",
     destructive_cap: "Reached the limit for removals in one run",
+    trash_off: "Trash rules are turned off in Sifter's settings",
   };
   const reasonName = (r) => REASONS[r] || words(r);
 
@@ -171,7 +172,11 @@
     moved: "Originals moved to the trash",
     kept_on_source_motion: "Live photo parts kept on the source",
     kept_on_source_unchecked: "Kept on the source: copy didn't check out",
-    originals_restored: "Originals taken out of the trash",
+    originals_restored: "Taken out of the trash",
+    to_trash: "Items to move to the trash",
+    trashed: "Moved to the trash",
+    trash_skipped_favorite: "Favourites kept out of the trash",
+    already_in_trash: "Already in the trash",
   };
   const countName = (k) => COUNTS[k] || words(k);
 
@@ -185,7 +190,7 @@
     "asset.update": "details changed",
     "asset.upload": "copies made",
     "asset.trash": "moved to the trash",
-    "asset.retire": "originals moved to the source's trash",
+    "asset.retire": "moved to the trash",
     "asset.restore": "taken out of the trash",
   };
 
@@ -593,7 +598,7 @@
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
-  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved"];
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed"];
 
   function jobCard(j, onChange) {
     const slot = h("div");
@@ -826,17 +831,25 @@
 
     const tripped = p.checks.find((x) => x.state === "tripped");
     if (!isUndo && j.mode === "dry_run") {
+      const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = j.kind === "reorganize" ? !c.assets_changed
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
           : !(c.tags_added || c.tags_removed);
-      const reason = tripped ? "A safety check stopped this dry run."
+      const reason = trashOff ? "Trash rules are turned off in Sifter's settings."
+        : tripped ? "A safety check stopped this dry run."
         : j.state !== "done" ? "The dry run didn't finish."
           : S.status.paused ? "Sifter is paused."
             : nothing ? "There is nothing to change." : null;
       why = j.state === "done" ? reason : null;
       const w = btn("Write for real", { disabled: !p.can_write || !!reason, title: reason || undefined });
       w.addEventListener("click", () => act(w, slot, async () => {
-        const yes = await confirmDialog(j.move ? {
+        const yes = await confirmDialog(j.trash ? {
+          title: `Apply these rules to ${j.instance}?`,
+          body: [writeSentence(j), "Items go to Immich's trash, never deleted outright, and favourites are never touched. Immich empties its trash after a while, so undo soon if you change your mind."],
+          ok: "Apply for real",
+          danger: true,
+          typeToConfirm: j.instance,
+        } : j.move ? {
           title: `Move these to ${j.instance}?`,
           body: [writeSentence(j), `Each original goes to the trash on ${j.source} only after its copy on ${j.instance} checks out. Immich empties its trash after a while, so undo soon if you change your mind.`],
           ok: "Move for real",
@@ -848,7 +861,7 @@
           ok: "Write for real",
         });
         if (!yes) return;
-        await api(`jobs/${jid}/write`, j.move ? { confirm_target: j.instance } : {});
+        await api(`jobs/${jid}/write`, j.move || j.trash ? { confirm_target: j.instance } : {});
         location.hash = "#/jobs";
       }));
       actions.push(w);
@@ -860,7 +873,9 @@
       u.addEventListener("click", () => act(u, slot, async () => {
         const yes = await confirmDialog({
           title: `Undo job #${target}?`,
-          body: [c.originals_restored
+          body: [c.originals_restored && !c.copies_trashed
+            ? `Sifter takes ${num(c.originals_restored)} items out of the trash on ${j.instance} and puts back ${num((c.album_adds || 0) + (c.album_removes || 0))} album changes and ${num(c.fields_set || 0)} details.`
+            : c.originals_restored
             ? `Sifter takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies to the trash on ${j.instance}.`
             : c.copies_trashed
             ? `Sifter moves ${num(c.copies_trashed)} copies to the trash on ${j.instance}. Nothing on the source changes.`
@@ -878,7 +893,9 @@
     const out = [head(title, ...actions)];
     if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
-      out.push(h("p.say", c.originals_restored
+      out.push(h("p.say", c.originals_restored && !c.copies_trashed
+        ? `If you undo job #${j.target}, Sifter takes ${num(c.originals_restored)} items out of the trash on ${j.instance}, as long as Immich still has them there, and puts back the other changes it made.`
+        : c.originals_restored
         ? `If you undo job #${j.target}, Sifter first takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies it made to the trash on ${j.instance}.`
         : c.copies_trashed
         ? `If you undo job #${j.target}, Sifter moves ${num(c.copies_trashed)} copies it made to the trash on ${j.instance}. Immich keeps them there for a while, so they can still be restored. Items that were already there are left alone.`
@@ -896,7 +913,8 @@
       if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
       else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
     } else if (j.kind === "reorganize") {
-      out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds), stat("Details to set", c.fields_set)));
+      out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds),
+        j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash) : stat("Details to set", c.fields_set)));
     }
 
     const checks = card("Safety checks");
@@ -930,7 +948,8 @@
       return `If you write this, Sifter copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
     }
     if (j.kind === "reorganize") {
-      return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.`;
+      const bin = j.trash ? ` ${items(c.to_trash)} ${c.to_trash === 1 ? "goes" : "go"} to the trash${c.trash_skipped_favorite ? `, and ${c.trash_skipped_favorite === 1 ? "1 favourite stays where it is" : `${num(c.trash_skipped_favorite)} favourites stay where they are`}` : ""}.` : "";
+      return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}`;
     }
     return `If you write this, Sifter adds ${num(c.tags_added)} tags to ${num(c.assets_changed)} items on ${j.instance} and removes ${num(c.tags_removed)}.`;
   }
@@ -949,10 +968,16 @@
         return checkLine(x.state, "Failed items left out", `${num(x.value)} items couldn't be read and are left out. They are tried again later.`);
       case "copy_only":
         return checkLine("ok", "Copy only", "Nothing on the source server is changed or deleted. Each copy is checked against the original, byte for byte.");
+      case "trash_gate":
+        return checkLine(x.state === "tripped" ? "tripped" : "ok", "Trash rules switched on", x.state === "tripped"
+          ? `${num(x.value)} items would go to the trash, but trash rules are off. Turn on allow_trash in the rules part of Sifter's settings to use them.`
+          : `${num(x.value)} items go to Immich's trash, never deleted outright. You type the server's name before it runs.`);
+      case "favorites_kept":
+        return checkLine("ok", "Favourites are never trashed", `Favourites that match a trash rule stay where they are: ${num(x.value)}.`);
       case "move_gate":
         return checkLine("ok", "Copy checked before removal", `An original goes to the trash on the source only after its copy checks out, byte for byte. ${num(x.value)} originals in all. Nothing is deleted outright.`);
       case "destructive_cap":
-        return checkLine("ok", "Limit on removals", `Pauses after ${num(x.threshold)} originals in one run, so you can look before it goes on.`);
+        return checkLine("ok", "Limit on removals", `Pauses after ${num(x.threshold)} removals in one run, so you can look before it goes on.`);
       case "target_space":
         return checkLine(x.state, "Space on the target", x.state === "tripped"
           ? `Only ${gb(x.value)} free, not enough for this copy plus the safety margin.`
@@ -1063,9 +1088,15 @@
       if (t.archive !== undefined) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
       if (t.favorite !== undefined) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
       if (t.rating !== undefined) add(then, [pill(`Rating ${t.rating}`, "p")]);
+      if (t.trash) add(then, [pill(r.allow_trash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
       out.push(h("section.card.job.one", h("h3", h("span.pill", `${i + 1}`), x.title), cond, then));
     }
     out.push(h("p.note", "Rules live in your rules file. Change them there and press Dry run to see the effect. Editing rules on this page comes in a later version."));
+    if (r.rules.some((x) => x.then.trash)) {
+      out.push(h("p.note", r.allow_trash
+        ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."
+        : "Trash rules are off, so a rule that moves items to the trash only counts them. Turn on allow_trash in the rules part of Sifter's settings to use them."));
+    }
     return out;
   };
 

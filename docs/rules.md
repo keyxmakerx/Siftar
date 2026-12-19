@@ -14,7 +14,7 @@ then = { album = "Beach", favorite = true }
 
 `when` takes `all`, `any` and `none` (tag paths without the parent tag) and
 an optional `type` (`image` or `video`). `then` takes `album`, `archive`,
-`favorite` and `rating` (0 to 5). Rules run in order. When two rules set the
+`favorite`, `rating` (0 to 5) and `trash` (see below). Rules run in order. When two rules set the
 same field differently, the first wins and the conflict is counted.
 
 ## Dry run first, always
@@ -42,8 +42,46 @@ for tagging.
   comes back, but only if the field still has the value Sifter set. If you
   changed it yourself, your choice stays and Sifter lets go of it.
 
-Trash, the locked folder and stacks are not part of rules yet. They will
-come with their own extra confirmation.
+## Trash
+
+A rule can send items to Immich's trash:
+
+```toml
+[[rules]]
+title = "Blurry shots to the trash"
+when = { any = ["Quality/Blurry"] }
+then = { trash = true }
+```
+
+Because this removes items from the timeline, it has more gates than the
+other actions:
+
+- It is **off** until you set `allow_trash = true` under `[rules]` in
+  `sifter.toml`. Until then a dry run counts what would go, and a live run
+  pauses before touching anything.
+- A trash rule stands alone: it can't also add to an album or set fields.
+- Writing it needs the server's name typed: on the web page, or
+  `sifter rules apply --instance main --confirm-trash main`.
+- Items go to Immich's trash, never deleted outright. Immich empties its
+  trash after a while (30 days by default).
+- Favourites are never trashed; they are counted instead.
+- A run pauses after `rails.destructive_cap` items, so you can look before
+  it goes on.
+- Sifter trashes an item once. If you take it back out of the trash
+  yourself, later runs leave it alone.
+- Undo takes the items back out of the trash.
+
+The API key needs `asset.delete` (which also covers taking items back out
+of the trash), besides the permissions rules already use.
+
+## Locked folder and stacks
+
+Sifter can't move items into Immich's locked folder: Immich only allows
+that after you enter your PIN in the app, and an API key can't do it. That
+is a good thing, so it stays that way. Sifter never reads locked items
+either.
+
+Stacks are not part of rules yet.
 
 ## Undo
 
