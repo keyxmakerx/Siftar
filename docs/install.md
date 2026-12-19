@@ -28,10 +28,10 @@ mkdir siftar && cd siftar
 base=https://raw.githubusercontent.com/keyxmakerx/Siftar/main
 curl -fsSLO "$base/compose.yaml"
 curl -fsSLO "$base/compose.gpu.yaml"
-mkdir -p config data models secrets
+mkdir -p config rules data models/requests secrets
 curl -fsSL "$base/config/siftar.example.toml"  -o config/siftar.toml
 curl -fsSL "$base/config/mapping.example.toml" -o config/mapping.toml
-curl -fsSL "$base/config/rules.example.toml"   -o config/rules.toml
+curl -fsSL "$base/config/rules.example.toml"   -o rules/rules.toml
 ```
 
 You now have:
@@ -40,9 +40,9 @@ You now have:
 |---|---|---|
 | `config/siftar.toml` | `/etc/siftar/siftar.toml` | Main settings: Immich servers, safety limits |
 | `config/mapping.toml` | `/etc/siftar/mapping.toml` | Your mapping from model labels to tags |
-| `config/rules.toml` | `/etc/siftar/rules.toml` | Your rules: albums, archive, favourite, rating, stacks |
+| `rules/rules.toml` | `/etc/siftar/rules/rules.toml` | Your rules: albums, archive, favourite, rating, stacks. The web page's Rules screen saves here |
 | `secrets/` | `/run/secrets/siftar` | One file per key: the web page's admin key and each Immich API key |
-| `data/` | `/data` | Siftar's database, its backups and the `PAUSE` file |
+| `data/` | `/data` | Siftar's database, its backups, earlier copies of your rules file, and the `PAUSE` file |
 | `models/` | `/models` | Model files, checked by their fingerprints |
 
 The mapping and rules files are yours. Keep them outside any git repository;
@@ -53,8 +53,8 @@ the `.gitignore` in Siftar's own repository leaves them out for you.
 | Service | Does | Can reach |
 |---|---|---|
 | `siftar` | The worker: runs the jobs you start on the web page | Immich only, on the `siftar_internal` network, which has no route to the internet |
-| `web` | The web page and control API on port 8780 | Nothing: it reads Siftar's database only and never talks to Immich |
-| `fetcher` | Downloads model files, only when you run it | Hugging Face only; it has no database, no keys and no library access |
+| `web` | The web page and control API on port 8780. Besides Siftar's database, it writes only to `rules/` and `models/requests/` | Nothing: it never talks to Immich |
+| `fetcher` | Downloads model files, and once a day looks for newer versions of your models (it never switches one on by itself) | Hugging Face only; it has no database, no keys and no library access |
 
 All three run as user `1000` with a read-only file system, no Linux
 capabilities and memory limits. The worker is held to 4 CPU cores and a low
@@ -83,7 +83,7 @@ printf '%s' 'paste-the-key-here' > secrets/main.key
 Finally hand the folders to user `1000`:
 
 ```sh
-sudo chown -R 1000:1000 data models secrets
+sudo chown -R 1000:1000 rules data models secrets
 ```
 
 ### Which permissions each feature needs
@@ -182,6 +182,10 @@ docker compose run --rm siftar models sync
 docker compose run --rm siftar models test my-tagger@1.0.0
 docker compose run --rm siftar models activate my-tagger@1.0.0
 ```
+
+From then on the fetcher looks for newer versions once a day. A new version
+is downloaded and tested, then waits on the **Models** page until you switch
+it on; see [models.md](models.md#updates).
 
 Then list the model's labels you want in `config/mapping.toml`, each with the
 tag it should become (see [tagging.md](tagging.md)), and check the file:

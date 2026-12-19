@@ -39,6 +39,12 @@ earlier private versions.
 - **Control API and web page:** an Immich-style page in light and dark that
   shows counts only, starts dry runs, writes for real, undoes jobs and pauses
   everything.
+- **Rules editor:** add, change, reorder, switch off and delete rules on the
+  web page. Each save is checked, keeps a backup of the old file, goes straight
+  into a dry run, and can be undone.
+- **Model updates:** the fetcher looks for newer versions of your models once
+  a day, downloads and tests them against the current version, and asks on the
+  Models page before switching. Switching back is instant.
 - **Packaging:** CPU, Vulkan and ROCm images published to the GitHub
   Container Registry on each release, an example `compose.yaml`, and an
   [install guide](docs/install.md).

@@ -13,6 +13,10 @@
 # files from Hugging Face into ./models and has no database, no Immich key and
 # no library access. Every other service mounts ./models read-only, except
 # that the web page may leave a "check now" note in ./models/requests.
+#
+# Your rules live in ./rules/rules.toml. The web page can write to that folder
+# (the Rules page saves there, keeping a backup of the old file in ./data);
+# the worker only reads it.
 
 name: siftar
 
@@ -34,7 +38,7 @@ services:
       - ./data:/data
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro   # your own mapping
-      - ./config/rules.toml:/etc/siftar/rules.toml:ro       # your own rules
+      - ./rules:/etc/siftar/rules:ro                        # your own rules
       - ./secrets:/run/secrets/siftar:ro
       - ./models:/models:ro
     networks: [siftar_internal]
@@ -56,7 +60,7 @@ services:
     volumes:
       - ./data:/data
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
-      - ./config/rules.toml:/etc/siftar/rules.toml:ro
+      - ./rules:/etc/siftar/rules           # writable: the Rules page saves here
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
       - ./secrets:/run/secrets/siftar:ro
       - ./models/requests:/models/requests   # "Check for updates" leaves a note here
