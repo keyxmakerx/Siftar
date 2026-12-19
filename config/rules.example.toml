@@ -1,5 +1,5 @@
 # Example rules. Copy to the path set in [rules] file (by default
-# /etc/siftar/rules.toml), keep it outside the repository, and edit it.
+# /etc/siftar/rules/rules.toml), keep it outside the repository, and edit it.
 #
 # Rules look only at Siftar's own tags, written without the parent tag
 # ("Scene/Beach" means "Siftar/Scene/Beach"). They run in order; if two

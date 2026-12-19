@@ -1,0 +1,24 @@
+name: Feature request
+description: An idea for something Siftar could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe your idea in general terms. Leave photos, file names
+        and tag values from your library out of the issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The task you have in mind, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Siftar help?
+  - type: textarea
+    id: else
+    attributes:
+      label: Anything else

@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to Siftar are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Each release's section becomes its
+notes on the GitHub releases page.
+
+## [Unreleased]
+
+First public version: a fresh rebuild, with no code or data carried over from
+earlier private versions.
+
+### Added
+
+- **Foundations:** content-free logging through `siftar.safelog` (the test
+  suite fails if a canary string reaches a log line), failure classes, a
+  circuit breaker, write limits, a kill switch, and a ledger that records every
+  change with its inverse.
+- **Models:** manifests that pin each model to one Hugging Face commit and
+  every file to its SHA-256, a verified store, and a fetcher that is the only
+  part of Siftar allowed online. Pickle-based weights are refused.
+- **Hardware:** a probe, CPU, Vulkan and ROCm sessions, and a speed test that
+  keeps a GPU only when it matches the CPU's results. CPU is always the
+  fallback.
+- **Tagging:** an operator-owned label-to-tag mapping, a minor-safety filter
+  that can't be turned off, dry runs, capped writes under one parent tag, and
+  undo.
+- **Scoring:** previews kept in memory only, image tagger models, and a model
+  self-test on generated pictures.
+- **Videos:** a few frames read with ffmpeg, a label kept only when two frames
+  agree, and size and length limits.
+- **Rules:** Siftar-owned albums, archive, favourite, star rating and stacks
+  of bursts, with holds and undo. A trash action stays off unless
+  `rules.allow_trash` is set, needs the target's name typed, never touches
+  favourites and can be undone.
+- **Transfers:** copy an album (picked by its link) or tagged items to another
+  Immich server, checking every byte; a move mode sends originals to the
+  source's trash only after a checked copy, and undo restores them.
+- **Control API and web page:** an Immich-style page in light and dark that
+  shows counts only, starts dry runs, writes for real, undoes jobs and pauses
+  everything.
+- **Rules editor:** add, change, reorder, switch off and delete rules on the
+  web page. Each save is checked, keeps a backup of the old file, goes straight
+  into a dry run, and can be undone.
+- **Model updates:** the fetcher looks for newer versions of your models once
+  a day, downloads and tests them against the current version, and asks on the
+  Models page before switching. Switching back is instant.
+- **Packaging:** CPU, Vulkan and ROCm images published to the GitHub
+  Container Registry on each release, an example `compose.yaml`, and an
+  [install guide](docs/install.md).
+
+[Unreleased]: https://github.com/keyxmakerx/Siftar/commits/main

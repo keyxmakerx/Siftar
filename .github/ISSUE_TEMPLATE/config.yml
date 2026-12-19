@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/keyxmakerx/Siftar/security/advisories/new
+    about: Please report security problems privately, not in a public issue.
+  - name: Install guide
+    url: https://github.com/keyxmakerx/Siftar/blob/main/docs/install.md
+    about: Setup steps, API key permissions and the first run.

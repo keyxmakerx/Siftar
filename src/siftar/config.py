@@ -114,7 +114,7 @@ class ApiConfig(_Strict):
 
 class RulesConfig(_Strict):
     # The operator's own rules file. Kept outside the repository.
-    file: Path = Path("/etc/siftar/rules.toml")
+    file: Path = Path("/etc/siftar/rules/rules.toml")
     # Rules may send items to Immich's trash only when this is on. Off by default.
     allow_trash: bool = False
 

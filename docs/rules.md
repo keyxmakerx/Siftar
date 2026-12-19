@@ -41,7 +41,8 @@ real, undo that job in History as well.
 
 The page writes the file in its own plain layout, so comments in a
 hand-written file are not kept (the backup still has them). The rules file
-and its folder must be writable by Siftar for this to work. A new or
+and its folder must be writable by Siftar for this to work; the example
+`compose.yaml` mounts the `rules` folder writable for the web page only. A new or
 changed trash rule can't be saved while `allow_trash` is off.
 
 ## Dry run first, always

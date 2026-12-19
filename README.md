@@ -6,7 +6,9 @@ your own machine, and it can move assets between Immich instances. Nothing
 leaves your server, every change can be undone, and nobody, human or AI, has to
 look through the library to organise it.
 
-> **Status:** early development (v2 rebuild). Not ready for real libraries yet.
+> **Status:** early development. Try it on a test library first.
+
+![Siftar's overview page](docs/img/overview-light.webp)
 
 ## What it does
 
@@ -19,6 +21,41 @@ look through the library to organise it.
 
 It is not a gallery or viewer, and it never edits your originals or touches
 Immich's database directly. It uses the public Immich API only.
+
+## Install
+
+Siftar runs with Docker Compose next to your Immich server:
+
+```sh
+mkdir siftar && cd siftar
+curl -fsSLO https://raw.githubusercontent.com/keyxmakerx/Siftar/main/compose.yaml
+# make config/, secrets/, data/ and models/ as the install guide shows, then:
+docker compose up -d
+```
+
+The [install guide](docs/install.md) walks through every step: the config
+files, the Immich API key and which permissions each feature needs, joining
+Immich's network, adding a model, the first dry run and the kill switch.
+
+Images are published to the GitHub Container Registry for each release:
+
+| Image | Runs on |
+|---|---|
+| `ghcr.io/keyxmakerx/siftar:latest` | CPU (the default) |
+| `ghcr.io/keyxmakerx/siftar:vulkan` | Most GPUs, through Vulkan |
+| `ghcr.io/keyxmakerx/siftar:rocm` | AMD GPUs, through ROCm (large, experimental) |
+
+## The web page
+
+Siftar has its own web page, laid out like Immich's, in light and dark. It
+shows counts, states and job numbers only, never photos, file names or which
+item got which tag. From it you set and change your rules, start dry runs, write for real, copy
+albums to another server, switch to newer model versions, undo jobs and pause
+everything.
+
+| Light | Dark |
+|---|---|
+| ![Rules page, light theme](docs/img/rules-light.webp) | ![Overview page, dark theme](docs/img/overview-dark.webp) |
 
 ## Principles
 
@@ -38,26 +75,41 @@ Immich's database directly. It uses the public Immich API only.
 
 Siftar runs on a CPU by default. GPU acceleration is optional and checked
 against CPU results before use. AMD integrated graphics (for example the
-Radeon 780M) are a first-class target, through Vulkan or ROCm.
+Radeon 780M) are a first-class target, through Vulkan or ROCm. See
+[docs/hardware.md](docs/hardware.md).
 
-## Quick start (development)
+## Documentation
+
+| Guide | Covers |
+|---|---|
+| [Install](docs/install.md) | Docker Compose setup, keys and permissions, first run |
+| [Web page](docs/web.md) | What each screen shows and does |
+| [Tagging](docs/tagging.md) | The mapping file, the safety filter, dry runs and undo |
+| [Rules](docs/rules.md) | Albums, archive, favourite, rating, stacks and trash |
+| [Transfers](docs/transfers.md) | Copying or moving items to another Immich server |
+| [Models](docs/models.md) | Manifests, fetching, self-tests and updates |
+| [Hardware](docs/hardware.md) | CPU, Vulkan and ROCm, and the speed test |
+| [Privacy](docs/privacy.md) | What Siftar records and what it never does |
+| [Architecture](docs/architecture.md) | How the parts fit together |
+| [API](docs/api.md) | The control API behind the web page |
+| [Releasing](docs/releasing.md) | Cutting a release (for maintainers) |
+
+## Development
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
-pytest
+ruff check . && ruff format --check .
+SIFTAR_LOG_STRICT=1 pytest
 siftar --config config/siftar.example.toml check-config
 ```
-
-See [docs/architecture.md](docs/architecture.md), [docs/models.md](docs/models.md),
-[docs/hardware.md](docs/hardware.md), [docs/tagging.md](docs/tagging.md), [docs/web.md](docs/web.md),
-[docs/transfers.md](docs/transfers.md) and
-[docs/privacy.md](docs/privacy.md).
 
 ## Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md). In short: tests and examples use
-public, safe-for-work images only, and no change may log content.
+public, safe-for-work images only, and no change may log content. Report
+security problems privately, as [SECURITY.md](SECURITY.md) describes. Changes
+are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

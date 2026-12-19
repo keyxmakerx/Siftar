@@ -75,7 +75,7 @@ max_duration_s = 14400
 # tmp_dir = "/tmp"                      # where a video waits while frames are read
 
 [rules]
-file = "/etc/siftar/rules.toml"         # your own rules (see rules.example.toml)
+file = "/etc/siftar/rules/rules.toml"   # your own rules (see rules.example.toml)
 allow_trash = false                     # let rules send items to Immich's trash
 
 [transfer]
