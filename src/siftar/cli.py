@@ -196,10 +196,31 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
                 results[m.key] = "ok" if rep.ok else "refused"
         _out({"fetched": results})
         return 0 if all(v != "refused" for v in results.values()) else 2
+    if sub in ("check", "watch"):
+        # Network: run in the fetcher role. Never opens the database.
+        from .models.update import check_for_updates, watch
+
+        if sub == "watch":
+            watch(cfg, lambda: Fetcher(store))
+            return 0
+        with Fetcher(store) as f:
+            rep = check_for_updates(f)
+        _out(
+            {
+                "followed": rep.followed,
+                "found": rep.found,
+                "fetched": rep.fetched,
+                "failed": rep.failed,
+                "skipped": rep.skipped,
+            }
+        )
+        return 0 if not rep.failed else 2
     conn = _open(cfg)
     if sub == "sync":
         _out(mstore.sync_receipts(conn, store))
         return 0
+    if sub in ("tend", "updates", "switch", "undo-switch", "keep"):
+        return _models_update(cfg, conn, args)
     if sub == "list":
         rows = {
             f"{r['name']}@{r['version']}": r["status"]
@@ -232,6 +253,33 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         _out({"active": mstore.rollback(conn, name)})
         return 0
     _out({sub: f"{name}@{version}"})
+    return 0
+
+
+def _models_update(cfg: Config, conn, args: argparse.Namespace) -> int:  # noqa: ANN001
+    from .models import switch as msw
+
+    sub = args.models_command
+    try:
+        if sub == "tend":
+            _out(msw.tend(conn, cfg))
+        elif sub == "updates":
+            _out(msw.overview(conn, cfg))
+        elif sub == "switch":
+            name, version = _split_key(args.key)
+            if not args.live:
+                jid, p = msw.plan_switch(conn, cfg, name, version, actor="cli")
+                _out({"job": jid, "mode": "dry_run", "preview": p})
+            else:
+                _out({"job": msw.switch(conn, cfg, name, version, actor="cli"), "mode": "live"})
+        elif sub == "undo-switch":
+            _out(msw.undo_switch(conn, cfg, args.job, live=args.live, actor="cli"))
+        else:
+            name, version = _split_key(args.key)
+            _out(msw.keep_current(conn, cfg, name, version, undo=args.undo, actor="cli"))
+    except msw.SwitchRefused as exc:
+        _out({"refused": exc.why.value})
+        return 2
     return 0
 
 
@@ -446,6 +494,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mr = msub.add_parser("rollback", help="switch back to the previous version")
     mr.add_argument("key", help="model name")
+    msub.add_parser("check", help="look for and fetch new versions of followed models (network)")
+    msub.add_parser("watch", help="the fetcher's loop: check on schedule and when asked")
+    msub.add_parser("tend", help="record, test and compare new versions (no network)")
+    msub.add_parser("updates", help="new versions ready to switch on, as counts")
+    mw = msub.add_parser("switch", help="switch to a ready version (dry run unless --live)")
+    mw.add_argument("key", help="name@version")
+    mw.add_argument("--live", action="store_true", help="switch for real (needs a dry run)")
+    mu = msub.add_parser("undo-switch", help="switch back (dry run unless --live)")
+    mu.add_argument("job", type=int, help="the switch's job id")
+    mu.add_argument("--live", action="store_true")
+    mk = msub.add_parser("keep", help="keep the current version and set a new one aside")
+    mk.add_argument("key", help="name@version")
+    mk.add_argument("--undo", action="store_true", help="bring it back to be tested again")
     sa = sub.add_parser("accel", help="hardware probe and speed test")
     asub = sa.add_subparsers(dest="accel_command", required=True)
     asub.add_parser("probe", help="what this machine can run (no model loaded)")

@@ -11,7 +11,8 @@
 #
 # Only the "fetcher" service can reach the internet. It downloads pinned model
 # files from Hugging Face into ./models and has no database, no Immich key and
-# no library access. Every other service mounts ./models read-only.
+# no library access. Every other service mounts ./models read-only, except
+# that the web page may leave a "check now" note in ./models/requests.
 
 name: siftar
 
@@ -58,14 +59,18 @@ services:
       - ./config/rules.toml:/etc/siftar/rules.toml:ro
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
       - ./secrets:/run/secrets/siftar:ro
+      - ./models/requests:/models/requests   # "Check for updates" leaves a note here
     networks: [siftar_web]
     restart: unless-stopped
 
+  # Looks for new versions of followed models once a day (and when you press
+  # "Check for updates" on the web page), downloads and verifies them. It never
+  # switches a model on: the worker tests new versions and you decide.
+  # First download of a model: docker compose run --rm fetcher models fetch
   fetcher:
     image: ghcr.io/keyxmakerx/siftar:latest
-    # Run on demand: docker compose run --rm fetcher models fetch
-    command: ["models", "fetch"]
-    profiles: ["fetch"]
+    command: ["models", "watch"]
+    restart: unless-stopped
     user: "1000:1000"
     read_only: true
     cap_drop: [ALL]

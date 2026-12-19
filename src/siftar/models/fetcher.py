@@ -16,6 +16,7 @@ import enum
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,7 @@ HF_BASE = "https://huggingface.co"
 ALLOWED_HOST_SUFFIXES: tuple[str, ...] = ("huggingface.co", "hf.co")
 MAX_REDIRECTS = 5
 USER_AGENT = f"siftar-fetcher/{__version__}"
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 class FetchError(SiftarError):
@@ -170,6 +172,22 @@ class Fetcher:
             for i in items
             if isinstance(i, dict) and i.get("type") == "file" and "path" in i
         }
+
+    # -- head: the newest commit on a followed branch ---------------------
+
+    def head(self, m: Manifest) -> str:
+        """The commit a manifest's followed branch points at now (one small request)."""
+        if m.source.track is None:
+            raise Refused(Refusal.LISTING)
+        branch = quote(m.source.track, safe="")
+        resp = self._get(f"{self.base}/api/models/{m.source.repo}/revision/{branch}", stream=False)
+        try:
+            sha = resp.json().get("sha")
+        except (ValueError, AttributeError):
+            raise FetchError(ErrorCode.BAD_RESPONSE) from None
+        if not isinstance(sha, str) or not _COMMIT.fullmatch(sha):
+            raise FetchError(ErrorCode.BAD_RESPONSE)
+        return sha
 
     # -- lock: fill in hashes and sizes from the pinned commit ---------------
 

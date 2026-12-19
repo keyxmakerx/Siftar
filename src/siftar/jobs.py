@@ -33,6 +33,7 @@ class JobKind(enum.StrEnum):
     TRANSFER = "transfer"
     UNDO = "undo"
     SCORE = "score"
+    MODEL_SWITCH = "model_switch"  # switch a model's version (database only)
 
 
 class JobMode(enum.StrEnum):

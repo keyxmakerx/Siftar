@@ -16,6 +16,7 @@ Example::
     [source]
     repo = "example-org/example-tagger"
     revision = "0123456789abcdef0123456789abcdef01234567"
+    track = "main"      # optional: look for newer commits on this branch
 
     [[files]]
     path = "model.onnx"
@@ -52,6 +53,10 @@ ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}$")]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
+# A branch to follow for updates. No "..", no leading slash or dot.
+Branch = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}(/[A-Za-z0-9_-]{1,32}){0,2}$")
+]
 HfRepo = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"),
@@ -113,6 +118,8 @@ class Source(_Strict):
     kind: str = Field("hf", pattern=r"^hf$")
     repo: HfRepo
     revision: Commit
+    # Follow this branch for new versions (see models/update.py). None: pinned for good.
+    track: Branch | None = None
 
 
 class ModelFile(_Strict):
@@ -283,6 +290,8 @@ def dump_manifest(m: Manifest) -> str:
         f"repo = {q(m.source.repo)}",
         f"revision = {q(m.source.revision)}",
     ]
+    if m.source.track is not None:
+        out.append(f"track = {q(m.source.track)}")
     for f in m.files:
         out += ["", "[[files]]", f"path = {q(f.path)}", f"role = {q(f.role.value)}"]
         if f.sha256:

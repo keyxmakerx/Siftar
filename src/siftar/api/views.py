@@ -203,7 +203,7 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
     return {"page": page, "batches": items[page * PAGE : (page + 1) * PAGE]}
 
 
-def models(conn: sqlite3.Connection) -> dict[str, Any]:
+def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     rows = conn.execute(
         "SELECT name, version, status, test_result, updated_at FROM models ORDER BY name, version"
     )
@@ -218,7 +218,9 @@ def models(conn: sqlite3.Connection) -> dict[str, Any]:
                 "backend": kv_get(conn, f"accel.pick.{r['name']}"),
             }
         )
-    return {"models": out}
+    from ..models.switch import overview
+
+    return {"models": out, "updates": overview(conn, cfg)}
 
 
 def rules(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
