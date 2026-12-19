@@ -72,4 +72,6 @@ probe is treated as a bad asset, not an outage.
 | `scoring.selftest` | A model's self-test before it can be switched on |
 | `rules.model`, `rules.job` | The operator's rules, and applying them (albums, fields, holds) |
 | `undo` | Undo for tag and rules jobs |
+| `api.app`, `api.views` | Control API for the web page (counts and ids only) |
+| `worker` | Runs jobs the API queued |
 | `testing.mock_immich` | In-memory Immich with fault injection and a privacy canary |

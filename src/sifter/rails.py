@@ -29,6 +29,7 @@ class PauseReason(enum.StrEnum):
     OPERATOR = "operator"
     SIFTER_FAULT = "sifter_fault"
     CONFIRM_LARGE = "confirm_large"
+    RULES_CHANGED = "rules_changed"  # the mapping or rules changed since the dry run
 
 
 class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error

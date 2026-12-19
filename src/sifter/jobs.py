@@ -74,12 +74,13 @@ def create_job(
     instance: str | None = None,
     caps: dict[str, int | float] | None = None,
     rules_version: str | None = None,
+    params: dict[str, str | int] | None = None,
 ) -> int:
     now = utcnow()
     with tx(conn):
         cur = conn.execute(
-            "INSERT INTO jobs(kind, instance, mode, state, rules_version, caps, created_at,"
-            " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO jobs(kind, instance, mode, state, rules_version, caps, params,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind.value,
                 instance,
@@ -87,6 +88,7 @@ def create_job(
                 JobState.PENDING.value,
                 rules_version,
                 json.dumps(caps or {}),
+                json.dumps(params or {}, sort_keys=True),
                 now,
                 now,
             ),

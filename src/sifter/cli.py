@@ -267,6 +267,33 @@ def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
     return _job_out(job_id, result)
 
 
+def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .api.app import create_app
+
+    _open(cfg).close()
+    uvicorn.run(
+        create_app(cfg),
+        host=args.host or cfg.api.host,
+        port=args.port or cfg.api.port,
+        log_config=None,
+        access_log=False,
+    )
+    return 0
+
+
+def cmd_worker(cfg: Config, args: argparse.Namespace) -> int:
+    from .worker import loop, run_one
+
+    conn = _open(cfg)
+    if args.once:
+        _out({"ran": run_one(conn, cfg)})
+        return 0
+    loop(conn, cfg)
+    return 0
+
+
 def cmd_score(cfg: Config, args: argparse.Namespace) -> int:
     from .scoring.job import run_score_job
 
@@ -384,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     ru.add_argument("job", type=int)
     ru.add_argument("--instance", required=True)
     ru.add_argument("--live", action="store_true")
+    sapi = sub.add_parser("api", help="serve the control API and web page")
+    sapi.add_argument("--host", default=None)
+    sapi.add_argument("--port", type=int, default=None)
+    sw = sub.add_parser("worker", help="run jobs queued by the web page")
+    sw.add_argument("--once", action="store_true", help="run one pending job, then exit")
     sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
     sc.add_argument("--instance", required=True)
     sc.add_argument("--model", required=True, help="model name; its active version is used")
@@ -421,6 +453,8 @@ _COMMANDS = {
     "tag": cmd_tag,
     "score": cmd_score,
     "rules": cmd_rules,
+    "api": cmd_api,
+    "worker": cmd_worker,
 }
 
 

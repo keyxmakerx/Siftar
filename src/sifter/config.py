@@ -99,6 +99,14 @@ class AccelConfig(_Strict):
     llama_cpp: dict[Literal["cpu", "vulkan", "rocm"], Path] = Field(default_factory=dict)
 
 
+class ApiConfig(_Strict):
+    host: str = "127.0.0.1"  # put a reverse proxy with sign-on in front for remote use
+    port: int = Field(8780, ge=1, le=65535)
+    admin_key_file: Annotated[
+        str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    ] = "admin.key"
+
+
 class RulesConfig(_Strict):
     # The operator's own rules file. Kept outside the repository.
     file: Path = Path("/etc/sifter/rules.toml")
@@ -140,6 +148,7 @@ class Config(_Strict):
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
+    api: ApiConfig = Field(default_factory=ApiConfig)
 
     @field_validator("instances")
     @classmethod

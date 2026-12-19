@@ -160,4 +160,8 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id, field)
     )
     """,
+    # 4: job parameters (opaque ids and names from config only)
+    """
+    ALTER TABLE jobs ADD COLUMN params TEXT NOT NULL DEFAULT '{}'
+    """,
 ]

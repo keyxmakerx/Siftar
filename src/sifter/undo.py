@@ -93,6 +93,7 @@ def run_undo(
     target_job: int,
     *,
     live: bool = False,
+    job_id: int | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
@@ -113,9 +114,14 @@ def run_undo(
         by_asset[e.asset_id or ""].append(e)
     order = sorted(by_asset)
 
-    job_id = create_job(
-        conn, JobKind.UNDO, JobMode.LIVE if live else JobMode.DRY_RUN, instance=instance
-    )
+    if job_id is None:
+        job_id = create_job(
+            conn,
+            JobKind.UNDO,
+            JobMode.LIVE if live else JobMode.DRY_RUN,
+            instance=instance,
+            params={"target": target_job},
+        )
     kwargs = {}
     if sleep is not None:
         kwargs["sleep"] = sleep

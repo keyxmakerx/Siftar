@@ -67,3 +67,8 @@ max_duration_s = 14400
 
 [rules]
 file = "/etc/sifter/rules.toml"         # your own rules (see rules.example.toml)
+
+[api]
+host = "127.0.0.1"                      # the web page and control API; use a reverse proxy with sign-on
+port = 8780
+admin_key_file = "admin.key"            # file in secrets_dir, at least 16 characters
