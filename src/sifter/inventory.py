@@ -48,15 +48,16 @@ def run_inventory(
         a = pages[asset_id]
         with tx(conn):
             conn.execute(
-                "INSERT INTO assets(instance, asset_id, type, updated_at, seen_at)"
-                " VALUES (?, ?, ?, ?, ?)"
+                "INSERT INTO assets(instance, asset_id, type, updated_at, seen_at, taken_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(instance, asset_id) DO UPDATE SET"
                 "   type = excluded.type,"
+                "   taken_at = excluded.taken_at,"
                 "   seen_at = excluded.seen_at,"
                 "   status = CASE WHEN assets.updated_at IS NOT excluded.updated_at"
                 "            THEN 'new' ELSE assets.status END,"
                 "   updated_at = excluded.updated_at",
-                (instance, a.id, a.asset_type.value, a.updatedAt, utcnow()),
+                (instance, a.id, a.asset_type.value, a.updatedAt, utcnow(), a.fileCreatedAt),
             )
 
     kwargs = {}

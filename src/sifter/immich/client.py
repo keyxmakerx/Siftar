@@ -57,6 +57,15 @@ class _Lenient(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+class _StackRef(_Lenient):
+    id: str
+
+
+class _StackAssets(_Lenient):
+    id: str
+    assets: list[_StackRef] = []
+
+
 class AssetRef(_Lenient):
     """An asset, reduced to what Sifter is allowed to keep."""
 
@@ -65,6 +74,8 @@ class AssetRef(_Lenient):
     updatedAt: str | None = None  # noqa: N815 - Immich's field name
     isTrashed: bool = False  # noqa: N815
     isFavorite: bool = False  # noqa: N815
+    fileCreatedAt: str | None = None  # noqa: N815 - when it was taken (for stacks)
+    stack: _StackRef | None = None  # the Immich stack it is in, if any
     checksum: str | None = None  # base64 SHA-1 of the original file
 
     @property
@@ -519,6 +530,28 @@ class ImmichClient:
         """Bring assets back out of Immich's trash."""
         body = {"ids": [_uuid(a) for a in asset_ids]}
         self._request("POST", "/trash/restore/assets", asset_scoped=True, json=body)
+
+    # -- stacks -----------------------------------------------------------------
+
+    def create_stack(self, asset_ids: list[str]) -> str:
+        """Stack these assets; the first one is shown on top."""
+        body = {"assetIds": [_uuid(a) for a in asset_ids]}
+        raw = self._request("POST", "/stacks", asset_scoped=True, json=body)
+        return self._parse(_StackRef, raw, asset_scoped=True).id
+
+    def stack_assets(self, stack_id: str) -> set[str] | None:
+        """The asset ids in a stack, or None if the stack is gone."""
+        try:
+            raw = self._request("GET", f"/stacks/{_uuid(stack_id)}", asset_scoped=True)
+        except AssetFault as exc:
+            if exc.code is ErrorCode.HTTP_404:
+                return None
+            raise
+        return {a.id for a in self._parse(_StackAssets, raw, asset_scoped=True).assets}
+
+    def delete_stack(self, stack_id: str) -> None:
+        """Take a stack apart. The assets themselves stay."""
+        self._request("DELETE", f"/stacks/{_uuid(stack_id)}", asset_scoped=True)
 
     def free_bytes(self) -> int:
         raw = self._request("GET", "/server/storage", asset_scoped=False)

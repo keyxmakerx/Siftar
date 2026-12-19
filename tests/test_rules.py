@@ -85,6 +85,7 @@ def test_rules_file_checks(tmp_path):
         "favorite_rules": 1,
         "rating_rules": 1,
         "trash_rules": 0,
+        "stack_rules": 0,
     }
     with pytest.raises(ValueError):
         Rules.model_validate({"rules": [{"title": "x", "when": {"all": ["A/B"]}, "then": {}}]})

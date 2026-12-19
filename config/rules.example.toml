@@ -6,11 +6,13 @@
 # rules set the same thing, the first one wins.
 #
 # Actions: album (a Sifter album, named with album_prefix in front),
-# archive, favorite, and rating (0 to 5). trash = true sends items to
+# archive, favorite, rating (0 to 5), and stack = true (groups items taken
+# within stack_within_s seconds of each other). trash = true sends items to
 # Immich's trash; it stands in a rule of its own and needs allow_trash in
 # the [rules] part of sifter.toml (see docs/rules.md).
 
 album_prefix = "Sifter: "
+stack_within_s = 10
 
 [[rules]]
 title = "Beach days"

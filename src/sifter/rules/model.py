@@ -63,10 +63,13 @@ class Then(_Strict):
     # Into Immich's trash (never a hard delete). Needs rules.allow_trash and a
     # typed confirmation; favourites are never trashed.
     trash: Literal[True] | None = None
+    # Stack matching items taken within ``stack_within_s`` of each other
+    # (bursts). The favourite, or else the first one taken, goes on top.
+    stack: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _not_empty(self) -> Then:
-        others = (self.album, self.archive, self.favorite, self.rating)
+        others = (self.album, self.archive, self.favorite, self.rating, self.stack)
         if self.trash and any(v is not None for v in others):
             raise ValueError("trash goes in a rule of its own")
         if self.trash is None and all(v is None for v in others):
@@ -82,6 +85,7 @@ class Rule(_Strict):
 
 class Rules(_Strict):
     album_prefix: Annotated[str, StringConstraints(max_length=32)] = "Sifter: "
+    stack_within_s: float = Field(10, gt=0, le=3600)  # gap that still counts as one burst
     rules: list[Rule] = Field(default_factory=list, max_length=500)
 
 
@@ -96,6 +100,10 @@ FIELDS = {"favorite": "isFavorite", "visibility": "visibility", "rating": "ratin
 
 def has_trash(rules: Rules) -> bool:
     return any(r.then.trash for r in rules.rules)
+
+
+def stack_rules(rules: Rules) -> list[int]:
+    return [i for i, r in enumerate(rules.rules) if r.then.stack]
 
 
 def wants_trash(rules: Rules, tags: set[str], asset_type: str) -> bool:

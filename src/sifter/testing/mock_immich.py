@@ -48,6 +48,7 @@ def _asset(i: int, kind: str) -> dict[str, Any]:
         "visibility": "timeline",
         "exifInfo": {"description": CANARY, "city": CANARY, "make": CANARY, "rating": None},
         "tags": [dict(USER_TAG)],
+        "stack": None,
     }
 
 
@@ -113,6 +114,24 @@ class MockImmich:
         self.albums: dict[str, dict[str, Any]] = {
             USER_ALBUM_ID: {"id": USER_ALBUM_ID, "albumName": CANARY, "assets": set(self._by_id)}
         }
+        # Stacks: id -> asset ids, the first one on top.
+        self.stacks: dict[str, list[str]] = {}
+
+    def stack(self, asset_ids: list[str]) -> str:
+        """Make a stack, as Immich does (also used by tests for a user's own stack)."""
+        sid = str(uuid.uuid4())
+        self.stacks[sid] = list(asset_ids)
+        for aid in asset_ids:
+            self._by_id[aid]["stack"] = {
+                "id": sid,
+                "primaryAssetId": asset_ids[0],
+                "assetCount": len(asset_ids),
+            }
+        return sid
+
+    def unstack(self, stack_id: str) -> None:
+        for aid in self.stacks.pop(stack_id):
+            self._by_id[aid]["stack"] = None
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -408,6 +427,35 @@ class MockImmich:
                 headers={
                     "content-type": "application/octet-stream",
                     "content-disposition": f'attachment; filename="{CANARY}.jpg"',
+                },
+            )
+        if method == "POST" and path == "/api/stacks":
+            ids = json.loads(request.content)["assetIds"]
+            if len(ids) < 2 or any(a not in self._by_id for a in ids):
+                return self._err(400)
+            # Immich merges existing stacks into the new one; Sifter must not rely on it.
+            for aid in ids:
+                old = self._by_id[aid]["stack"]
+                if old is not None:
+                    return self._err(400)
+            sid = self.stack(ids)
+            self.writes += 1
+            return httpx.Response(200, json={"id": sid, "primaryAssetId": ids[0], "assets": []})
+        m = re.fullmatch(r"/api/stacks/([0-9a-f-]{36})", path)
+        if m and method in ("GET", "DELETE"):
+            sid = m.group(1)
+            if sid not in self.stacks:
+                return self._err(404)
+            if method == "DELETE":
+                self.unstack(sid)
+                self.writes += 1
+                return httpx.Response(204)
+            return httpx.Response(
+                200,
+                json={
+                    "id": sid,
+                    "primaryAssetId": self.stacks[sid][0],
+                    "assets": [self._fill(self._by_id[a]) for a in self.stacks[sid]],
                 },
             )
         if path == "/api/assets" and method == "PUT":

@@ -164,4 +164,8 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE jobs ADD COLUMN params TEXT NOT NULL DEFAULT '{}'
     """,
+    # 5: when each asset was taken (Immich fileCreatedAt), for stacking bursts
+    """
+    ALTER TABLE assets ADD COLUMN taken_at TEXT
+    """,
 ]

@@ -1,7 +1,8 @@
 """Undo a live job: put back exactly what it changed, newest change first.
 
 Works for tag, rule and transfer jobs. Items a rule or a move sent to the
-trash are taken back out first. Undoing a transfer moves Sifter's
+trash are taken back out first; stacks Sifter made are taken apart, unless
+the user changed them. Undoing a transfer moves Sifter's
 copies to the target's trash (Immich keeps them there for a while), and takes
 them out of the transfer's album first. A change is reversed only if nothing else
 has touched the same thing since: a later job's change to the same tag,
@@ -34,6 +35,7 @@ UNDOABLE = {
     Action.ASSET_UPDATE,
     Action.ASSET_UPLOAD,
     Action.ASSET_RETIRE,
+    Action.STACK_CREATE,
 }
 _FAMILY = {
     Action.TAG_ADD: "tag",
@@ -43,6 +45,7 @@ _FAMILY = {
     Action.ASSET_UPDATE: "field",
     Action.ASSET_UPLOAD: "copy",
     Action.ASSET_RETIRE: "retire",
+    Action.STACK_CREATE: "stack",
 }
 
 
@@ -180,6 +183,7 @@ def run_undo(
                 Action.ASSET_UPDATE: "fields_set",
                 Action.ASSET_TRASH: "copies_trashed",
                 Action.ASSET_RESTORE: "originals_restored",
+                Action.STACK_DELETE: "stacks_taken_apart",
             }[c.action]
         )
 
@@ -220,6 +224,21 @@ def run_undo(
                         count(c)
                     else:
                         rep.add("already_right")
+                    mark_undone(conn, e.id, job_id)
+                continue
+            if c.action is Action.STACK_DELETE:
+                # Only a stack still as Sifter made it; one you changed stays.
+                with tx(conn):
+                    now = client.stack_assets(target)
+                    if now is None:
+                        rep.add("already_right")
+                    elif now != set(e.after or []):
+                        rep.add("stacks_changed_by_you")
+                        continue
+                    else:
+                        client.delete_stack(target)
+                        record(conn, job_id, batch, c)
+                        count(c)
                     mark_undone(conn, e.id, job_id)
                 continue
             with tx(conn):

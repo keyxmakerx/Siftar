@@ -18,6 +18,12 @@ what Sifter did before:
   Sifter trashes an item once: if you take it back out, it stays out. Undo
   takes it out of the trash again.
 
+* **Stacks.** Items a stack rule matches, taken within ``stack_within_s``
+  of each other, become one Immich stack, the favourite (or else the first
+  taken) on top. Items already in a stack are left alone, and Sifter stacks
+  an item once: if you take its stack apart, it stays apart. Undo takes
+  Sifter's stacks apart, unless you changed them.
+
 A live run needs a recent dry run of the same rules, and pauses before any
 write if more than ``large_change_ratio`` of assets would change.
 """
@@ -27,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from ..config import Config
@@ -46,7 +53,7 @@ from ..jobs import (
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import registry
-from .model import FIELDS, Rules, desired, has_trash, load_rules, wants_trash
+from .model import FIELDS, Rules, desired, has_trash, load_rules, stack_rules, wants_trash
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
@@ -73,7 +80,27 @@ def check_rules(r: Rules) -> dict[str, int]:
         "favorite_rules": sum(1 for x in r.rules if x.then.favorite is not None),
         "rating_rules": sum(1 for x in r.rules if x.then.rating is not None),
         "trash_rules": sum(1 for x in r.rules if x.then.trash),
+        "stack_rules": sum(1 for x in r.rules if x.then.stack),
     }
+
+
+def _taken(value: str) -> float | None:
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except ValueError:
+        return None
+
+
+def _sifter_stacked(conn: sqlite3.Connection, instance: str) -> set[str]:
+    """Assets in stacks Sifter made (and no undo took apart)."""
+    rows = conn.execute(
+        "SELECT after FROM ledger WHERE instance = ? AND action = ? AND undone_by IS NULL",
+        (instance, Action.STACK_CREATE.value),
+    )
+    out: set[str] = set()
+    for r in rows:
+        out.update(json.loads(r["after"] or "[]") or [])
+    return out
 
 
 def _albums_cached(conn: sqlite3.Connection, instance: str) -> dict[str, str]:
@@ -219,6 +246,44 @@ def run_rules_job(
             and not trashed_before(asset_id)
         )
 
+    stacking = stack_rules(rules)
+
+    def bursts() -> dict[str, list[str]]:
+        """Groups to stack, keyed by their lowest asset id (where the run meets them)."""
+        if not stacking:
+            return {}
+        done = _sifter_stacked(conn, instance)
+        per_rule: dict[int, list[tuple[float, str]]] = {i: [] for i in stacking}
+        rows = conn.execute(
+            "SELECT asset_id, type, taken_at FROM assets WHERE instance = ?"
+            " AND type IN ('image', 'video') ORDER BY asset_id",
+            (instance,),
+        )
+        for r in rows:
+            aid = r["asset_id"]
+            if aid in done or to_trash(aid, r["type"]):
+                continue
+            tags = sifter_tags(aid)
+            for i in stacking:
+                if rules.rules[i].when.matches(tags, r["type"]):
+                    t = _taken(r["taken_at"]) if r["taken_at"] else None
+                    if t is None:
+                        rep.add("stack_no_date")
+                    else:
+                        per_rule[i].append((t, aid))
+                    break  # an item joins the first stack rule it matches
+        out: dict[str, list[str]] = {}
+        for i in stacking:
+            group: list[tuple[float, str]] = []
+            for t, aid in [*sorted(per_rule[i]), (float("inf"), "")]:
+                if group and t - group[-1][0] > rules.stack_within_s:
+                    if len(group) >= 2:
+                        ids = [a for _, a in group]
+                        out[min(ids)] = ids
+                    group = []
+                group.append((t, aid))
+        return out
+
     def plan(asset_id: str, asset_type: str):  # noqa: ANN202
         titles, fields, conflicts = desired(rules, sifter_tags(asset_id), asset_type)
         have_albums = current_targets(
@@ -332,7 +397,45 @@ def run_rules_job(
         trashed["n"] += 1
         rep.add("trashed")
 
+    groups = bursts()
+
+    def make_stack(ids: list[str], batch: int) -> None:
+        """One stack from a burst, skipping items already stacked or trashed."""
+        free = []
+        top = None
+        for aid in ids:
+            a = client.asset(aid)
+            if a.isTrashed:
+                continue
+            if a.stack is not None:
+                rep.add("stack_already_stacked")
+                continue
+            free.append(aid)
+            if top is None and a.isFavorite:
+                top = aid
+        if len(free) < 2:
+            rep.add("stacks_skipped")
+            return
+        order = [top or free[0], *[a for a in free if a != (top or free[0])]]
+        if not live:
+            rep.add("stacks_to_make")
+            rep.add("items_to_stack", len(order))
+            return
+        budget.acquire()
+        with tx(conn):
+            sid = client.create_stack(order)
+            record(
+                conn,
+                job_id,
+                batch,
+                Change(instance, order[0], Action.STACK_CREATE, sid, before=None, after=order),
+            )
+        rep.add("stacks_made")
+        rep.add("items_stacked", len(order))
+
     def work(asset_id: str, batch: int) -> None:
+        if asset_id in groups:
+            make_stack(groups[asset_id], batch)
         if to_trash(asset_id, kinds.get(asset_id, "image")):
             trash(asset_id, batch)
             return

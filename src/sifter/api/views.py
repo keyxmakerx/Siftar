@@ -232,5 +232,6 @@ def rules(cfg: Config) -> dict[str, Any]:
     return {
         "present": True,
         "allow_trash": cfg.rules.allow_trash,
+        "stack_within_s": r.stack_within_s,
         "rules": [x.model_dump(exclude_none=True) for x in r.rules],
     }

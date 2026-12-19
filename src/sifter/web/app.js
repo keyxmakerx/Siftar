@@ -177,6 +177,15 @@
     trashed: "Moved to the trash",
     trash_skipped_favorite: "Favourites kept out of the trash",
     already_in_trash: "Already in the trash",
+    stacks_to_make: "Stacks to make",
+    items_to_stack: "Items to stack",
+    stacks_made: "Stacks made",
+    items_stacked: "Items stacked",
+    stack_already_stacked: "Already in a stack, left alone",
+    stacks_skipped: "Bursts too small after checks",
+    stack_no_date: "No date taken, not stacked",
+    stacks_taken_apart: "Stacks taken apart",
+    stacks_changed_by_you: "Stacks you changed, left alone",
   };
   const countName = (k) => COUNTS[k] || words(k);
 
@@ -191,6 +200,8 @@
     "asset.upload": "copies made",
     "asset.trash": "moved to the trash",
     "asset.retire": "moved to the trash",
+    "stack.create": "stacks made",
+    "stack.delete": "stacks taken apart",
     "asset.restore": "taken out of the trash",
   };
 
@@ -598,7 +609,7 @@
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
-  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed"];
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed", "stacks_to_make", "stacks_made"];
 
   function jobCard(j, onChange) {
     const slot = h("div");
@@ -832,7 +843,7 @@
     const tripped = p.checks.find((x) => x.state === "tripped");
     if (!isUndo && j.mode === "dry_run") {
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
-      const nothing = j.kind === "reorganize" ? !c.assets_changed
+      const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make)
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
           : !(c.tags_added || c.tags_removed);
       const reason = trashOff ? "Trash rules are turned off in Sifter's settings."
@@ -879,7 +890,7 @@
             ? `Sifter takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies to the trash on ${j.instance}.`
             : c.copies_trashed
             ? `Sifter moves ${num(c.copies_trashed)} copies to the trash on ${j.instance}. Nothing on the source changes.`
-            : `Sifter puts back ${num(c.tags_removed || 0)} tags and ${num(c.fields_restored || 0)} details on ${j.instance}. Anything you changed yourself since is left alone.`],
+            : `Sifter ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`],
           ok: "Undo for real",
           danger: true,
         });
@@ -899,7 +910,7 @@
         ? `If you undo job #${j.target}, Sifter first takes ${num(c.originals_restored)} originals out of the trash on the source server, then moves ${num(c.copies_trashed || 0)} copies it made to the trash on ${j.instance}.`
         : c.copies_trashed
         ? `If you undo job #${j.target}, Sifter moves ${num(c.copies_trashed)} copies it made to the trash on ${j.instance}. Immich keeps them there for a while, so they can still be restored. Items that were already there are left alone.`
-        : `If you undo job #${j.target}, Sifter removes ${num(c.tags_removed)} tags and puts back ${num(c.fields_restored)} details on ${j.instance}. Anything you changed yourself since is left alone.`));
+        : `If you undo job #${j.target}, Sifter ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`));
     }
     else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
     else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
@@ -914,7 +925,9 @@
       else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
     } else if (j.kind === "reorganize") {
       out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds),
-        j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash) : stat("Details to set", c.fields_set)));
+        j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash)
+          : (c.stacks_to_make || c.stacks_made) ? stat("Stacks to make", j.mode === "live" ? c.stacks_made : c.stacks_to_make)
+            : stat("Details to set", c.fields_set)));
     }
 
     const checks = card("Safety checks");
@@ -928,6 +941,19 @@
     out.push(h("p.note", `Dry run on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
     return out;
   };
+
+  // What an undo dry run would do, in words, from its counts.
+  function undoParts(c) {
+    const parts = [];
+    if (c.tags_removed) parts.push(`removes ${num(c.tags_removed)} tags`);
+    if (c.tags_added) parts.push(`puts back ${num(c.tags_added)} tags`);
+    const albums = (c.album_adds || 0) + (c.album_removes || 0);
+    if (albums) parts.push(`reverses ${num(albums)} album changes`);
+    if (c.fields_set) parts.push(`puts back ${num(c.fields_set)} details`);
+    if (c.stacks_taken_apart) parts.push(`takes apart ${num(c.stacks_taken_apart)} stacks it made`);
+    if (!parts.length) return "changes nothing";
+    return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  }
 
   const items = (n) => `${num(n)} ${Number(n) === 1 ? "item" : "items"}`;
 
@@ -949,7 +975,8 @@
     }
     if (j.kind === "reorganize") {
       const bin = j.trash ? ` ${items(c.to_trash)} ${c.to_trash === 1 ? "goes" : "go"} to the trash${c.trash_skipped_favorite ? `, and ${c.trash_skipped_favorite === 1 ? "1 favourite stays where it is" : `${num(c.trash_skipped_favorite)} favourites stay where they are`}` : ""}.` : "";
-      return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}`;
+      const stacks = c.stacks_to_make ? ` It also makes ${num(c.stacks_to_make)} ${c.stacks_to_make === 1 ? "stack" : "stacks"} from ${items(c.items_to_stack)} taken close together.` : "";
+      return `If you write this, Sifter changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}${stacks}`;
     }
     return `If you write this, Sifter adds ${num(c.tags_added)} tags to ${num(c.assets_changed)} items on ${j.instance} and removes ${num(c.tags_removed)}.`;
   }
@@ -1088,6 +1115,7 @@
       if (t.archive !== undefined) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
       if (t.favorite !== undefined) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
       if (t.rating !== undefined) add(then, [pill(`Rating ${t.rating}`, "p")]);
+      if (t.stack) add(then, [pill(`Stack items taken within ${num(r.stack_within_s)} seconds`, "p")]);
       if (t.trash) add(then, [pill(r.allow_trash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
       out.push(h("section.card.job.one", h("h3", h("span.pill", `${i + 1}`), x.title), cond, then));
     }

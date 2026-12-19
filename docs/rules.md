@@ -14,7 +14,8 @@ then = { album = "Beach", favorite = true }
 
 `when` takes `all`, `any` and `none` (tag paths without the parent tag) and
 an optional `type` (`image` or `video`). `then` takes `album`, `archive`,
-`favorite`, `rating` (0 to 5) and `trash` (see below). Rules run in order. When two rules set the
+`favorite`, `rating` (0 to 5), `stack` and `trash` (see below). Rules run
+in order. When two rules set the
 same field differently, the first wins and the conflict is counted.
 
 ## Dry run first, always
@@ -74,14 +75,40 @@ other actions:
 The API key needs `asset.delete` (which also covers taking items back out
 of the trash), besides the permissions rules already use.
 
-## Locked folder and stacks
+## Stacks
+
+A stack rule groups bursts: items the rule matches that were taken within
+`stack_within_s` seconds (10 by default, set at the top of the rules file)
+of each other become one Immich stack.
+
+```toml
+stack_within_s = 5
+
+[[rules]]
+title = "Beach bursts"
+when = { all = ["Scene/Beach"] }
+then = { stack = true }
+```
+
+- The favourite goes on top, or else the first one taken.
+- Items already in a stack (yours or Sifter's) are left alone. An item joins
+  the first stack rule it matches.
+- Items Sifter will send to the trash are not stacked.
+- Sifter stacks an item once. If you take a stack apart, it stays apart.
+- Undo takes Sifter's stacks apart; the items stay. A stack you changed
+  since is left alone and counted.
+- When each item was taken comes from Immich (`fileCreatedAt`), and is kept
+  in Sifter's database only for this. Items without it are counted and
+  left out.
+
+The API key needs `stack.create`, `stack.read` and `stack.delete`.
+
+## Locked folder
 
 Sifter can't move items into Immich's locked folder: Immich only allows
 that after you enter your PIN in the app, and an API key can't do it. That
 is a good thing, so it stays that way. Sifter never reads locked items
 either.
-
-Stacks are not part of rules yet.
 
 ## Undo
 
