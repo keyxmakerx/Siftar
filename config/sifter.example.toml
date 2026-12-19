@@ -51,6 +51,8 @@ schedule_s = [300, 1800, 10800]         # then the asset is parked
 dir = "/models"                         # manifests, staging and the verified store
 update_policy = "notify"                # off, notify (ask first) or auto
 agreement_threshold = 0.95              # share of tags a new version must agree on
+check_every_h = 24                      # how often the fetcher looks for new versions
+# test_images = "/models/test-pictures"  # public, safe-for-work pictures + expect.toml
 
 [accel]
 backend = "auto"                        # auto (use the speed test's pick), cpu, vulkan, rocm

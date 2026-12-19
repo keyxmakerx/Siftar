@@ -255,16 +255,20 @@ def activate(conn: sqlite3.Connection, name: str, version: str) -> None:
         # Only a version that passed its self-test (or was active before) can go live.
         raise ModelError(ErrorCode.INVARIANT)
     with tx(conn):
-        conn.execute(
-            "UPDATE models SET status = 'retired', updated_at = ? WHERE name = ? AND"
-            " status = 'active'",
-            (utcnow(), name),
-        )
-        conn.execute(
-            "UPDATE models SET status = 'active', updated_at = ? WHERE name = ? AND version = ?",
-            (utcnow(), name, version),
-        )
+        activate_in_tx(conn, name, version)
     safelog.emit(MODEL_ACTIVATED, model=Ref(name))
+
+
+def activate_in_tx(conn: sqlite3.Connection, name: str, version: str) -> None:
+    """The two updates behind activate(), for callers that hold a transaction."""
+    conn.execute(
+        "UPDATE models SET status = 'retired', updated_at = ? WHERE name = ? AND status = 'active'",
+        (utcnow(), name),
+    )
+    conn.execute(
+        "UPDATE models SET status = 'active', updated_at = ? WHERE name = ? AND version = ?",
+        (utcnow(), name, version),
+    )
 
 
 def hold(conn: sqlite3.Connection, name: str, version: str) -> None:

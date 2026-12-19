@@ -33,6 +33,7 @@ class Action(enum.StrEnum):
     ASSET_RETIRE = "asset.retire"  # a moved original, sent to the source's trash
     STACK_CREATE = "stack.create"
     STACK_DELETE = "stack.delete"
+    MODEL_SWITCH = "model.switch"  # which version of a model is on (no Immich write)
 
 
 _INVERSE: dict[Action, Action] = {

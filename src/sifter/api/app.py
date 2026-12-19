@@ -31,7 +31,7 @@ from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobState, create_job, job_row
 from ..rails import PAUSE_KV
 from ..secrets import SecretStore
-from . import views
+from . import model_routes, views
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 
@@ -189,7 +189,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         return JSONResponse(views.history(conn, page=_page(request), undone=undone))
 
     def get_models(conn, request, body):  # noqa: ANN001, ANN202
-        return JSONResponse(views.models(conn))
+        return JSONResponse(views.models(conn, cfg))
 
     def get_rules(conn, request, body):  # noqa: ANN001, ANN202
         try:
@@ -304,6 +304,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_undo(conn, request, body):  # noqa: ANN001, ANN202
         ub = UndoBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
+        if r["kind"] == JobKind.MODEL_SWITCH.value:
+            # Switching back is instant and database-only; the dry run is the preview.
+            return model_routes.undo(conn, cfg, int(r["id"]), live=ub.live)
         if r["kind"] not in (
             JobKind.TAG.value,
             JobKind.REORGANIZE.value,
@@ -366,6 +369,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/rules", endpoint(get_rules)),
         Route("/api/pause", endpoint(post_pause), methods=["POST"]),
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
+        *model_routes.routes(cfg, endpoint),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

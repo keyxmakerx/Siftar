@@ -89,6 +89,11 @@ class ModelsConfig(_Strict):
     dir: Path = Path("/models")
     update_policy: UpdatePolicy = UpdatePolicy.NOTIFY
     agreement_threshold: float = Field(0.95, gt=0, le=1)
+    # How often the fetcher looks for new versions of followed models.
+    check_every_h: int = Field(24, ge=1, le=24 * 30)
+    # Public, safe-for-work pictures with an expect.toml, used to test new
+    # versions. Never pictures from the library.
+    test_images: Path | None = None
 
 
 class AccelConfig(_Strict):

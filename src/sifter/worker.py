@@ -164,7 +164,23 @@ def _changed(cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
     return not path.exists() or rules_version(path) != row["rules_version"]
 
 
-def loop(conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0) -> None:
+def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Record, test and compare new model versions the fetcher brought in."""
+    from .models.switch import TEND_FAILED, tend
+
+    try:
+        tend(conn, cfg)
+    except (SifterError, KeyError, ValueError, OSError) as exc:
+        safelog.emit(TEND_FAILED, **safelog.exc_fields(exc))
+
+
+def loop(
+    conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
+) -> None:
+    last_tend = -tend_every_s
     while True:
         if run_one(conn, cfg) is None:
+            if time.monotonic() - last_tend >= tend_every_s:
+                last_tend = time.monotonic()
+                tend_models(conn, cfg)
             time.sleep(poll_s)
