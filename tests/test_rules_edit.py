@@ -195,7 +195,7 @@ def test_trash_rules_stay_gated(cfg, tmp_path, conn):
 
 def test_written_file_reads_back_exactly(ecfg, conn):
     tricky = {
-        "title": "Kids' art & crafts (2024)",
+        "title": "Art & crafts: Pat's (2024)",
         "when": {"all": ["Style/Photo"], "any": ["Scene/Sky", "Scene/Beach"]},
         "then": {"album": "Crafts: Sam's best", "favorite": False, "rating": 0},
     }
