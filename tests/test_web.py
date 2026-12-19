@@ -43,3 +43,11 @@ def test_server_error_text_is_never_shown():
     assert "data.error" in JS
     assert "ERRORS[data.error]" in JS
     assert "statusText" not in JS
+
+
+def test_every_rule_problem_has_plain_words():
+    from siftar.rules.edit import CODES
+
+    block = JS[JS.index("const PROBLEMS = {") : JS.index("const problemWords")]
+    for code in CODES:
+        assert f"\n    {code}: " in block, code

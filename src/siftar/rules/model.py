@@ -13,7 +13,8 @@ then = { archive = true }
 ```
 
 Tag paths are relative to the parent tag. Rules are applied in order; when
-two rules set the same field, the first one wins.
+two rules set the same field, the first one wins. ``enabled = false`` keeps a
+rule in the file but switches it off.
 """
 
 from __future__ import annotations
@@ -79,6 +80,8 @@ class Then(_Strict):
 
 class Rule(_Strict):
     title: Title
+    # A rule switched off stays in the file but does nothing.
+    enabled: bool = True
     when: When
     then: Then
 
@@ -99,15 +102,15 @@ FIELDS = {"favorite": "isFavorite", "visibility": "visibility", "rating": "ratin
 
 
 def has_trash(rules: Rules) -> bool:
-    return any(r.then.trash for r in rules.rules)
+    return any(r.enabled and r.then.trash for r in rules.rules)
 
 
 def stack_rules(rules: Rules) -> list[int]:
-    return [i for i, r in enumerate(rules.rules) if r.then.stack]
+    return [i for i, r in enumerate(rules.rules) if r.enabled and r.then.stack]
 
 
 def wants_trash(rules: Rules, tags: set[str], asset_type: str) -> bool:
-    return any(r.then.trash and r.when.matches(tags, asset_type) for r in rules.rules)
+    return any(r.enabled and r.then.trash and r.when.matches(tags, asset_type) for r in rules.rules)
 
 
 def desired(
@@ -118,7 +121,7 @@ def desired(
     fields: dict[str, object] = {}
     conflicts = 0
     for r in rules.rules:
-        if not r.when.matches(tags, asset_type):
+        if not r.enabled or not r.when.matches(tags, asset_type):
             continue
         if r.then.album is not None:
             albums.add(r.then.album)

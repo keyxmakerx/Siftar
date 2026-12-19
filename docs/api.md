@@ -26,7 +26,7 @@ run by `siftar worker`. In the example compose file, `web` runs the API and
 | `GET /api/jobs/{id}/plan` | A dry run's counts, its safety checks, and whether it can be written |
 | `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use |
-| `GET /api/rules` | Your rules, as written |
+| `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 
 ## Actions
 
@@ -41,10 +41,15 @@ the API itself, and always start as dry runs.
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
 | `POST /api/jobs/{id}/stop` | Stop a queued or paused job |
 | `POST /api/pause`, `POST /api/resume` | Pause everything, and resume |
+| `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
+| `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
+| `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 
 If the mapping or rules file changed between a dry run and its live run, the
 worker doesn't run it: the job pauses with `rules_changed`, and you start a
 new dry run.
 
 Errors are `{"error": "<code>"}`; a bad request body also lists the field
-names that are wrong, never their values.
+names that are wrong, never their values. A rules save that fails its checks
+answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
+"needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
