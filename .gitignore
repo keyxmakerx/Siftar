@@ -13,5 +13,6 @@ build/
 *.db-shm
 # Operator vocabulary and real config stay out of the repo
 config/mapping.local.toml
+config/mapping.toml
 config/sifter.toml
 deploy/private/

@@ -1,0 +1,85 @@
+"""Model scores per asset, stored compressed. Written by the scoring stage.
+
+Scores are model labels and numbers. They stay in the local database and are
+never logged or reported; reports count assets and tags only.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import zlib
+from collections.abc import Mapping
+
+from ..db import utcnow
+from .plan import ModelScores
+
+
+def put(
+    conn: sqlite3.Connection,
+    instance: str,
+    asset_id: str,
+    model: str,
+    version: str,
+    scores: Mapping[str, float],
+) -> None:
+    """Store one model's scores for one asset. Call inside a transaction."""
+    body = json.dumps({"s": {k: round(float(v), 4) for k, v in scores.items()}}, sort_keys=True)
+    conn.execute(
+        "INSERT INTO scores(instance, asset_id, model, model_version, output, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(instance, asset_id, model, model_version) DO UPDATE SET"
+        " output = excluded.output, created_at = excluded.created_at",
+        (instance, asset_id, model, version, zlib.compress(body.encode()), utcnow()),
+    )
+
+
+def get(
+    conn: sqlite3.Connection,
+    instance: str,
+    asset_id: str,
+    versions: Mapping[str, str],
+    categories: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[ModelScores]:
+    """The scores of the given model versions for one asset."""
+    out: list[ModelScores] = []
+    for model, version in sorted(versions.items()):
+        row = conn.execute(
+            "SELECT output FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
+            " AND model_version = ?",
+            (instance, asset_id, model, version),
+        ).fetchone()
+        if row is None:
+            continue
+        body = json.loads(zlib.decompress(row["output"]))
+        out.append(
+            ModelScores(
+                model=model,
+                scores={str(k): float(v) for k, v in body.get("s", {}).items()},
+                categories=dict((categories or {}).get(model, {})),
+            )
+        )
+    return out
+
+
+def page(
+    conn: sqlite3.Connection,
+    instance: str,
+    versions: Mapping[str, str],
+    after: str | None,
+    size: int,
+) -> list[str]:
+    """Asset ids with scores from any of ``versions``, in id order, after ``after``."""
+    if not versions:
+        return []
+    clauses = " OR ".join("(model = ? AND model_version = ?)" for _ in versions)
+    args: list[object] = [instance, after or ""]
+    for m, v in sorted(versions.items()):
+        args += [m, v]
+    args.append(size)
+    sql = (
+        "SELECT DISTINCT asset_id FROM scores WHERE instance = ? AND asset_id > ?"  # noqa: S608
+        f" AND ({clauses}) ORDER BY asset_id LIMIT ?"  # clauses hold placeholders only
+    )
+    rows = conn.execute(sql, args)
+    return [r["asset_id"] for r in rows]

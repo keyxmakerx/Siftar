@@ -47,6 +47,8 @@ class ErrorCode(enum.StrEnum):
     SECRET_MISSING = "secret_missing"  # noqa: S105 - a code, not a secret
     IDENTITY_CHANGED = "identity_changed"
     INVARIANT = "invariant"
+    DRY_RUN_REQUIRED = "dry_run_required"
+    MAPPING = "mapping"
     DISK_FULL = "disk_full"
     DATABASE = "database"
     UNKNOWN = "unknown"

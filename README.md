@@ -49,7 +49,8 @@ pytest
 sifter --config config/sifter.example.toml check-config
 ```
 
-See [docs/architecture.md](docs/architecture.md), [docs/models.md](docs/models.md), [docs/hardware.md](docs/hardware.md) and
+See [docs/architecture.md](docs/architecture.md), [docs/models.md](docs/models.md),
+[docs/hardware.md](docs/hardware.md), [docs/tagging.md](docs/tagging.md) and
 [docs/privacy.md](docs/privacy.md).
 
 ## Contributing

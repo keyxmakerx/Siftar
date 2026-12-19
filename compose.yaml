@@ -32,6 +32,7 @@ services:
     volumes:
       - ./data:/data
       - ./config/sifter.toml:/etc/sifter/sifter.toml:ro
+      - ./config/mapping.toml:/etc/sifter/mapping.toml:ro   # your own mapping
       - ./secrets:/run/secrets/sifter:ro
       - ./models:/models:ro
     networks: [sifter_internal]

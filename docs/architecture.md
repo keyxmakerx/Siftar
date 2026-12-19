@@ -62,4 +62,8 @@ probe is treated as a bad asset, not an outage.
 | `immich.client` | Minimal Immich API client that drops content at parse time |
 | `instances` | Client construction and identity pinning |
 | `inventory` | The first stage of every backfill |
+| `tagging.safety` | The fixed minor-safety filter |
+| `tagging.vocab`, `tagging.plan` | The operator's mapping, and scores to tag paths |
+| `tagging.registry`, `tagging.writer` | Tag ids, and diffing a plan against the ledger |
+| `tagging.job`, `tagging.undo` | The tag job (dry run, shift check, rails) and undo |
 | `testing.mock_immich` | In-memory Immich with fault injection and a privacy canary |

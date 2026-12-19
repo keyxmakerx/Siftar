@@ -194,6 +194,14 @@ class JobRunner:
         safelog.emit(JOB_DONE, job=self._ref(), **self._summary())
         return JobResult(JobState.DONE, None, self.report)
 
+    def guard[T](self, fn: Callable[[], T]) -> T:
+        """Run a whole-job setup call with the same fault handling as a fetch."""
+        return self._guard(fn)
+
+    def pause(self, reason: PauseReason) -> JobResult:
+        """Pause the job before it starts (a pre-flight check tripped)."""
+        return self._pause(reason)
+
     # -- internals --------------------------------------------------------
 
     def _ref(self) -> Ref:

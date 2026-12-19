@@ -1,0 +1,93 @@
+"""The operator's mapping from model labels to their own tags.
+
+The mapping file is local to each install and kept out of the repository. It
+says which model labels become which tags, per family, with thresholds. The
+repository ships only a safe-for-work example (config/mapping.example.toml).
+
+Two kinds of rule:
+
+* ``[[labels]]`` maps one model label to one tag path:
+  ``{model = "scene-tagger", label = "sky", tag = "Scene/Sky"}``
+* ``[[categories]]`` maps every label in one of a model's label categories to
+  ``<family>/<Label As Title>``, for vocabularies with thousands of names:
+  ``{model = "scene-tagger", category = "landmark", family = "Landmark"}``
+
+The first segment of every tag path is its family. Families can be switched
+off and have their own threshold and per-asset limit.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+_SEG = r"[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}"
+TagPath = Annotated[str, StringConstraints(pattern=rf"^{_SEG}(/{_SEG}){{1,3}}$")]
+Family = Annotated[str, StringConstraints(pattern=rf"^{_SEG}$")]
+ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class FamilyConfig(_Strict):
+    enabled: bool = True
+    threshold: float = Field(0.35, gt=0, le=1)
+    max: int = Field(10, ge=1, le=100)
+
+
+class LabelRule(_Strict):
+    model: ModelName
+    label: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    tag: TagPath
+    threshold: float | None = Field(None, gt=0, le=1)
+
+
+class CategoryRule(_Strict):
+    model: ModelName
+    category: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    family: Family
+    threshold: float | None = Field(None, gt=0, le=1)
+
+
+class Mapping(_Strict):
+    families: dict[Family, FamilyConfig] = Field(default_factory=dict)
+    labels: list[LabelRule] = Field(default_factory=list)
+    categories: list[CategoryRule] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _families_known(self) -> Mapping:
+        for r in self.labels:
+            self.families.setdefault(r.tag.split("/", 1)[0], FamilyConfig())
+        for c in self.categories:
+            self.families.setdefault(c.family, FamilyConfig())
+        return self
+
+    def family(self, name: str) -> FamilyConfig:
+        return self.families.get(name, FamilyConfig())
+
+
+def load_mapping(path: Path) -> Mapping:
+    with path.open("rb") as fh:
+        return Mapping.model_validate(tomllib.load(fh))
+
+
+_TITLE_SPLIT = re.compile(r"[_\s]+")
+
+
+def pretty(label: str) -> str | None:
+    """Turn a raw model label into a tag segment: "golden_retriever" -> "Golden Retriever".
+
+    Returns None if the label can't be a safe tag segment (slashes, control
+    characters or an odd alphabet), so it is skipped rather than mangled.
+    """
+    words = [w for w in _TITLE_SPLIT.split(label.strip()) if w]
+    if not words:
+        return None
+    seg = " ".join(w[:1].upper() + w[1:] for w in words)
+    return seg if re.fullmatch(_SEG, seg) else None

@@ -25,6 +25,9 @@ from .models.fetcher import Fetcher
 from .models.manifest import dump_manifest
 from .rails import PAUSE_KV
 from .safelog import Event, Level
+from .tagging.job import DryRunRequired, check_mapping, run_tag_job
+from .tagging.undo import run_undo
+from .tagging.vocab import load_mapping
 
 CLI_ERROR = Event("cli.error", Level.ERROR)
 
@@ -114,6 +117,47 @@ def cmd_inventory(cfg: Config, args: argparse.Namespace) -> int:
         }
     )
     return 0 if result.state.value == "done" else 2
+
+
+def _job_out(job_id: int, result) -> int:  # noqa: ANN001
+    _out(
+        {
+            "job": job_id,
+            "state": result.state.value,
+            "reason": result.reason.value if result.reason else None,
+            "counts": result.report.counts(),
+        }
+    )
+    return 0 if result.state.value == "done" else 2
+
+
+def cmd_tag(cfg: Config, args: argparse.Namespace) -> int:
+    sc = args.tag_command
+    if sc == "check-mapping":
+        path = args.mapping or cfg.tagging.mapping
+        _out(check_mapping(load_mapping(path)))
+        return 0
+    conn = _open(cfg)
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        if sc == "undo":
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+            return _job_out(job_id, result)
+        try:
+            job_id, result = run_tag_job(
+                conn,
+                cfg,
+                inst.name,
+                client,
+                live=sc == "apply",
+                mapping_path=args.mapping,
+                job_id=args.resume,
+                force_shift=getattr(args, "accept_shift", False),
+            )
+        except DryRunRequired:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
 
 
 def _split_key(key: str) -> tuple[str, str]:
@@ -262,6 +306,23 @@ def build_parser() -> argparse.ArgumentParser:
     ab.add_argument("--runs", type=int, default=5)
     ab.add_argument("--backends", default=None, help="e.g. cpu,vulkan,rocm")
     ab.add_argument("--save", action="store_true", help="remember the pick for this model")
+    st = sub.add_parser("tag", help="plan, write and undo tags")
+    tsub = st.add_subparsers(dest="tag_command", required=True)
+    tc = tsub.add_parser("check-mapping", help="validate the mapping file (counts only)")
+    tc.add_argument("--mapping", type=Path, default=None)
+    tp = tsub.add_parser("plan", help="dry run: count what would change (writes nothing)")
+    ta = tsub.add_parser("apply", help="write tags (needs a recent dry run of the same mapping)")
+    for x in (tp, ta):
+        x.add_argument("--instance", required=True)
+        x.add_argument("--mapping", type=Path, default=None)
+        x.add_argument("--resume", type=int, default=None, help="job id to resume")
+    ta.add_argument(
+        "--accept-shift", action="store_true", help="go ahead although many tags would change"
+    )
+    tu = tsub.add_parser("undo", help="reverse a tag job (dry run unless --live)")
+    tu.add_argument("job", type=int)
+    tu.add_argument("--instance", required=True)
+    tu.add_argument("--live", action="store_true")
     return p
 
 
@@ -275,6 +336,7 @@ _COMMANDS = {
     "inventory": cmd_inventory,
     "models": cmd_models,
     "accel": cmd_accel,
+    "tag": cmd_tag,
 }
 
 

@@ -99,6 +99,13 @@ class AccelConfig(_Strict):
     llama_cpp: dict[Literal["cpu", "vulkan", "rocm"], Path] = Field(default_factory=dict)
 
 
+class TaggingConfig(_Strict):
+    # The operator's own label-to-tag mapping. Kept outside the repository.
+    mapping: Path = Path("/etc/sifter/mapping.toml")
+    # A live run needs a finished dry run of the same mapping within this time.
+    dry_run_max_age_h: float = Field(72, gt=0)
+
+
 class SifterConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/sifter")
@@ -116,6 +123,7 @@ class Config(_Strict):
     retry: RetryConfig = Field(default_factory=RetryConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     accel: AccelConfig = Field(default_factory=AccelConfig)
+    tagging: TaggingConfig = Field(default_factory=TaggingConfig)
 
     @field_validator("instances")
     @classmethod

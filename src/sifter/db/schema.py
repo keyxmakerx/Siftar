@@ -130,4 +130,15 @@ MIGRATIONS: list[str] = [
         value TEXT NOT NULL
     )
     """,
+    # 2: tag paths Sifter has created, per instance (vocabulary, not per-asset data)
+    """
+    CREATE TABLE tag_ids (
+        instance   TEXT NOT NULL,
+        value      TEXT NOT NULL,                   -- full tag name, e.g. Sifter/Scene/Sky
+        tag_id     TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (instance, value)
+    );
+    CREATE INDEX tag_ids_by_id ON tag_ids(instance, tag_id)
+    """,
 ]

@@ -1,0 +1,70 @@
+# Example label-to-tag mapping. Safe-for-work labels only.
+#
+# Copy this to the path set in [tagging] mapping (by default
+# /etc/sifter/mapping.toml), keep it outside the repository, and edit it to
+# suit your library. Every tag lands under the parent tag ("Sifter" unless
+# you changed it), so "Scene/Sky" becomes "Sifter/Scene/Sky" in Immich.
+#
+# The first part of each tag path is its family. Families can be turned off,
+# and each has a score threshold (0 to 1) and a most-tags-per-photo limit.
+#
+# Labels that suggest a minor are never used, whatever this file says.
+
+[families.Scene]
+threshold = 0.40
+max = 5
+
+[families.Animal]
+threshold = 0.50
+max = 3
+
+[families.Object]
+threshold = 0.45
+max = 5
+
+[families.Style]
+enabled = false            # switched off until you want it
+
+# One model label -> one tag. "model" is the name in the model's manifest.
+[[labels]]
+model = "example-tagger"
+label = "sky"
+tag = "Scene/Sky"
+
+[[labels]]
+model = "example-tagger"
+label = "beach"
+tag = "Scene/Beach"
+
+[[labels]]
+model = "example-tagger"
+label = "mountain"
+tag = "Scene/Mountains"
+
+[[labels]]
+model = "example-tagger"
+label = "dog"
+tag = "Animal/Dog"
+
+[[labels]]
+model = "example-tagger"
+label = "cat"
+tag = "Animal/Cat"
+threshold = 0.6            # this rule's own threshold wins over the family's
+
+[[labels]]
+model = "example-tagger"
+label = "bicycle"
+tag = "Object/Bicycle"
+
+[[labels]]
+model = "example-tagger"
+label = "screenshot"
+tag = "Style/Screenshot"
+
+# Every label in one of a model's categories -> "<family>/<Label In Title Case>".
+# Useful for models with thousands of labels.
+[[categories]]
+model = "example-tagger"
+category = "food"
+family = "Object"

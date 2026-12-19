@@ -61,6 +61,29 @@ class AssetRef(_Lenient):
         return AssetType.parse(self.type)
 
 
+class _TagId(_Lenient):
+    id: str
+
+
+class _AssetWithTags(AssetRef):
+    tags: list[_TagId] = []
+
+
+class TagRef(_Lenient):
+    """A tag: its id and full path. Only tags under Sifter's parent are kept."""
+
+    id: str
+    value: str
+
+
+class _TagList(_Lenient):
+    items: list[TagRef]
+
+
+class _Count(_Lenient):
+    count: int = 0
+
+
 class _SearchPage(_Lenient):
     items: list[AssetRef]
     nextPage: str | None = None  # noqa: N815
@@ -188,6 +211,43 @@ class ImmichClient:
     def asset(self, asset_id: str) -> AssetRef:
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
         return self._parse(AssetRef, body, asset_scoped=True)
+
+    def asset_tags(self, asset_id: str) -> tuple[AssetRef, set[str]]:
+        """The asset and the ids of the tags on it now (ids only, never names)."""
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        a = self._parse(_AssetWithTags, body, asset_scoped=True)
+        return a, {t.id for t in a.tags}
+
+    def tags_under(self, parent: str) -> dict[str, str]:
+        """Every tag at or below ``parent``: full path -> id. Other tags are dropped unread."""
+        raw = self._request("GET", "/tags", asset_scoped=False)
+        items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
+        return {
+            t.value: t.id for t in items if t.value == parent or t.value.startswith(parent + "/")
+        }
+
+    def upsert_tags(self, paths: list[str]) -> dict[str, str]:
+        """Create tags by full path (parents too). Returns path -> id for the paths asked."""
+        raw = self._request("PUT", "/tags", asset_scoped=False, json={"tags": sorted(paths)})
+        items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
+        want = set(paths)
+        got = {t.value: t.id for t in items if t.value in want}
+        if set(got) != want:
+            raise ServiceFault(ErrorCode.BAD_RESPONSE)
+        return got
+
+    def add_tags(self, asset_id: str, tag_ids: list[str]) -> None:
+        body = {"tagIds": [_uuid(t) for t in sorted(tag_ids)], "assetIds": [_uuid(asset_id)]}
+        raw = self._request("PUT", "/tags/assets", asset_scoped=True, json=body)
+        self._parse(_Count, raw or {}, asset_scoped=True)
+
+    def remove_tag(self, asset_id: str, tag_id: str) -> None:
+        self._request(
+            "DELETE",
+            f"/tags/{_uuid(tag_id)}/assets",
+            asset_scoped=True,
+            json={"ids": [_uuid(asset_id)]},
+        )
 
     def iter_assets(
         self,

@@ -52,3 +52,7 @@ cpu_threads = 4
 # Folders holding llama.cpp builds (each with llama-bench and llama-server).
 # The GPU images ship these; leave empty to skip GGUF models.
 # llama_cpp = { vulkan = "/opt/llama/vulkan", rocm = "/opt/llama/rocm" }
+
+[tagging]
+mapping = "/etc/sifter/mapping.toml"    # your own label-to-tag mapping (see mapping.example.toml)
+dry_run_max_age_h = 72                  # a live run needs a dry run of the same mapping this recent

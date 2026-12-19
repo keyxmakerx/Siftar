@@ -49,6 +49,9 @@ local file the operator writes and keeps out of the repository.
 
 ## Content that is never tagged
 
-From the tagging release on, Sifter drops, before planning, any model label that indicates a minor, with no
-setting to turn this off. It never writes, matches or reports such a label,
-apart from a count.
+Before planning, Sifter checks every model label against a fixed list of words
+that suggest a minor. If one scores 0.2 or more on an asset, the asset is
+skipped completely: nothing is planned or written, Sifter's earlier tags on
+it are removed, and only a count is kept. A tag path that names a minor is
+never written. There is no setting to turn this off. See
+[tagging.md](tagging.md).

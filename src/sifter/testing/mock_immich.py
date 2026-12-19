@@ -43,8 +43,18 @@ def _asset(i: int, kind: str) -> dict[str, Any]:
         "isOffline": False,
         "visibility": "timeline",
         "exifInfo": {"description": CANARY, "city": CANARY, "make": CANARY},
-        "tags": [{"id": str(uuid.uuid4()), "name": CANARY, "value": f"{CANARY}/tag"}],
+        "tags": [dict(USER_TAG)],
     }
+
+
+# A tag the user made themselves, on every asset. Sifter must never read its
+# name, store it or remove it.
+USER_TAG = {
+    "id": "7a6a0000-0000-4000-8000-00000000aaaa",
+    "name": "tag",
+    "value": f"{CANARY}/tag",
+    "parentId": None,
+}
 
 
 @dataclass
@@ -55,7 +65,9 @@ class MockImmich:
     n_videos: int = 0
     version: tuple[int, int, int] = (2, 5, 0)
     owner_id: str = OWNER_ID
-    permissions: list[str] = field(default_factory=lambda: ["asset.read", "tag.asset"])
+    permissions: list[str] = field(
+        default_factory=lambda: ["asset.read", "tag.read", "tag.create", "tag.asset"]
+    )
     api_key: str = "test-key"
     cursor_paging: bool = False
 
@@ -63,16 +75,29 @@ class MockImmich:
     down: bool = False
     timeout: bool = False
     asset_status: dict[str, int] = field(default_factory=dict)
+    tag_write_status: dict[str, int] = field(default_factory=dict)  # asset id -> status
     next_statuses: list[int] = field(default_factory=list)
     garbage_search: bool = False
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
 
     calls: int = 0
+    writes: int = 0
 
     def __post_init__(self) -> None:
         self.assets: list[dict[str, Any]] = [_asset(i, "IMAGE") for i in range(self.n_images)] + [
             _asset(self.n_images + i, "VIDEO") for i in range(self.n_videos)
         ]
+        self.tags: dict[str, dict[str, Any]] = {
+            USER_TAG["id"]: dict(USER_TAG),
+            "7a6a0000-0000-4000-8000-00000000aaab": {
+                "id": "7a6a0000-0000-4000-8000-00000000aaab",
+                "name": CANARY,
+                "value": CANARY,
+                "parentId": None,
+            },
+        }
+        self.tags[USER_TAG["id"]]["parentId"] = "7a6a0000-0000-4000-8000-00000000aaab"
+        self._by_id = {a["id"]: a for a in self.assets}
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -80,6 +105,75 @@ class MockImmich:
 
     def asset_ids(self) -> list[str]:
         return [a["id"] for a in self.assets]
+
+    def tag_values(self, asset_id: str) -> set[str]:
+        """Full tag paths on an asset (test helper; tests never log these)."""
+        return {self.tags[t["id"]]["value"] for t in self._by_id[asset_id]["tags"]}
+
+    def tag_id(self, value: str) -> str | None:
+        for t in self.tags.values():
+            if t["value"] == value:
+                return t["id"]
+        return None
+
+    # -- tags -------------------------------------------------------------
+
+    def _upsert(self, paths: list[str]) -> list[dict[str, Any]]:
+        out = []
+        for path in paths:
+            parent_id = None
+            parts = path.split("/")
+            for i in range(len(parts)):
+                value = "/".join(parts[: i + 1])
+                tid = self.tag_id(value)
+                if tid is None:
+                    tid = str(uuid.uuid4())
+                    self.tags[tid] = {
+                        "id": tid,
+                        "name": parts[i],
+                        "value": value,
+                        "parentId": parent_id,
+                        "createdAt": "2026-01-01T00:00:00.000Z",
+                        "updatedAt": "2026-01-01T00:00:00.000Z",
+                    }
+                parent_id = tid
+            out.append(self.tags[parent_id])
+        return out
+
+    def _tag_assets(self, body: dict[str, Any]) -> httpx.Response:
+        count = 0
+        for aid in body.get("assetIds", []):
+            if aid in self.tag_write_status:
+                return self._err(self.tag_write_status[aid])
+            a = self._by_id.get(aid)
+            if a is None:
+                return self._err(400)
+            for tid in body.get("tagIds", []):
+                if tid not in self.tags:
+                    return self._err(400)
+                if all(t["id"] != tid for t in a["tags"]):
+                    a["tags"].append(dict(self.tags[tid]))
+                    count += 1
+        self.writes += 1
+        return httpx.Response(200, json={"count": count})
+
+    def _untag(self, tid: str, body: dict[str, Any]) -> httpx.Response:
+        if tid not in self.tags:
+            return self._err(400)
+        out = []
+        for aid in body.get("ids", []):
+            if aid in self.tag_write_status:
+                return self._err(self.tag_write_status[aid])
+            a = self._by_id.get(aid)
+            if a is None:
+                out.append({"id": aid, "success": False, "error": "not_found"})
+                continue
+            before = len(a["tags"])
+            a["tags"] = [t for t in a["tags"] if t["id"] != tid]
+            ok = len(a["tags"]) < before
+            out.append({"id": aid, "success": ok, **({} if ok else {"error": "not_found"})})
+        self.writes += 1
+        return httpx.Response(200, json=out)
 
     # -- handler ----------------------------------------------------------
 
@@ -133,6 +227,15 @@ class MockImmich:
             if self.garbage_search:
                 return httpx.Response(200, content=f"<html>{CANARY}</html>".encode())
             return self._search(json.loads(request.content or b"{}"))
+        if method == "GET" and path == "/api/tags":
+            return httpx.Response(200, json=list(self.tags.values()))
+        if method == "PUT" and path == "/api/tags":
+            return httpx.Response(200, json=self._upsert(json.loads(request.content)["tags"]))
+        if method == "PUT" and path == "/api/tags/assets":
+            return self._tag_assets(json.loads(request.content))
+        m = re.fullmatch(r"/api/tags/([0-9a-f-]{36})/assets", path)
+        if method == "DELETE" and m:
+            return self._untag(m.group(1), json.loads(request.content or b"{}"))
         m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})", path)
         if method == "GET" and m:
             aid = m.group(1)
