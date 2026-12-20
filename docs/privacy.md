@@ -34,6 +34,14 @@ reads exception messages, and strips the message from third-party log
 records. In strict mode (`SIFTAR_LOG_STRICT=1`, always on in CI) a violation
 fails the test; in production it is redacted and counted.
 
+## Text read from pictures
+
+Reading text in pictures (off by default, see [text.md](text.md)) is the one
+place Siftar handles a description. It reads the description and the text the
+model found into memory, writes Siftar's own marked block back into Immich and
+drops both. The database keeps only a fingerprint (an HMAC with a key in the
+database) of the block it wrote, so it can tell its block from yours.
+
 ## What the database holds
 
 Ids, scores, plans, the ledger and history. No table has a column for a file

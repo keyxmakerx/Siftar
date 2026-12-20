@@ -19,3 +19,10 @@ title = "Drawing tagger"
 summary = "Tags drawings, illustrations and 3D renders with booru-style tags (WD ViT v3)."
 license = "Apache-2.0"
 upstream = "SmilingWolf/wd-vit-tagger-v3"
+
+[[models]]
+name = "paddle-ocr-en"
+title = "Text reader"
+summary = "Reads printed text in pictures (signs, screenshots, posters) into a Siftar block of the description."
+license = "Apache-2.0"
+upstream = "PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt"

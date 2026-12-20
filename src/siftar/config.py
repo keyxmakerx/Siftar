@@ -268,6 +268,26 @@ class RoutingConfig(_Strict):
     timeout_s: float = Field(30, gt=0, le=300)
 
 
+class OcrConfig(_Strict):
+    """Read text in pictures (see describe/ and ocr/). Switched on from the web
+    page (off by default); these settings shape how it runs once it is on."""
+
+    model: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")] = "paddle-ocr-en"
+    # Pictures that routing sorted into these styles are read. With routing
+    # off, or all_images on, every picture is read.
+    styles: list[Literal["photo", "drawing", "3d", "text"]] = Field(
+        default_factory=lambda: ["text"], max_length=4
+    )
+    all_images: bool = False
+    # A dry run reads this many pictures (each one is real work), counts what
+    # would change, and keeps nothing of the text.
+    dry_run_sample: int = Field(300, ge=1, le=100_000)
+    # A live run needs a finished dry run of the same model and settings within this time.
+    dry_run_max_age_h: float = Field(72, gt=0)
+    max_chars: int = Field(2000, ge=20, le=4000)  # per picture
+    preview_px: int = Field(1440, ge=256, le=4096)
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -309,6 +329,7 @@ class Config(_Strict):
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)
+    ocr: OcrConfig = Field(default_factory=OcrConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
 

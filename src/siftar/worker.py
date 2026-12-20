@@ -75,6 +75,9 @@ def run_one(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
+        if kind is JobKind.OCR and _ocr_stale(conn, cfg, row, live):
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+            return job_id
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
@@ -144,6 +147,10 @@ def run_one(
                 from .routing.job import run_route_job
 
                 run_route_job(conn, cfg, instance, client, job_id=job_id, **kw)
+            elif kind is JobKind.OCR:
+                from .ocr.job import run_ocr_job
+
+                run_ocr_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.TRANSFER:
                 from .transfer import TransferSpec, run_transfer_job
 
@@ -178,6 +185,24 @@ def run_one(
         set_state(conn, job_id, JobState.FAILED, PauseReason.SIFTAR_FAULT)
         safelog.emit(WORKER_FAILED, job=Ref(f"job-{job_id}"), **safelog.exc_fields(exc))
     return job_id
+
+
+def _ocr_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, live: bool) -> bool:
+    """A text job waits if reading was switched off, or (live) the model in use
+    or the settings changed since its dry run."""
+    from .describe.blocks import Kind
+    from .describe.job import is_on
+    from .models.store import ModelError
+    from .ocr.job import version
+
+    if not is_on(conn, Kind.OCR):
+        return True
+    if not live:
+        return False
+    try:
+        return version(conn, cfg) != row["rules_version"]
+    except ModelError:
+        return True
 
 
 def _moved_from(conn: sqlite3.Connection, job_id: int) -> list[str]:

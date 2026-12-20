@@ -100,6 +100,7 @@ class FileRole(enum.StrEnum):
     PROJECTOR = "projector"  # GGUF vision projector (mmproj)
     LABELS = "labels"
     CONFIG = "config"
+    DETECTOR = "detector"  # OCR: the text detector (the recogniser is the model file)
 
 
 # Extensions allowed per role. Anything else, and every pickle-capable format,
@@ -110,6 +111,7 @@ _ALLOWED_EXT: dict[FileRole, frozenset[str]] = {
     FileRole.PROJECTOR: frozenset({".gguf"}),
     FileRole.LABELS: frozenset({".csv", ".json", ".txt"}),
     FileRole.CONFIG: frozenset({".json"}),
+    FileRole.DETECTOR: frozenset({".onnx"}),
 }
 FORBIDDEN_EXT = frozenset(
     {".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".joblib", ".npy", ".npz", ".h5", ".pb"}
@@ -234,6 +236,14 @@ class Manifest(_Strict):
             raise ManifestError("model file does not match the declared format")
         if self.format is Format.ONNX and any(f.role is FileRole.PROJECTOR for f in self.files):
             raise ManifestError("projector files are for GGUF models")
+        detectors = [f for f in self.files if f.role is FileRole.DETECTOR]
+        if self.task is Task.OCR:
+            if self.format is not Format.ONNX or self.output is not Output.TEXT:
+                raise ManifestError("an OCR model is ONNX with text output")
+            if len(detectors) != 1 or self.labels_file() is None:
+                raise ManifestError("an OCR model has one detector and a character list")
+        elif detectors:
+            raise ManifestError("detector files are for OCR models")
         has_labels = any(f.role is FileRole.LABELS for f in self.files)
         if self.labels is not None and not has_labels:
             raise ManifestError("a labels spec needs a labels file")
@@ -260,6 +270,9 @@ class Manifest(_Strict):
 
     def labels_file(self) -> ModelFile | None:
         return next((f for f in self.files if f.role is FileRole.LABELS), None)
+
+    def detector_file(self) -> ModelFile | None:
+        return next((f for f in self.files if f.role is FileRole.DETECTOR), None)
 
 
 def load_manifest(path: Path) -> Manifest:

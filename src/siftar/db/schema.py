@@ -337,4 +337,30 @@ MIGRATIONS: list[str] = [
     );
     ALTER TABLE models ADD COLUMN styles TEXT
     """,
+    # 12: Siftar's blocks in Immich descriptions (see describe/): text read in
+    # a picture, a description, speech. Rows hold a fingerprint (HMAC) of the
+    # block Siftar wrote, never its text. "released" marks a block someone else
+    # changed or removed: Siftar leaves that one alone from then on. Safety
+    # holds: assets the minor-safety filter stopped because of text read in
+    # them; they get no Siftar tags or blocks. Ids only.
+    """
+    CREATE TABLE describe_state (
+        instance      TEXT NOT NULL REFERENCES instances(id),
+        asset_id      TEXT NOT NULL,
+        kind          TEXT NOT NULL,                -- ocr, caption, speech
+        mac           TEXT,                         -- the block Siftar wrote (NULL: none)
+        released      INTEGER NOT NULL DEFAULT 0,
+        model         TEXT,                         -- name@version that read it
+        job_id        INTEGER REFERENCES jobs(id),
+        at            TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id, kind)
+    );
+    CREATE TABLE safety_holds (
+        instance   TEXT NOT NULL REFERENCES instances(id),
+        asset_id   TEXT NOT NULL,
+        source     TEXT NOT NULL,                   -- ocr, caption, speech
+        at         TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    )
+    """,
 ]

@@ -38,7 +38,7 @@ from ..ledger import Action, Change, entries, mark_undone, record
 from ..rails import KillSwitch
 from ..safelog import Event, Level, Ref
 from . import store as mstore
-from .manifest import Manifest
+from .manifest import Manifest, Task
 from .store import ModelStatus, ModelStore
 from .update import read_check, request_check
 
@@ -211,6 +211,9 @@ def test_new_versions(
             mstore.hold(conn, name, version)
             counts["held"] += 1
             continue
+        if m.task is Task.OCR:
+            counts["ready" if _test_ocr(conn, cfg, store, m) else "held"] += 1
+            continue
         try:
             new = make(m)
         except SiftarError:
@@ -263,6 +266,50 @@ def test_new_versions(
         )
         counts["ready" if ok else "held"] += 1
     return counts
+
+
+def _test_ocr(conn: sqlite3.Connection, cfg: Config, store: ModelStore, m: Manifest) -> bool:
+    """Self-test a text reader; a new version must read at least as well as the active one."""
+    from ..ocr.reader import OcrReader
+    from ..ocr.selftest import phrases_read, run_ocr_self_test
+    from ..scoring.scorer import pick_backend
+
+    def load(man: Manifest) -> OcrReader:
+        return OcrReader(
+            store, man, backend=pick_backend(conn, cfg, man.name), threads=cfg.accel.cpu_threads
+        )
+
+    try:
+        new = load(m)
+    except SiftarError:
+        new = None
+    res = run_ocr_self_test(conn, store, m, reader=new, record=False)
+    active = mstore.active_version(conn, m.name)
+    ok = bool(res["passed"])
+    result = {k: v for k, v in res.items() if k != "passed"}
+    if ok and new is not None and active is not None and active != m.version:
+        try:
+            old = phrases_read(load(store.get_manifest(m.name, active)))
+        except (SiftarError, OSError, ValueError):
+            old = 0
+        result["active_phrases_read"] = old
+        ok = int(res.get("phrases_read", 0)) >= old
+    # Text readers have no labels to compare: reading as well counts as agreeing.
+    result["agreement_pm"] = 1000 if ok else 0
+    with tx(conn):
+        conn.execute(
+            "UPDATE models SET status = ?, test_result = ?, updated_at = ?"
+            " WHERE name = ? AND version = ?",
+            (
+                (ModelStatus.TESTED if ok else ModelStatus.HELD).value,
+                json.dumps({"passed": ok, **result}),
+                utcnow(),
+                m.name,
+                m.version,
+            ),
+        )
+        kv_set(conn, _kv_compared(m.name, m.version), json.dumps(active))
+    return ok
 
 
 def tend(

@@ -109,3 +109,35 @@ def flagged(scores: Mapping[str, float] | Iterable[tuple[str, float]]) -> bool:
     """True if any minor-indicating label scores at or above the safety threshold."""
     items = scores.items() if isinstance(scores, Mapping) else scores
     return any(s >= SAFETY_MIN_SCORE and indicates_minor(lbl) for lbl, s in items)
+
+
+def text_flagged(text: str) -> bool:
+    """True if text read from an asset (in the picture, a description of it, or
+    its speech) names a minor anywhere. Checked before any write; a hit is
+    treated like an image hit: the asset gets nothing from Siftar."""
+    return indicates_minor(text)
+
+
+# -- safety holds -------------------------------------------------------------
+# An asset stopped because of text read from it has no score that says so,
+# so it is held by id. Held assets get no Siftar tags (the tag planner checks)
+# and no Siftar blocks. There is no way to release a hold from the page or a
+# setting, by design.
+
+
+def hold(conn, instance: str, asset_id: str, source: str) -> None:  # noqa: ANN001
+    """Hold an asset for safety. Call inside a transaction."""
+    from ..db import utcnow
+
+    conn.execute(
+        "INSERT INTO safety_holds(instance, asset_id, source, at) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(instance, asset_id) DO NOTHING",
+        (instance, asset_id, source, utcnow()),
+    )
+
+
+def held(conn, instance: str, asset_id: str) -> bool:  # noqa: ANN001
+    row = conn.execute(
+        "SELECT 1 FROM safety_holds WHERE instance = ? AND asset_id = ?", (instance, asset_id)
+    ).fetchone()
+    return row is not None

@@ -90,7 +90,7 @@ def sniff_ok(path: Path, role: FileRole, fmt: Format) -> bool:
         return False  # pickle protocol header, or a zip (torch checkpoints)
     if role in (FileRole.MODEL, FileRole.PROJECTOR) and path.suffix.lower() == ".gguf":
         return head[:4] == b"GGUF"
-    if role is FileRole.MODEL and fmt is Format.ONNX:
+    if role in (FileRole.MODEL, FileRole.DETECTOR) and fmt is Format.ONNX:
         # ONNX is protobuf; field 1 (ir_version) is a varint, so the first byte is 0x08.
         return head[:1] == b"\x08"
     if role in (FileRole.LABELS, FileRole.CONFIG):

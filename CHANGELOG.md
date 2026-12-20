@@ -24,6 +24,15 @@ notes on the GitHub releases page.
   knows any child-safety label always runs on everything. Sort by style on
   the Models page, or `siftar route`; tag new uploads sorts its own items.
   The page shows counts per style only. New `[routing]` settings.
+- **Text in pictures** (off by default). With the catalogue's Text reader
+  (`paddle-ocr-en`, Apache-2.0) switched on, Siftar reads printed text in
+  pictures sorted into the Text style and adds it to each one's Immich
+  description in a block marked "Siftar: text in picture", so Immich's search
+  finds it. What you wrote is never changed, a block you edit is left alone,
+  and undo takes the blocks back out. The child-safety filter screens the text
+  first; a hit removes Siftar's tags and blocks from that picture and holds
+  it. Siftar never keeps the text: only a fingerprint and counts. Models >
+  Text in pictures, or `siftar ocr`. New `[ocr]` settings. See docs/text.md.
 
 ### Changed
 
