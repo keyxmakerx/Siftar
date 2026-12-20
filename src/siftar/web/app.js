@@ -2633,7 +2633,9 @@
         h("option", { value: "album" }, "One of my Immich albums"));
       const source = h("input.in", { id: "lt-src", type: "text", maxlength: 200, autocomplete: "off", spellcheck: "false", "aria-describedby": "lt-src-note" });
       const srcNote = h("p.note", { id: "lt-src-note" });
+      const srcLabel = h("span", "Tag");
       const sayKind = () => {
+        srcLabel.textContent = kind.value === "tag" ? "Tag" : "Album";
         srcNote.textContent = kind.value === "tag"
           ? "Type the tag exactly as Immich shows it, with its parents, like Hobbies/Kites."
           : "Type the album's name exactly as Immich shows it.";
@@ -2655,7 +2657,7 @@
         h("label.f", { for: "lt-name" }, "Name of the new tag", name),
         h("p.note", { id: "lt-name-note" }, `Siftar adds it as ${data.parent}/${data.family}/<name>. It never changes your own tags or albums.`),
         h("label.f", { for: "lt-kind" }, "Examples", kind),
-        h("label.f", { for: "lt-src" }, kind.value === "tag" ? "Tag" : "Album", source),
+        h("label.f", { for: "lt-src" }, srcLabel, source),
         srcNote,
         slot,
         h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
@@ -2795,13 +2797,15 @@
     }
 
     const parts = [h("h3", t.name, state), h("div.act", ...acts), ...lines];
+    const wide = h("div.wide");
     if (shown && !running) {
-      parts.push(h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`));
-      if (!shown.current_clip) parts.push(checkLine("warn", "Immich's picture model has changed", "Learn again so it matches."));
-      parts.push(...learnedVersion(t, shown, slot));
-      if (on) parts.push(h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it."));
+      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
+      if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
+      add(wide, learnedVersion(t, shown, slot));
+      if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
-    parts.push(slot);
+    add(wide, [slot]);
+    parts.push(wide);
     return h("section.card.job", ...parts);
   }
 
