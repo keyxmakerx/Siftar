@@ -222,7 +222,7 @@ MIGRATIONS: list[str] = [
     );
     CREATE TABLE auth_sessions (
         id          TEXT PRIMARY KEY,               -- sha256 hex of the cookie token
-        level       TEXT NOT NULL,                  -- full, or totp (password done, code next)
+        level       TEXT NOT NULL,                  -- full, second (code or passkey due), or enrol
         created_at  TEXT NOT NULL,
         last_seen   TEXT NOT NULL,
         expires_at  TEXT NOT NULL
