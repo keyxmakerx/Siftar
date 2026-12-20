@@ -39,6 +39,7 @@ class Action(enum.StrEnum):
     STACK_CREATE = "stack.create"
     STACK_DELETE = "stack.delete"
     MODEL_SWITCH = "model.switch"  # which version of a model is on (no Immich write)
+    LEARNED_SWITCH = "learned.switch"  # which version of a learned tag is on (no Immich write)
 
 
 _INVERSE: dict[Action, Action] = {

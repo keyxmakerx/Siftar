@@ -31,6 +31,7 @@ class Plan:
     safety_skip: bool = False
     dropped_by_limit: int = 0
     blocked: int = 0  # candidate tags whose own path names a minor; never written
+    learned_held: int = 0  # learned tags held back: the safety models haven't scored it
 
 
 def plan_tags(

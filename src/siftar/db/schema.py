@@ -389,4 +389,52 @@ MIGRATIONS: list[str] = [
         resolved    INTEGER NOT NULL DEFAULT 0
     )
     """,
+    # 13: learned tags (see learned/): tags taught by example. The operator's
+    # tag name and example source name are their own settings, like rules,
+    # and never leave the database (logs, reports and audit rows hold the id).
+    # A version is one learned classifier: weights plus the threshold it uses;
+    # nudging the threshold makes a new version that shares its weights
+    # ("weights" names the version that trained them). "curve" holds held-out
+    # counts per threshold step, counts only. Embeddings are Immich's CLIP
+    # vectors (float16), kept here only, for learning and re-scoring; never
+    # logged, reported or exported. "clip" is the CLIP model's fingerprint.
+    """
+    CREATE TABLE learned_tags (
+        id              INTEGER PRIMARY KEY,
+        instance        TEXT NOT NULL REFERENCES instances(id),
+        name            TEXT NOT NULL,              -- operator's setting: <parent>/Custom/<name>
+        source_kind     TEXT NOT NULL,              -- tag or album
+        source_name     TEXT NOT NULL,              -- operator's setting, as typed
+        source_id       TEXT,                       -- Immich id, found by the check
+        check_state     TEXT NOT NULL,              -- pending, running, passed, failed
+        check_code      TEXT,
+        check_count     INTEGER,
+        active_version  INTEGER,                    -- what the tag plan uses (NULL: off)
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        UNIQUE (instance, name)
+    );
+    CREATE TABLE learned_versions (
+        learned_id  INTEGER NOT NULL REFERENCES learned_tags(id),
+        version     INTEGER NOT NULL,
+        weights     INTEGER NOT NULL,               -- version that trained the weights
+        job_id      INTEGER REFERENCES jobs(id),
+        clip        TEXT NOT NULL,
+        probe       BLOB NOT NULL,                  -- float32: mean, scale, weights, bias
+        threshold   REAL NOT NULL,
+        curve       TEXT NOT NULL,                  -- JSON counts per threshold step
+        examples    INTEGER NOT NULL,
+        others      INTEGER NOT NULL,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (learned_id, version)
+    );
+    CREATE TABLE embeddings (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        clip        TEXT NOT NULL,
+        vec         BLOB NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    )
+    """,
 ]

@@ -35,6 +35,7 @@ class JobKind(enum.StrEnum):
     SCORE = "score"
     MODEL_SWITCH = "model_switch"  # switch a model's version (database only)
     ROUTE = "route"  # sort assets into styles with Immich's CLIP (writes nothing to Immich)
+    LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):

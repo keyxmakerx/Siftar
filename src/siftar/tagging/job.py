@@ -19,7 +19,7 @@ import json
 import sqlite3
 from collections.abc import Callable
 from collections.abc import Mapping as MappingT
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..config import Config
@@ -50,7 +50,7 @@ from ..safelog import Report
 from . import registry, scores
 from .plan import Plan, family_of, plan_tags
 from .safety import indicates_minor
-from .vocab import Mapping, load_mapping
+from .vocab import LabelRule, Mapping, load_mapping
 from .writer import TagWriter
 
 
@@ -61,6 +61,16 @@ class DryRunRequired(SiftarError):
 def mapping_version(path: Path) -> str:
     """A hash of the mapping file, so a live run can match its dry run."""
     return "map-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def tag_rules_version(conn: sqlite3.Connection, path: Path, instance: str) -> str:
+    """What a tag dry run and its live run must share: the mapping file and the
+    learned tags that are on for this server (each with its version)."""
+    from ..learned.store import fingerprint as learned_fingerprint
+
+    base = mapping_version(path) if path.exists() else "map-inline"
+    learned = learned_fingerprint(conn, instance)
+    return base if learned is None else f"{base}+{learned}"
 
 
 def models_version(versions: MappingT[str, str]) -> str:
@@ -113,6 +123,29 @@ def model_versions(conn: sqlite3.Connection, m: Mapping) -> dict[str, str]:
     return out
 
 
+def safety_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """Models whose labels include any on the minor-safety list. A learned tag
+    is planned only on items all of these have scored (see _Planner). A model
+    whose labels can't be read counts as one, to err towards holding back."""
+    from ..scoring.labels import load_labels
+
+    store = mstore.ModelStore(cfg.models.dir)
+    out: set[str] = set()
+    for name, ver in versions.items():
+        try:
+            m = store.get_manifest(name, ver)
+            lf = m.labels_file()
+            if lf is None:
+                raise KeyError("labels")
+            labels, _ = load_labels(store.final_dir(m) / lf.path, m.labels)
+        except (KeyError, OSError, ValueError, TypeError, SiftarError):
+            out.add(name)
+            continue
+        if any(indicates_minor(str(n)) for n in labels):
+            out.add(name)
+    return frozenset(out)
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
     from ..scoring.labels import load_labels
@@ -142,23 +175,54 @@ class _Planner:
         versions: dict[str, str],
         categories: MappingT[str, MappingT[str, str]] | None,
     ) -> None:
+        from ..learned import LABEL
+        from ..learned.store import active
+
         self.conn = conn
         self.instance = instance
-        self.mapping = mapping
         self.versions = versions
         self.categories = categories
         self.parent = cfg.siftar.parent_tag
         self.max_per_asset = cfg.rails.max_tags_per_asset
+        # Learned tags that are on: one rule each, scored like a one-label model.
+        self.learned = active(conn, instance)
+        self.all_versions = dict(versions)
+        if self.learned:
+            rules = [
+                LabelRule(model=a.model, label=LABEL, tag=a.tag, threshold=a.threshold)
+                for a in self.learned
+            ]
+            mapping = Mapping(
+                families=dict(mapping.families),
+                labels=[*mapping.labels, *rules],
+                categories=list(mapping.categories),
+            )
+            self.all_versions.update({a.model: a.weights_version for a in self.learned})
+            self.safety = safety_models(cfg, versions)
+        else:
+            self.safety = frozenset()
+        self.mapping = mapping
 
     def plan(self, asset_id: str) -> Plan:
-        outs = scores.get(self.conn, self.instance, asset_id, self.versions, self.categories)
-        return plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
+        outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
+        held = 0
+        if self.learned:
+            from ..learned import is_learned
+
+            own = {o.model for o in outs if not is_learned(o.model)}
+            if not own or not self.safety <= own:
+                # Not yet seen by the models that carry the child-safety labels:
+                # no learned tag until they have, so the filter always runs first.
+                held = sum(1 for o in outs if is_learned(o.model))
+                outs = [o for o in outs if not is_learned(o.model)]
+        p = plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
+        return replace(p, learned_held=held) if held else p
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []
         after: str | None = None
         while True:
-            ids = scores.page(self.conn, self.instance, self.versions, after, page)
+            ids = scores.page(self.conn, self.instance, self.all_versions, after, page)
             if not ids:
                 return out
             out += ids
@@ -200,9 +264,9 @@ def run_tag_job(
             mapping = load_mapping(path)
         except (OSError, ValueError):
             raise SiftarError(ErrorCode.MAPPING) from None
-    rules_version = mapping_version(path) if path.exists() else "map-inline"
     with tx(conn):
         ensure_row(conn, instance)
+    rules_version = tag_rules_version(conn, path, instance)
 
     mode = JobMode.LIVE if live else JobMode.DRY_RUN
     if job_id is None:
@@ -258,7 +322,10 @@ def run_tag_job(
     stop = (scope.stop if scope is not None else None) or SameTagStop(
         cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets
     )
-    exempt = set(cfg.rails.same_tag_exempt)
+    from ..learned import LEARNED_FAMILY
+
+    # Learned tags always count for the runaway-tag stop.
+    exempt = set(cfg.rails.same_tag_exempt) - {LEARNED_FAMILY}
     parent = cfg.siftar.parent_tag
 
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
@@ -283,7 +350,7 @@ def run_tag_job(
         if scope is not None:
             ids = [a for a in scoped if a > (cursor or "")][:size]
         else:
-            ids = scores.page(conn, instance, versions, cursor, size)
+            ids = scores.page(conn, instance, planner.all_versions, cursor, size)
         nxt = ids[-1] if len(ids) == size else None
         return ids, nxt
 
@@ -308,6 +375,7 @@ def run_tag_job(
             runner.report.add("assets_safety_skipped")
         runner.report.add("tags_dropped_by_limit", p.dropped_by_limit)
         runner.report.add("tags_blocked_safety", p.blocked)
+        runner.report.add("learned_held_for_safety", p.learned_held)
         stop.observe(t for t in p.tags if family_of(t, parent) not in exempt)
         writer.apply(asset_id, p.tags, batch)
 
