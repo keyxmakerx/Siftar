@@ -13,6 +13,8 @@ dependencies = [
     "pydantic>=2.7,<3",
     "starlette>=0.40",
     "uvicorn>=0.30",
+    "cryptography>=44",  # passkeys, sealed server keys
+    "segno>=1.6",  # the authenticator-app QR code
 ]
 
 [project.optional-dependencies]
