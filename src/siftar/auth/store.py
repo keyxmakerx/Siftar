@@ -105,7 +105,14 @@ def require_password(conn: sqlite3.Connection, password: object) -> None:
     """The one re-check for anything that changes how you sign in (adding
     two-factor or a passkey, changing the password, ...). Refuses with
     ``password_needed``, ``too_many_attempts`` or ``wrong_password``; a wrong
-    password counts towards the lockout."""
+    password counts towards the lockout.
+
+    Call it before opening the change's transaction: it writes the failure
+    in its own, so a rollback can't erase it. Raises RuntimeError if called
+    inside one.
+    """
+    if conn.in_transaction:
+        raise RuntimeError("require_password must run outside a transaction")
     if not isinstance(password, str) or not password:
         raise AuthRefused("password_needed")
     if locked_out(conn):
