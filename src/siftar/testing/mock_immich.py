@@ -96,6 +96,7 @@ class MockImmich:
     corrupt_originals: set[str] = field(default_factory=set)  # downloads that come back damaged
     upload_status: int | None = None  # fail every upload with this status
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
+    server_ocr: bool = False  # what /server/features says about Immich's own OCR
 
     calls: int = 0
     writes: int = 0
@@ -174,6 +175,12 @@ class MockImmich:
         if new_file:
             self._fill(a)
             a["checksum"] = base64.b64encode(hashlib.sha1(updated_at.encode()).digest()).decode()  # noqa: S324
+
+    def description(self, asset_id: str) -> str:
+        return str(self._by_id[asset_id]["exifInfo"].get("description") or "")
+
+    def set_description(self, asset_id: str, text: str) -> None:
+        self._by_id[asset_id]["exifInfo"]["description"] = text
 
     def asset_ids(self) -> list[str]:
         return [a["id"] for a in self.assets]
@@ -350,6 +357,8 @@ class MockImmich:
         method = request.method
         if method == "GET" and path == "/api/server/ping":
             return httpx.Response(200, json={"res": "pong"})
+        if method == "GET" and path == "/api/server/features":
+            return httpx.Response(200, json={"ocr": self.server_ocr, "smartSearch": True})
         if method == "GET" and path == "/api/server/version":
             major, minor, patch = self.version
             return httpx.Response(
@@ -574,6 +583,18 @@ class MockImmich:
                 200, content=self.preview_bytes(aid), headers={"content-type": "image/jpeg"}
             )
         m = re.fullmatch(r"/api/assets/([0-9a-f-]{36})", path)
+        if method == "PUT" and m:
+            aid = m.group(1)
+            if aid in self.tag_write_status:
+                return self._err(self.tag_write_status[aid])
+            if aid not in self._by_id:
+                return self._err(404)
+            body = json.loads(request.content)
+            a = self._by_id[aid]
+            if "description" in body:
+                a["exifInfo"]["description"] = str(body["description"])
+            self.writes += 1
+            return httpx.Response(200, json=self._fill(a))
         if method == "GET" and m:
             aid = m.group(1)
             if aid in self.asset_status:

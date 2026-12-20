@@ -49,7 +49,7 @@ from ..rails import (
 from ..safelog import Report
 from . import registry, scores
 from .plan import Plan, family_of, plan_tags
-from .safety import indicates_minor
+from .safety import held, indicates_minor
 from .vocab import Mapping, load_mapping
 from .writer import TagWriter
 
@@ -151,6 +151,8 @@ class _Planner:
         self.max_per_asset = cfg.rails.max_tags_per_asset
 
     def plan(self, asset_id: str) -> Plan:
+        if held(self.conn, self.instance, asset_id):
+            return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.versions, self.categories)
         return plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
 

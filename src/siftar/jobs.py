@@ -35,6 +35,7 @@ class JobKind(enum.StrEnum):
     SCORE = "score"
     MODEL_SWITCH = "model_switch"  # switch a model's version (database only)
     ROUTE = "route"  # sort assets into styles with Immich's CLIP (writes nothing to Immich)
+    OCR = "ocr"  # read text in pictures into a Siftar block of the description
 
 
 class JobMode(enum.StrEnum):

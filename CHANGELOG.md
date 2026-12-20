@@ -45,6 +45,16 @@ notes on the GitHub releases page.
   `[notify]` section and turned on in Settings > Notifications after a test.
   URLs and tokens live in their own files, mounted into the web service only.
 
+- **Text in pictures** (off by default). With the catalogue's Text reader
+  (`paddle-ocr-en`, Apache-2.0) switched on, Siftar reads printed text in
+  pictures sorted into the Text style and adds it to each one's Immich
+  description in a block marked "Siftar: text in picture", so Immich's search
+  finds it. What you wrote is never changed, a block you edit is left alone,
+  and undo takes the blocks back out. The child-safety filter screens the text
+  first; a hit removes Siftar's tags and blocks from that picture and holds
+  it. Siftar never keeps the text: only a fingerprint and counts. Models >
+  Text in pictures, or `siftar ocr`. New `[ocr]` settings. See docs/text.md.
+
 ### Changed
 
 - `compose.yaml`: the web service set its user twice; once is enough.

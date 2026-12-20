@@ -79,7 +79,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "tags_owned": conn.execute("SELECT COUNT(*) FROM owned WHERE kind = 'tag'").fetchone()[0],
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
-            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize', 'transfer')"
+            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr')"
             " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }
@@ -174,6 +174,18 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
             {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
         ]
+    if r["kind"] == JobKind.OCR.value:
+        checks = [
+            {
+                "name": "same_text",
+                "state": "tripped" if r["pause_reason"] == "same_tag" else "ok",
+                "threshold": cfg.rails.same_tag_ratio,
+            },
+            {"name": "safety_filter", "state": "on", "value": c.get("assets_safety_skipped", 0)},
+            {"name": "your_text_kept", "state": "on", "value": c.get("blocks_changed_by_you", 0)},
+            {"name": "sample", "state": "on", "value": c.get("assets_read", 0)},
+            checks[-1],
+        ]
     if r["kind"] == JobKind.REORGANIZE.value and any(
         c.get(k)
         for k in (
@@ -202,7 +214,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     writable = (
         done
         and r["mode"] == JobMode.DRY_RUN.value
-        and r["kind"] in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
+        and r["kind"]
+        in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value, JobKind.OCR.value)
         and not (j["trash"] and not cfg.rules.allow_trash)
     )
     return {"job": j, "checks": checks, "can_write": writable}
