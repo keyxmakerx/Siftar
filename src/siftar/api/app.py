@@ -140,7 +140,12 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             (utcnow(), action, job_id),
         )
 
-    def endpoint(fn: Callable[..., Any], *, signed_in: bool = True) -> Callable[[Request], Any]:
+    def endpoint(
+        fn: Callable[..., Any], *, signed_in: bool = True, enrol: bool = False
+    ) -> Callable[[Request], Any]:
+        """``enrol``: also open to an "enrol" session (password done, no
+        passkey or app yet), which may only add one of those."""
+
         async def handler(request: Request) -> Response:
             if request.method == "POST" and not _origin_ok(cfg, request):
                 return _err("bad_origin", 403)
@@ -153,7 +158,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                         s = auth_store.session(conn, request.cookies.get(auth_routes.COOKIE))
                     finally:
                         conn.close()
-                    if s is None or s.level != "full":
+                    if s is not None and s.level == "enrol" and not enrol:
+                        return _err("protection_needed", 401)
+                    if s is None or s.level not in ("full", "enrol"):
                         return _err("unauthorised", 401)
                     request.state.session_id = s.id
             body: dict[str, Any] = {}

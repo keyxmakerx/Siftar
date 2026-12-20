@@ -18,6 +18,7 @@ from . import passwords, totp
 SESSION_IDLE = _dt.timedelta(hours=24)  # signed out after a day unused
 SESSION_MAX = _dt.timedelta(days=30)  # and after a month in any case
 PENDING_TTL = _dt.timedelta(minutes=5)  # password done, waiting for the code
+ENROL_TTL = _dt.timedelta(minutes=30)  # password done, no passkey or app set up yet
 CHALLENGE_TTL = _dt.timedelta(minutes=5)
 FAIL_WINDOW = _dt.timedelta(minutes=15)
 FAIL_LIMIT = 10
@@ -180,7 +181,7 @@ def clear_failures(conn: sqlite3.Connection) -> None:
 @dataclass(frozen=True)
 class Session:
     id: str  # sha256 of the cookie token
-    level: str  # "full" or "totp"
+    level: str  # "full", "totp" (code due) or "enrol" (must add a passkey or app)
     created_at: _dt.datetime
 
 
@@ -188,7 +189,8 @@ def new_session(conn: sqlite3.Connection, level: str) -> str:
     """Start a session and return its cookie token (kept only as a hash)."""
     token = secrets.token_urlsafe(32)
     now = _now()
-    expires = now + (PENDING_TTL if level == "totp" else SESSION_IDLE)
+    ttl = {"totp": PENDING_TTL, "enrol": ENROL_TTL}.get(level, SESSION_IDLE)
+    expires = now + ttl
     conn.execute(
         "INSERT INTO auth_sessions(id, level, created_at, last_seen, expires_at)"
         " VALUES (?, ?, ?, ?, ?)",
@@ -449,6 +451,15 @@ def passkey_rename(conn: sqlite3.Connection, passkey_id: int, name: object) -> b
 
 def passkey_delete(conn: sqlite3.Connection, passkey_id: int) -> bool:
     return conn.execute("DELETE FROM auth_passkeys WHERE id = ?", (passkey_id,)).rowcount == 1
+
+
+def protection(conn: sqlite3.Connection) -> str:
+    """The second check set up besides the password: "passkey", "app",
+    "both" or "none". With "none", a password sign-in only gets an "enrol"
+    session, good for adding one and nothing else."""
+    pk = conn.execute("SELECT 1 FROM auth_passkeys LIMIT 1").fetchone() is not None
+    app = totp_enabled(conn)
+    return "both" if pk and app else "passkey" if pk else "app" if app else "none"
 
 
 def summary(conn: sqlite3.Connection) -> dict[str, object]:

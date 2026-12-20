@@ -45,9 +45,17 @@ def web(cfg, conn):
     http.close()
 
 
-def _setup(http: TestClient, username: str = "owner", password: str = PW) -> None:
-    r = http.post("/api/auth/setup", json={"username": username, "password": password})
+def _setup(http: TestClient, *, full: bool = True) -> SoftKey | None:
+    """First-run setup. With ``full``, also adds a passkey, as the page makes
+    you do, so the session is a full one."""
+    r = http.post("/api/auth/setup", json={"username": "owner", "password": PW})
     assert r.status_code == 201, r.text
+    assert r.json() == {"signed_in": False, "step": "choose"}
+    if not full:
+        return None
+    key = SoftKey()
+    _add_passkey(http, key, "Setup")
+    return key
 
 
 def _failures(conn) -> int:
@@ -156,7 +164,15 @@ def test_setup_once_then_closed(web, conn):
     assert web.post("/api/auth/setup", json={"username": "o", "password": "short"}).json() == {
         "error": "weak_password"
     }
-    _setup(web)
+    _setup(web, full=False)
+    # A password alone is not enough: the session can only add a passkey or app.
+    r = web.get("/api/status")
+    assert r.status_code == 401 and r.json() == {"error": "protection_needed"}
+    st = web.get("/api/auth/state").json()
+    assert st["signed_in"] is False and st["step"] == "choose" and st["protection"] == "none"
+    before = web.cookies.get(auth_routes.COOKIE)
+    _add_passkey(web, SoftKey())
+    assert web.cookies.get(auth_routes.COOKIE) != before  # a new, full session
     assert web.get("/api/auth/state").json()["signed_in"] is True
     assert web.get("/api/status").status_code == 200
     again = web.post("/api/auth/setup", json={"username": "x", "password": PW + "!"})
@@ -327,7 +343,7 @@ def test_passkey_checks(web):
     _add_passkey(web, key)
     # Same passkey twice.
     begin = web.post("/api/auth/passkey/register/begin", json={"password": PW}).json()
-    assert [c["id"] for c in begin["publicKey"]["excludeCredentials"]] == [wa.b64url(key.cred_id)]
+    assert wa.b64url(key.cred_id) in [c["id"] for c in begin["publicKey"]["excludeCredentials"]]
     dup = web.post("/api/auth/passkey/register/finish", json=key.create(begin))
     assert dup.json() == {"error": "passkey_exists"}
     web.post("/api/auth/logout")
@@ -363,8 +379,23 @@ def test_passkey_login_works_during_lockout(web, conn):
     assert not store.locked_out(conn)
 
 
+def test_password_only_account_gets_no_full_session(web, conn):
+    _setup(web, full=False)
+    web.post("/api/auth/logout")
+    r = web.post("/api/auth/login", json={"username": "owner", "password": PW})
+    assert r.json() == {"signed_in": False, "step": "choose"}
+    for path in ("/api/status", "/api/jobs", "/api/rules"):
+        assert web.get(path).json() == {"error": "protection_needed"}
+    # Adding the app turns it into a full session.
+    secret = web.post("/api/auth/totp/begin", json={"password": PW}).json()["secret"]
+    r = web.post("/api/auth/totp/enable", json={"code": totp.code_at(secret, totp.current_step())})
+    assert r.json()["signed_in"] is True and len(r.json()["recovery_codes"]) == 10
+    assert web.get("/api/status").status_code == 200
+    assert conn.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 1
+
+
 def test_state_says_which_second_check_is_set_up(web):
-    _setup(web)
+    _setup(web, full=False)
     assert web.get("/api/auth/state").json()["protection"] == "none"
     _add_passkey(web, SoftKey())
     assert web.get("/api/auth/state").json()["protection"] == "passkey"
@@ -407,7 +438,7 @@ def test_public_url_sets_origin_and_passkey_site(cfg, conn):
     )
     st = http.get("/api/auth/state").json()
     assert st["passkeys_possible"] is True
-    _setup(http)
+    _setup(http, full=False)
     begin = http.post("/api/auth/passkey/register/begin", json={"password": PW}).json()
     assert begin["publicKey"]["rp"]["id"] == "siftar.example.org"
     key = SoftKey("siftar.example.org")

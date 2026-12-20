@@ -281,6 +281,7 @@
     totp_already_on: "An authenticator app is already set up.",
     bad_name: "Give the passkey a name of 1 to 64 characters.",
     passkey_exists: "That passkey is already added.",
+    protection_needed: "Add a passkey or an authenticator app first.",
     too_many_passkeys: "That's the most passkeys Siftar keeps. Remove one first.",
   };
 
@@ -319,6 +320,10 @@
     }
     if (r.status === 401 && data && data.error === "unauthorised") {
       showLogin(true);
+      throw new ApiError("unauthorised", 401);
+    }
+    if (r.status === 401 && data && data.error === "protection_needed") {
+      showChoice();
       throw new ApiError("unauthorised", 401);
     }
     if (!r.ok) {
@@ -664,7 +669,7 @@
     }
     AUTH.passkeys = passkeysHere(st);
     if (st.setup) showSetup();
-    else if (st.signed_in && st.protection === "none") showChoice();
+    else if (st.step === "choose" || (st.signed_in && st.protection === "none")) showChoice();
     else if (st.signed_in) await enter();
     else if (st.step === "totp") showCode();
     else showLogin(false);
@@ -902,7 +907,8 @@
       authForm("Sign in", [user.row, pw.row], async () => {
         const r = await api("auth/login", { username: user.el.value, password: pw.el.value });
         if (r.step === "totp") showCode();
-        else await boot();
+        else if (r.step === "choose") showChoice();
+        else await enter();
       }),
       passkey ? [h("div.or", h("span", "or")), passkey] : null,
       h("p.note", "Forgot your password? On the server, run siftar auth reset to set up again."));

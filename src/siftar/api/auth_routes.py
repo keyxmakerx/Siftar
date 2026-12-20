@@ -98,8 +98,8 @@ def _signed_in(
     """A new session, always with a new token (never an old one raised)."""
     token = store.new_session(conn, level)
     body: dict[str, Any] = {"signed_in": level == "full", **(extra or {})}
-    if level == "totp":
-        body["step"] = "totp"
+    if level in ("totp", "enrol"):
+        body["step"] = "totp" if level == "totp" else "choose"
     resp = JSONResponse(body)
     set_session_cookie(resp, request, token, cfg)
     return resp
@@ -133,7 +133,7 @@ STATUS = {
 def routes(
     cfg: Config,
     public: Callable[[Callable[..., Any]], Any],
-    endpoint: Callable[[Callable[..., Any]], Any],
+    endpoint: Callable[..., Any],
 ) -> list[Route]:
     def current(conn: Any, request: Request) -> store.Session | None:
         return store.session(conn, request.cookies.get(COOKIE), touch=False)
@@ -148,22 +148,18 @@ def routes(
             store.prune(conn)
         s = current(conn, request)
         o = site_address(cfg, request)
+        steps = {"totp": "totp", "enrol": "choose"}
         out: dict[str, Any] = {
             "setup": not store.has_account(conn),
             "signed_in": bool(s and s.level == "full"),
-            "step": "totp" if s and s.level == "totp" else None,
+            "step": steps.get(s.level) if s else None,
             "passkeys_possible": wa.passkeys_possible(o),
         }
-        if out["signed_in"]:
+        if out["signed_in"] or out["step"] == "choose":
             acct = store.account(conn)
             out["username"] = acct["username"] if acct else None
-            # Which second check is set up besides the password: "passkey",
-            # "app", "both" or "none" (the page then asks to pick one).
-            pk = bool(store.passkey_ids(conn))
-            app = store.totp_enabled(conn)
-            out["protection"] = (
-                "both" if pk and app else "passkey" if pk else "app" if app else "none"
-            )
+            # Which second check is set up besides the password.
+            out["protection"] = store.protection(conn)
         return JSONResponse(out)
 
     def post_setup(conn, request, body):  # noqa: ANN001, ANN202
@@ -173,7 +169,8 @@ def routes(
             return refused(exc, 409 if exc.code == "already_set_up" else 422)
         with tx(conn):
             _audit(conn, "auth.setup")
-            resp = _signed_in(cfg, request, conn, "full")
+            # No passkey or app yet: good only for adding one.
+            resp = _signed_in(cfg, request, conn, "enrol")
         resp.status_code = 201
         return resp
 
@@ -192,7 +189,8 @@ def routes(
                 return _signed_in(cfg, request, conn, "totp")
             store.clear_failures(conn)
             _audit(conn, "auth.login")
-            return _signed_in(cfg, request, conn, "full")
+            level = "enrol" if store.protection(conn) == "none" else "full"
+            return _signed_in(cfg, request, conn, level)
 
     def post_login_totp(conn, request, body):  # noqa: ANN001, ANN202
         if store.locked_out(conn):
@@ -290,6 +288,20 @@ def routes(
 
     # -- adding two-factor or a passkey (signed in) ------------------------------
 
+    def upgrade(
+        conn: Any, request: Request, body: dict[str, Any], status: int
+    ) -> JSONResponse | None:
+        """Right after the first passkey or app is added on an "enrol"
+        session: end it and give a new, full session. None otherwise."""
+        sid = request.state.session_id
+        s = current(conn, request)
+        if s is None or s.id != sid or s.level != "enrol":
+            return None
+        store.end_session(conn, s.id)
+        resp = _signed_in(cfg, request, conn, "full", body)
+        resp.status_code = status
+        return resp
+
     def recheck(conn: Any, request: Request, body: dict[str, Any]) -> JSONResponse | None:
         """Adding a sign-in method always needs the password, so a stolen
         session alone can't add a code app or a passkey."""
@@ -316,9 +328,12 @@ def routes(
             with tx(conn):
                 codes = store.totp_enable(conn, body.get("code"))
                 _audit(conn, "auth.totp_on")
+                out = {"two_factor": True, "recovery_codes": codes}
+                if (up := upgrade(conn, request, out, 200)) is not None:
+                    return up
         except AuthRefused as exc:
             return refused(exc, 400)
-        return JSONResponse({"two_factor": True, "recovery_codes": codes})
+        return JSONResponse(out)
 
     def post_passkey_register_begin(conn, request, body):  # noqa: ANN001, ANN202
         if (no := recheck(conn, request, body)) is not None:
@@ -389,6 +404,8 @@ def routes(
                     sign_count=new.sign_count,
                 )
                 _audit(conn, "auth.passkey_added")
+                if (up := upgrade(conn, request, {"id": pid}, 201)) is not None:
+                    return up
         except (AuthRefused, wa.PasskeyRefused) as exc:
             return _err(exc.code, 400)
         return JSONResponse({"id": pid}, status_code=201)
@@ -413,16 +430,18 @@ def routes(
             methods=["POST"],
         ),
         Route("/api/auth/logout", public(ns(post_logout)), methods=["POST"]),
-        Route("/api/auth/totp/begin", endpoint(ns(post_totp_begin)), methods=["POST"]),
-        Route("/api/auth/totp/enable", endpoint(ns(post_totp_enable)), methods=["POST"]),
+        Route("/api/auth/totp/begin", endpoint(ns(post_totp_begin), enrol=True), methods=["POST"]),
+        Route(
+            "/api/auth/totp/enable", endpoint(ns(post_totp_enable), enrol=True), methods=["POST"]
+        ),
         Route(
             "/api/auth/passkey/register/begin",
-            endpoint(ns(post_passkey_register_begin)),
+            endpoint(ns(post_passkey_register_begin), enrol=True),
             methods=["POST"],
         ),
         Route(
             "/api/auth/passkey/register/finish",
-            endpoint(ns(post_passkey_register_finish)),
+            endpoint(ns(post_passkey_register_finish), enrol=True),
             methods=["POST"],
         ),
     ]
