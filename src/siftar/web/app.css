@@ -27,15 +27,15 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pillbtn[aria-expanded="true"] svg{transform:rotate(180deg)}
 .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:max(100%,260px);background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px rgb(0 0 0 / .18);padding:6px;z-index:10;display:flex;flex-direction:column}
 .menu .mh{font-size:12px;font-weight:600;color:var(--muted);padding:6px 10px 4px}
-.menu .opt{display:grid;grid-template-columns:10px minmax(0,1fr) 18px;grid-template-areas:"d n c" ". h c";column-gap:10px;align-items:center;text-align:left;width:100%;border:0;background:none;color:var(--ink);font:inherit;border-radius:12px;padding:8px 10px;min-height:44px;cursor:pointer;text-decoration:none}
-.menu .opt:hover,.menu .opt:focus-visible{background:var(--gray)}
-.menu .opt[aria-checked="true"]{background:var(--ps);color:var(--pr)}
-.menu .opt>.dot{grid-area:d}
-.menu .opt .nm{grid-area:n;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.menu .opt .hl{grid-area:h;font-size:12px;color:var(--muted)}
-.menu .opt>svg:last-child,.menu .opt .ck{grid-area:c}
-.menu a.opt{grid-template-columns:18px minmax(0,1fr);grid-template-areas:"d n";color:var(--pr)}
-.menu a.opt svg{grid-area:d;width:18px;height:18px}
+.menu .mopt{display:grid;grid-template-columns:10px minmax(0,1fr) 18px;grid-template-areas:"d n c" ". h c";column-gap:10px;align-items:center;text-align:left;width:100%;border:0;background:none;color:var(--ink);font:inherit;border-radius:12px;padding:8px 10px;min-height:44px;cursor:pointer;text-decoration:none}
+.menu .mopt:hover,.menu .mopt:focus-visible{background:var(--gray)}
+.menu .mopt[aria-checked="true"]{background:var(--ps);color:var(--pr)}
+.menu .mopt>.dot{grid-area:d}
+.menu .mopt .nm{grid-area:n;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu .mopt .hl{grid-area:h;font-size:12px;color:var(--muted)}
+.menu .mopt>svg:last-child,.menu .mopt .ck{grid-area:c}
+.menu a.mopt{grid-template-columns:18px minmax(0,1fr);grid-template-areas:"d n";color:var(--pr)}
+.menu a.mopt svg{grid-area:d;width:18px;height:18px}
 .menu .sep{height:1px;background:var(--line);margin:4px 6px}
 .icon-btn{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:0;background:none;color:var(--muted);cursor:pointer}
 .icon-btn:hover{background:var(--gray)}

@@ -644,7 +644,7 @@
       return;
     }
     const current = list.find((i) => i.id === cur) || list[0];
-    const items = list.map((i) => h("button.opt", {
+    const items = list.map((i) => h("button.mopt", {
       type: "button", role: "menuitemradio", "aria-checked": i.id === current.id ? "true" : "false",
       "data-id": i.id,
       onclick: () => choose(i.id),
@@ -652,7 +652,7 @@
     const menu = h("div.menu", { role: "menu", "aria-label": "Immich servers", hidden: !open },
       h("div.mh", "Immich server"), ...items,
       h("div.sep"),
-      h("a.opt", { href: "#/settings/servers", role: "menuitem", onclick: () => closeMenu() }, icon("gear"), h("span.nm", "Manage servers")));
+      h("a.mopt", { href: "#/settings/servers", role: "menuitem", onclick: () => closeMenu() }, icon("gear"), h("span.nm", "Manage servers")));
     const pillBtn = h("button.pillbtn", {
       type: "button", "aria-haspopup": "menu", "aria-expanded": open ? "true" : "false",
       "aria-label": `Immich server: ${current.id}. ${healthOf(current)[1]}.`,
@@ -660,7 +660,7 @@
       onkeydown: (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openMenu(); } },
     }, healthDot(current), h("span.nm", current.id), icon("down"));
     menu.addEventListener("keydown", (e) => {
-      const opts = [...menu.querySelectorAll(".opt")];
+      const opts = [...menu.querySelectorAll(".mopt")];
       const at = opts.indexOf(document.activeElement);
       if (e.key === "ArrowDown") { e.preventDefault(); opts[(at + 1) % opts.length].focus(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); opts[(at - 1 + opts.length) % opts.length].focus(); }
@@ -674,7 +674,7 @@
     function openMenu() {
       menu.hidden = false;
       pillBtn.setAttribute("aria-expanded", "true");
-      (menu.querySelector('[aria-checked="true"]') || menu.querySelector(".opt")).focus();
+      (menu.querySelector('[aria-checked="true"]') || menu.querySelector(".mopt")).focus();
     }
     function choose(id) {
       localStorage.setItem(INST, id);
