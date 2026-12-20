@@ -3,52 +3,19 @@ recovery codes, rename and remove passkeys, sign out other sessions."""
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
 import pytest
-from pydantic import ValidationError
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
 from starlette.testclient import TestClient
 
-from siftar.api import account_routes
+from siftar.api.app import create_app
 from siftar.auth import store, totp
-from siftar.db import connect, tx
+from siftar.db import tx
 
 PW = "correct horse battery"
 NEW_PW = "another long passphrase"
 
 
-def _guard(cfg):
-    """Stands in for app.py's endpoint(): a full session cookie, else 401."""
-
-    def endpoint(fn):
-        async def handler(request: Request) -> Response:
-            conn = connect(cfg.db_path)
-            try:
-                s = store.session(conn, request.cookies.get("siftar_session"))
-                if s is None or s.level != "full":
-                    return JSONResponse({"error": "unauthorised"}, status_code=401)
-                request.state.session_id = s.id
-                body: dict[str, Any] = {}
-                if request.method == "POST":
-                    raw = await request.body()
-                    body = json.loads(raw) if raw else {}
-                try:
-                    return fn(conn, request, body)
-                except KeyError:
-                    return JSONResponse({"error": "not_found"}, status_code=404)
-                except ValidationError as exc:
-                    fields = [".".join(str(p) for p in e["loc"]) for e in exc.errors()]
-                    return JSONResponse({"error": "invalid", "fields": fields}, status_code=422)
-            finally:
-                conn.close()
-
-        return handler
-
-    return endpoint
+def _app(cfg):
+    return create_app(cfg)  # sessions only: no admin key
 
 
 @pytest.fixture
@@ -58,7 +25,7 @@ def acct(cfg, conn):
         mine = store.new_session(conn, "full")
         other1 = store.new_session(conn, "full")
         other2 = store.new_session(conn, "full")
-    app = Starlette(routes=account_routes.routes(cfg, _guard(cfg)))
+    app = _app(cfg)
     http = TestClient(app, cookies={"siftar_session": mine})
     yield http, conn, mine, (other1, other2)
     http.close()
@@ -83,7 +50,7 @@ def _fresh_code(conn, secret: str) -> str:
 
 def test_needs_a_session(cfg, acct):
     _, conn, *_ = acct
-    with TestClient(Starlette(routes=account_routes.routes(cfg, _guard(cfg)))) as anon:
+    with TestClient(_app(cfg)) as anon:
         assert anon.get("/api/auth/security").status_code == 401
         r = anon.post("/api/auth/sessions/revoke", json={"password": PW})
         assert r.status_code == 401
@@ -160,7 +127,7 @@ def test_wrong_passwords_lock_out(acct):
         assert r.json()["error"] == "wrong_password"
     # Locked: even the right password is refused for now, and nothing changes.
     r = http.post("/api/auth/sessions/revoke", json={"password": PW})
-    assert (r.status_code, r.json()["error"]) == (429, "locked_out")
+    assert (r.status_code, r.json()["error"]) == (429, "too_many_attempts")
     assert store.summary(conn)["sessions"] == 3
 
 
@@ -286,7 +253,7 @@ def test_every_wrong_password_counts_towards_the_lockout(acct, path, make):
         assert (r.status_code, r.json()["error"]) == (403, "wrong_password"), i
     assert store.locked_out(conn)
     r = http.post(url, json=make(PW))
-    assert (r.status_code, r.json()["error"]) == (429, "locked_out")
+    assert (r.status_code, r.json()["error"]) == (429, "too_many_attempts")
     assert _audit(conn) == []
 
 
@@ -311,7 +278,7 @@ def test_canaries_never_reach_logs_audit_or_errors(cfg, conn, logbuf):
         store.new_session(conn, "full")
     secret, codes = _turn_on_totp(conn)
     pk = _add_passkey(conn, "Laptop", 1)
-    app = Starlette(routes=account_routes.routes(cfg, _guard(cfg)))
+    app = _app(cfg)
     bodies: list[str] = []
     with TestClient(app, cookies={"siftar_session": mine}) as http:
 
@@ -338,3 +305,39 @@ def test_canaries_never_reach_logs_audit_or_errors(cfg, conn, logbuf):
     for canary in (CANARY_PW, CANARY_NAME, secret, bad_code, *codes):
         assert canary not in hay
     assert "CANARY" not in hay
+
+
+def test_answers_are_never_cached(acct):
+    http, conn, _, _ = acct
+    _turn_on_totp(conn)
+    assert http.get("/api/auth/security").headers["cache-control"] == "no-store"
+    r = http.post("/api/auth/recovery-codes", json={"password": PW, "code": "nope"})
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_missing_password_is_refused(acct):
+    http, conn, _, _ = acct
+    r = http.post("/api/auth/sessions/revoke", json={"password": ""})
+    assert r.json()["error"] == "password_needed"
+    assert store.summary(conn)["sessions"] == 3
+
+
+def test_admin_key_alone_cannot_change_the_account(cfg, acct):
+    _, conn, _, _ = acct
+    key = "k" * 24
+    with TestClient(create_app(cfg, admin_key=key)) as bot:
+        h = {"authorization": f"Bearer {key}"}
+        r = bot.post("/api/auth/sessions/revoke", json={"password": PW}, headers=h)
+        assert r.status_code == 401
+    assert store.summary(conn)["sessions"] == 3
+
+
+def test_other_sites_cannot_post(acct):
+    http, conn, _, _ = acct
+    r = http.post(
+        "/api/auth/sessions/revoke",
+        json={"password": PW},
+        headers={"origin": "https://elsewhere.example"},
+    )
+    assert r.status_code == 403
+    assert store.summary(conn)["sessions"] == 3

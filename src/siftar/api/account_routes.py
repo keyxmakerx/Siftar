@@ -14,7 +14,7 @@ passkey) live in ``auth_routes``. These routes change the account afterwards:
 
 Every route sits behind ``endpoint()``, so it needs a full session. Every
 change asks for the password again, even in a fresh session. A wrong password
-or code counts towards the same lockout as signing in. Every change writes an
+or code counts towards the same lockout as signing in. No answer is cached. Every change writes an
 audit row with a fixed action code; nothing typed is ever logged or stored as
 is (passwords as scrypt hashes, recovery codes as SHA-256 hashes).
 """
@@ -28,13 +28,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .. import safelog
 from ..auth import store
 from ..config import Config
 from ..db import tx, utcnow
+from . import auth_routes
 
 ACCOUNT_CHANGED = safelog.Event("auth.account_changed")
 
@@ -68,21 +69,6 @@ class RenameBody(_Body):
     name: str = Field(max_length=256)
 
 
-COOKIE = "siftar_session"
-
-
-def _set_session_cookie(request: Request, response: Response, token: str) -> None:
-    # TODO(sign-in PR): use the shared cookie setter once it lands.
-    response.set_cookie(
-        COOKIE,
-        token,
-        httponly=True,
-        samesite="strict",
-        secure=request.url.scheme == "https",
-        path="/",
-    )
-
-
 def _err(code: str, status: int) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
@@ -110,12 +96,8 @@ class _Refused(Exception):
 
 
 def _check_password(conn: sqlite3.Connection, password: str) -> None:
-    """Refuse while locked out; count a wrong password towards the lockout."""
-    if store.locked_out(conn):
-        raise _Refused("locked_out", 429)
-    if not store.check_password(conn, password):
-        store.record_failure(conn)
-        raise _Refused("wrong_password", 403)
+    """The shared re-check: lockout first, and a wrong password counts."""
+    store.require_password(conn, password)
 
 
 def _check_code(conn: sqlite3.Connection, code: str | None) -> None:
@@ -159,11 +141,14 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
             except _Refused as exc:
                 return _err(exc.code, exc.status)
             except store.AuthRefused as exc:
-                return _err(exc.code, 422)
+                return _err(exc.code, auth_routes.STATUS.get(exc.code, 422))
             except PermissionError:
                 return _err("unauthorised", 401)
 
-        return inner
+        def no_store(conn, request, body):  # noqa: ANN001, ANN202
+            return auth_routes.no_store(inner(conn, request, body))
+
+        return no_store
 
     def get_security(conn, request, body):  # noqa: ANN001, ANN202
         return JSONResponse(security(conn, _session_id(request)))
@@ -184,7 +169,7 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
             _audit(conn, "auth.password_changed")
         safelog.emit(ACCOUNT_CHANGED, what=What.PASSWORD, signed_out=n)
         resp = JSONResponse({"changed": True, "signed_out": n})
-        _set_session_cookie(request, resp, token)
+        auth_routes.set_session_cookie(resp, request, token, cfg)
         return resp
 
     def post_totp_disable(conn, request, body):  # noqa: ANN001, ANN202
@@ -219,8 +204,7 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
             store.record_failure(conn)
             raise
         safelog.emit(ACCOUNT_CHANGED, what=What.RECOVERY_CODES, count=len(codes))
-        # Shown once: never cached anywhere on the way.
-        return JSONResponse({"codes": codes}, headers={"cache-control": "no-store"})
+        return JSONResponse({"codes": codes})  # no-store, like every route here
 
     def _passkey_id(request: Request) -> int:
         pid = request.path_params["id"]
