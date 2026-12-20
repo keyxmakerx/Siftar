@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 from . import safelog
 from .config import Config
+from .db import kv_set, tx, utcnow
 from .failures import SiftarError
 from .immich.client import ImmichClient
 from .instances import make_client
@@ -239,6 +240,34 @@ def tend_autotag(
         safelog.emit(AUTOTAG_FAILED, **safelog.exc_fields(exc))
 
 
+DISK_KV = "disk.usage"
+
+
+def record_disk(conn: sqlite3.Connection, cfg: Config) -> dict[str, int]:
+    """Note how full the data and models folders are, in whole percent, for
+    the web service's notifications (it can't see the models folder)."""
+    import shutil
+
+    out: dict[str, int] = {}
+    for name, path in (("data", cfg.siftar.data_dir), ("models", cfg.models.dir)):
+        try:
+            du = shutil.disk_usage(path)
+        except OSError:
+            continue
+        if du.total > 0:
+            out[name] = int(du.used * 100 // du.total)
+    with tx(conn):
+        kv_set(conn, DISK_KV, json.dumps({**out, "at": utcnow()}, sort_keys=True))
+    return out
+
+
+def tend_disk(conn: sqlite3.Connection, cfg: Config) -> None:
+    try:
+        record_disk(conn, cfg)
+    except (OSError, sqlite3.Error) as exc:
+        safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
@@ -248,6 +277,7 @@ def loop(
         due = time.monotonic() - last_ping >= tend_every_s
         if due:
             last_ping = time.monotonic()
+            tend_disk(conn, cfg)
         tend_servers(conn, cfg, keyring, ping=due)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
