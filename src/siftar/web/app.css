@@ -98,7 +98,27 @@ dialog label.f+.note{margin-top:4px}
 dialog .end{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 label.f{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted);font-weight:600}
 input.in,select.in{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--bg);color:var(--ink);font:inherit;min-height:40px}
-.login{max-width:380px;margin:12vh auto;display:flex;flex-direction:column;gap:14px;padding:0 16px}
+.login{max-width:420px;margin:10vh auto 40px;display:flex;flex-direction:column;gap:14px;padding:0 16px}
+.login>.logo{font-size:22px}
+.login h1{margin:4px 0 0;font-size:22px;font-weight:600}
+.login .card .head{margin-top:10px}
+.stack{display:flex;flex-direction:column;gap:12px}
+.stack>.btn{align-self:flex-start}
+.opt{display:flex;gap:12px;align-items:flex-start}
+.opt>svg{width:22px;height:22px;color:var(--pr);margin-top:1px}
+.opt h2{margin:0 0 2px}
+button.choice{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:14px 16px;cursor:pointer}
+button.choice:hover:not(:disabled){border-color:var(--pr);background:var(--ps)}
+button.choice:disabled{opacity:.5;cursor:not-allowed}
+button.choice .opt>span{display:flex;flex-direction:column;gap:2px}
+button.choice b{font-size:15px}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.qr-box{align-self:center;background:#fff;padding:10px;border-radius:16px;border:1px solid var(--line)}
+svg.qr{display:block;width:200px;height:200px}
+.key{font-family:ui-monospace,monospace;font-size:15px;letter-spacing:.04em;margin:8px 0 0;word-break:break-all;user-select:all}
+details summary{cursor:pointer;color:var(--pr);font-weight:600;font-size:13px}
+ol.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:0;padding:14px 16px 14px 36px;background:var(--gray);border-radius:16px;font-family:ui-monospace,monospace;font-size:15px}
 
 @media (max-width:720px){
   .body{grid-template-columns:1fr}

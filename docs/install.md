@@ -41,7 +41,7 @@ You now have:
 | `config/siftar.toml` | `/etc/siftar/siftar.toml` | Main settings: Immich servers, safety limits |
 | `config/mapping.toml` | `/etc/siftar/mapping.toml` | Your mapping from model labels to tags |
 | `rules/rules.toml` | `/etc/siftar/rules/rules.toml` | Your rules: albums, archive, favourite, rating, stacks. The web page's Rules screen saves here |
-| `secrets/` | `/run/secrets/siftar` | One file per key: the web page's admin key and each Immich API key |
+| `secrets/` | `/run/secrets/siftar` | One file per Immich API key |
 | `data/` | `/data` | Siftar's database, its backups, earlier copies of your rules file, and the `PAUSE` file |
 | `models/` | `/models` | Model files, checked by their fingerprints |
 
@@ -64,14 +64,10 @@ CPU priority so Immich stays responsive; change `cpus` and `mem_limit` in
 ## 2. Make the keys
 
 Siftar's containers run as user `1000`, and they refuse key files that other
-users can read. Make each key file readable only by its owner:
+users can read. The web page has no key file: you choose its username and
+password on its setup screen (step 4).
 
-```sh
-umask 077
-openssl rand -hex 24 > secrets/admin.key   # the web page's sign-in key
-```
-
-Then make an Immich API key: in Immich, open **Account Settings → API Keys →
+Make an Immich API key: in Immich, open **Account Settings → API Keys →
 New API Key**, give it a name such as "Siftar", tick only the permissions
 below for the features you want, and save the key it shows you:
 
@@ -149,13 +145,53 @@ docker compose ps        # "siftar" and "web" should be "Up"
 This also makes the `siftar_internal` network, so now restart Immich from its
 own folder (`docker compose up -d` there) to join it.
 
-Open **http://127.0.0.1:8780/** on the same machine and sign in with the admin
-key (`cat secrets/admin.key`). The page keeps the key only until you close the
-tab.
+Open **http://localhost:8780/** on the same machine. The first time, the page
+shows a setup screen: choose a username and a password of at least 12
+characters. Siftar keeps only a scrambled copy (a hash) of the password,
+never the password itself. Then pick one more check for every sign-in, or
+both:
 
-The page listens on this machine only. To use it from elsewhere, put a reverse
-proxy that asks for a sign-in in front of it; don't publish port 8780 to your
-network as it is.
+- a **passkey**: your fingerprint, face, phone or security key;
+- an **authenticator app**: a 6-digit code from an app on your phone. You get
+  10 recovery codes to keep somewhere safe; each one works once if you lose
+  your phone.
+
+Use `localhost` rather than `127.0.0.1` for this: browsers allow passkeys only
+on `https` addresses or on `localhost`. You can add or change all of this
+later in **Settings**.
+
+**Until an account exists, anyone who can reach the page can make it.** So
+leave the page on this machine only (the `127.0.0.1:8780` in `compose.yaml`)
+until setup is done.
+
+### Using the page from other machines
+
+After setup, put a reverse proxy with `https` in front of the page and tell
+Siftar the address you will type, in `config/siftar.toml`:
+
+```toml
+[api]
+public_url = "https://siftar.example.org"
+```
+
+Passkeys are tied to that address, and Siftar refuses requests that come from
+any other page. Don't publish port 8780 to your network as plain `http`.
+
+### If you can't sign in
+
+- After 10 wrong tries in 15 minutes, password sign-in pauses for 15 minutes.
+  A passkey still works. To end the pause now:
+  `docker compose run --rm siftar auth unlock`
+- If you forgot the password, or lost both your phone and your recovery codes,
+  start sign-in over from the server. This forgets the account, its passkeys
+  and its authenticator app, signs everyone out and shows the setup screen
+  again. Jobs, rules and history are kept.
+
+  ```sh
+  docker compose run --rm siftar auth reset --yes
+  ```
+
+  Then open the page on the server itself, as above, before anyone else can.
 
 Check the connection to Immich and remember who owns the key:
 

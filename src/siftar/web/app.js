@@ -5,7 +5,6 @@
 "use strict";
 
 (() => {
-  const KEY = "siftar.key";        // sessionStorage: gone when the tab closes
   const THEME = "siftar.theme";    // localStorage: "light", "dark" or unset
   const INST = "siftar.instance";  // localStorage: the chosen instance id
   const POLL_MS = 5000;
@@ -36,6 +35,9 @@
     shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
     plus: "M12 5v14 M5 12h14",
     refresh: "M21 12a9 9 0 1 1-2.6-6.4L21 8 M21 3v5h-5",
+    key: "M15 7a4 4 0 1 1-3.9 4.9L3 20v-3l2-2v-2h2l1.9-1.9A4 4 0 0 1 15 7z M16 10h.01",
+    logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9",
+    phone: "M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z M11 18h2",
     drag: "M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01",
     up: "M6 15l6-6 6 6",
     down: "M6 9l6 6 6-6",
@@ -246,6 +248,41 @@
     no_change: "Nothing has changed, so there is nothing to save.",
     too_many: "That's more than Siftar allows in one rules file.",
     not_a_rule: "Something in these rules isn't valid.",
+    // sign-in
+    wrong_sign_in: "That username or password isn't right.",
+    wrong_code: "That code isn't right, or it was already used. Codes change every 30 seconds.",
+    too_many_attempts: "Too many tries. Wait 15 minutes and try again, or sign in with a passkey.",
+    weak_password: "Use a password of at least 12 characters.",
+    bad_username: "Choose a username of 1 to 64 characters.",
+    passwords_differ: "The two passwords don't match.",
+    already_set_up: "Siftar is already set up. Sign in instead.",
+    setup_needed: "Siftar isn't set up yet.",
+    start_again: "That took too long. Sign in again.",
+    password_needed: "Type your password to continue.",
+    wrong_password: "That password isn't right.",
+    challenge_expired: "That took too long. Try again.",
+    no_origin: "Your browser didn't say which page this came from, so Siftar refused it.",
+    bad_origin: "This page's address doesn't match Siftar's. If Siftar is behind a proxy, set public_url in its settings file.",
+    wrong_origin: "This page's address doesn't match Siftar's. If Siftar is behind a proxy, set public_url in its settings file.",
+    wrong_site: "That passkey belongs to a different address.",
+    passkey_cancelled: "The passkey wasn't used. Nothing changed.",
+    passkey_browser_old: "This browser can't add passkeys to Siftar. Try an up-to-date browser.",
+    unknown_passkey: "Siftar doesn't know that passkey.",
+    unsupported_key: "That kind of passkey isn't supported.",
+    not_verified: "The passkey didn't check it was you (fingerprint, face or PIN).",
+    not_present: "The passkey didn't check it was you (fingerprint, face or PIN).",
+    counter_went_back: "That passkey looks copied, so Siftar refused it.",
+    bad_signature: "That passkey didn't check out.",
+    wrong_challenge: "That took too long. Try again.",
+    bad_client_data: "That passkey answer didn't check out.",
+    bad_authenticator_data: "That passkey answer didn't check out.",
+    bad_encoding: "That passkey answer didn't check out.",
+    bad_key: "That passkey answer didn't check out.",
+    totp_already_on: "An authenticator app is already set up.",
+    bad_name: "Give the passkey a name of 1 to 64 characters.",
+    passkey_exists: "That passkey is already added.",
+    protection_needed: "Add a passkey or an authenticator app first.",
+    too_many_passkeys: "That's the most passkeys Siftar keeps. Remove one first.",
   };
 
   class ApiError extends Error {
@@ -262,7 +299,8 @@
   // ------------------------------------------------------------------- API
 
   async function api(path, body) {
-    const opts = { headers: { Authorization: `Bearer ${sessionStorage.getItem(KEY) || ""}` } };
+    // The session is an HttpOnly cookie; the page never sees it.
+    const opts = { headers: {}, credentials: "same-origin" };
     if (body !== undefined) {
       opts.method = "POST";
       opts.headers["Content-Type"] = "application/json";
@@ -280,9 +318,12 @@
     } catch {
       data = null;
     }
-    if (r.status === 401) {
-      sessionStorage.removeItem(KEY);
+    if (r.status === 401 && data && data.error === "unauthorised") {
       showLogin(true);
+      throw new ApiError("unauthorised", 401);
+    }
+    if (r.status === 401 && data && data.error === "protection_needed") {
+      showChoice();
       throw new ApiError("unauthorised", 401);
     }
     if (!r.ok) {
@@ -493,7 +534,9 @@
             applyTheme();
           } }),
           h("a.btn.o", { id: "immich-btn", target: "_blank", rel: "noopener noreferrer", href: "#" },
-            h("span.lbl", "Open Immich"), icon("out")))),
+            h("span.lbl", "Open Immich"), icon("out")),
+          h("button.icon-btn", { type: "button", "aria-label": "Sign out", title: "Sign out", onclick: signOut },
+            icon("logout")))),
       stripEl,
       h("div.body", sideEl, mainEl));
     applyTheme();
@@ -550,43 +593,391 @@
     render(false);
   }
 
-  // ------------------------------------------------------------------ login
+  // -------------------------------------------------------------- sign-in
+  // First-run setup, sign-in (password, then a code if two-factor is on, or
+  // a passkey) and sign-out. The page never stores a password or the session:
+  // the session is an HttpOnly cookie, and a password typed during setup is
+  // kept only until setup ends.
 
-  function showLogin(expired) {
+  const AUTH = { passkeys: false };
+
+  const b64u = {
+    enc(buf) {
+      const bytes = new Uint8Array(buf instanceof ArrayBuffer ? buf : buf.buffer);
+      let bin = "";
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    },
+    dec(str) {
+      const t = String(str).replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(t + "===".slice((t.length + 3) % 4));
+      return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    },
+  };
+
+  function passkeysHere(state) {
+    return Boolean(state.passkeys_possible && window.PublicKeyCredential && navigator.credentials);
+  }
+
+  // One centred column, like Immich's sign-in page.
+  function authScreen(...kids) {
     stopPolling();
     const app = document.getElementById("app");
-    const input = h("input.in", {
-      type: "password", id: "key", autocomplete: "current-password", required: true,
-      "aria-describedby": "key-note",
-    });
+    app.replaceChildren(h("div.login", h("div.logo", icon("sieve"), "Siftar"), ...kids));
+    applyTheme();
+    const first = app.querySelector("input");
+    if (first) first.focus();
+  }
+
+  function input(id, label, attrs, note) {
+    const el = h("input.in", { id, ...attrs, "aria-describedby": note ? `${id}-note` : undefined });
+    return {
+      el,
+      row: [h("label.f", { for: id }, label, el), note ? h("p.note", { id: `${id}-note` }, note) : null],
+    };
+  }
+
+  // A form whose submit button stays off while its request runs, and shows
+  // a fixed-words error under it.
+  function authForm(label, kids, onsubmit) {
     const slot = h("div");
-    const submit = h("button.btn", { type: "submit" }, "Sign in");
-    const form = h("form.login", {
+    const submit = h("button.btn", { type: "submit" }, label);
+    const form = h("form.stack", {
       onsubmit: async (e) => {
         e.preventDefault();
-        sessionStorage.setItem(KEY, input.value);
         submit.disabled = true;
         slot.replaceChildren();
         try {
-          S.status = await api("status");
-          start();
+          await onsubmit();
         } catch (err) {
-          // A wrong key re-draws this form with a note; anything else shows here.
           if (!(err instanceof ApiError && err.code === "unauthorised")) slot.replaceChildren(errorLine(err));
         } finally {
           submit.disabled = false;
         }
       },
-    },
-    h("div.logo", icon("sieve"), "Siftar"),
-    h("p.say", "Enter Siftar's admin key to continue."),
-    expired ? h("div.error", { role: "alert" }, icon("alert"), "That key didn't work, or it has changed.") : null,
-    h("label.f", { for: "key" }, "Admin key", input),
-    h("p.note", { id: "key-note" }, "It is in Siftar's secrets folder. This page keeps it only until you close the tab."),
-    submit, slot);
-    app.replaceChildren(form);
-    applyTheme();
-    input.focus();
+    }, ...kids, submit, slot);
+    return form;
+  }
+
+  async function boot() {
+    let st;
+    try {
+      st = await api("auth/state");
+    } catch (err) {
+      authScreen(errorLine(err, boot));
+      return;
+    }
+    AUTH.passkeys = passkeysHere(st);
+    if (st.setup) showSetup();
+    else if (st.step === "choose" || (st.signed_in && st.protection === "none")) showChoice();
+    else if (st.signed_in) await enter();
+    else if (st.step === "totp") showCode();
+    else showLogin(false);
+  }
+
+  async function enter(hash) {
+    try {
+      S.status = await api("status");
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "unauthorised")) authScreen(errorLine(err, () => enter(hash)));
+      return;
+    }
+    if (hash) location.hash = hash;
+    start();
+  }
+
+  async function signOut() {
+    try {
+      await api("auth/logout", {});
+    } catch { /* signed out on the server or not, this page forgets it */ }
+    S.status = null;
+    showLogin(false);
+  }
+
+  // ------------------------------------------------------ first-run setup
+
+  function showSetup() {
+    const user = input("su-user", "Username", { type: "text", autocomplete: "username", required: true, maxlength: 64, spellcheck: "false" });
+    const pw = input("su-pw", "Password", { type: "password", autocomplete: "new-password", required: true, minlength: 12 },
+      "At least 12 characters. A few unrelated words work well.");
+    const pw2 = input("su-pw2", "Password again", { type: "password", autocomplete: "new-password", required: true, minlength: 12 });
+    authScreen(
+      h("h1", "Set up Siftar"),
+      h("p.say", "Choose how you will sign in to this page. Siftar keeps only a scrambled copy (a hash) of your password, never the password itself."),
+      authForm("Create account", [user.row, pw.row, pw2.row], async () => {
+        if (pw.el.value !== pw2.el.value) throw new ApiError("passwords_differ", 0);
+        await api("auth/setup", { username: user.el.value, password: pw.el.value });
+        AUTH.setupPassword = pw.el.value;
+        showChoice();
+      }));
+  }
+
+  // After the password, the owner picks a second check: a passkey, an
+  // authenticator app, or both. Once picked, the steps can't be skipped. Also
+  // shown after any sign-in while neither is set up (setup left half-done).
+  function showChoice() {
+    const finish = () => {
+      AUTH.setupPassword = null;
+      enter("#/settings/servers?first=1");
+    };
+    const pw = AUTH.setupPassword ? null : input("ch-pw", "Your password", { type: "password", autocomplete: "current-password", required: true },
+      "Siftar asks for it again before adding a way to sign in.");
+    const pick = (steps) => {
+      if (pw) {
+        if (!pw.el.value) { pw.el.reportValidity(); return; }
+        AUTH.setupPassword = pw.el.value;
+      }
+      runSteps(steps, finish);
+    };
+    const noPasskey = !AUTH.passkeys;
+    const option = (title, text, steps, ic, off) => h("button.choice", {
+      type: "button", disabled: off, onclick: () => pick(steps),
+    }, h("span.opt", ...ic.map(icon), h("span", h("b", title), h("span.note", text))));
+    authScreen(
+      h("h1", "One more check when you sign in"),
+      h("p.say", "Besides your password, Siftar will ask for one more thing each time you sign in. Pick one, or both."),
+      pw ? pw.row : null,
+      h("div.stack",
+        option("Passkey", "Your fingerprint, face, phone or security key.", ["passkey"], ["key"], noPasskey),
+        option("Authenticator app", "A 6-digit code from an app on your phone.", ["app"], ["phone"], false),
+        option("Both", "Either one works when you sign in.", ["passkey", "app"], ["key", "phone"], noPasskey)),
+      noPasskey
+        ? h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself. Choose the app now; you can add a passkey later in Settings.")
+        : null);
+  }
+
+  // Runs the chosen setup steps in order, then finish().
+  function runSteps(steps, finish) {
+    const [first, ...rest] = steps;
+    const next = () => (rest.length ? runSteps(rest, finish) : finish());
+    if (first === "passkey") {
+      authScreen(
+        h("h1", "Add a passkey"),
+        h("p.say", "Your browser will ask you to confirm with your fingerprint, face, phone or security key."),
+        passkeyNameForm((name) => addPasskey(AUTH.setupPassword, name).then(next)),
+        h("div.head", btn("Back", { kind: "g", onclick: showChoice })));
+    } else {
+      showAppSetup(AUTH.setupPassword, next, showChoice);
+    }
+  }
+
+  function passkeyNameForm(onName) {
+    const name = input(`pk-name-${Math.random().toString(36).slice(2, 8)}`, "Name for this passkey",
+      { type: "text", value: "My passkey", maxlength: 64, required: true, autocomplete: "off" },
+      "So you can tell your passkeys apart, for example \u201cLaptop\u201d or \u201cPhone\u201d.");
+    return authForm("Add a passkey", [name.row], () => onName(name.el.value));
+  }
+
+  // Adds a passkey to the signed-in account (also used by Settings >
+  // Security). Needs the password again. Resolves {id}; rejects with an
+  // ApiError, code "passkey_cancelled" when the person backs out.
+  async function addPasskey(password, name) {
+    const begin = await api("auth/passkey/register/begin", { password });
+    const pk = begin.publicKey;
+    const opts = {
+      ...pk,
+      challenge: b64u.dec(pk.challenge),
+      user: { ...pk.user, id: b64u.dec(pk.user.id) },
+      excludeCredentials: (pk.excludeCredentials || []).map((c) => ({ ...c, id: b64u.dec(c.id) })),
+    };
+    let cred;
+    try {
+      cred = await navigator.credentials.create({ publicKey: opts });
+    } catch {
+      throw new ApiError("passkey_cancelled", 0);
+    }
+    const r = cred && cred.response;
+    if (!r || typeof r.getPublicKey !== "function" || typeof r.getAuthenticatorData !== "function") {
+      throw new ApiError("passkey_browser_old", 0);
+    }
+    const spki = r.getPublicKey();
+    if (!spki) throw new ApiError("unsupported_key", 0);
+    return api("auth/passkey/register/finish", {
+      challenge_id: begin.challenge_id,
+      name,
+      id: b64u.enc(cred.rawId),
+      clientDataJSON: b64u.enc(r.clientDataJSON),
+      authenticatorData: b64u.enc(r.getAuthenticatorData()),
+      publicKey: b64u.enc(spki),
+      publicKeyAlgorithm: r.getPublicKeyAlgorithm(),
+    });
+  }
+
+  // The QR code as squares, drawn here: the server sends only which squares
+  // are dark. Always dark on white, so phones can read it in dark mode too.
+  function qrSvg(rows) {
+    const n = rows.length;
+    const s = document.createElementNS(SVG, "svg");
+    s.setAttribute("viewBox", `0 0 ${n} ${n}`);
+    s.setAttribute("class", "qr");
+    s.setAttribute("role", "img");
+    s.setAttribute("aria-label", "QR code for your authenticator app");
+    s.setAttribute("shape-rendering", "crispEdges");
+    const bg = document.createElementNS(SVG, "rect");
+    bg.setAttribute("width", n);
+    bg.setAttribute("height", n);
+    bg.setAttribute("fill", "#fff");
+    s.appendChild(bg);
+    let d = "";
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) if (row[x] === "1") d += `M${x} ${y}h1v1h-1z`;
+    });
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("fill", "#000");
+    s.appendChild(p);
+    return s;
+  }
+
+  // Building blocks for setting up an authenticator app (also used by
+  // Settings > Security). totpBegin resolves {secret, uri, qr}; totpKey
+  // groups the secret for typing in by hand; totpEnable resolves the new
+  // recovery codes. Both reject with an ApiError.
+  async function totpBegin(password) {
+    return api("auth/totp/begin", { password });
+  }
+
+  function totpKey(secret) {
+    return String(secret).replace(/(.{4})/g, "$1 ").trim();
+  }
+
+  async function totpEnable(code) {
+    const r = await api("auth/totp/enable", { code: String(code).replace(/\s/g, "") });
+    return r.recovery_codes;
+  }
+
+  // Sets up an authenticator app: QR code, the key to type in by hand, then
+  // one code to prove it works, then the recovery codes (shown once).
+  async function showAppSetup(password, onDone, onBack) {
+    let begin;
+    try {
+      begin = await totpBegin(password);
+    } catch (err) {
+      authScreen(h("h1", "Authenticator app"), errorLine(err), h("div.head", btn("Back", { kind: "g", onclick: onBack })));
+      return;
+    }
+    const key = totpKey(begin.secret);
+    const code = input("app-code", "6-digit code from the app", {
+      type: "text", inputmode: "numeric", autocomplete: "one-time-code", pattern: "[0-9 ]{6,7}", maxlength: 7, required: true,
+    });
+    authScreen(
+      h("h1", "Authenticator app"),
+      h("p.say", "Scan this with an authenticator app on your phone (for example a password manager or any app that makes 6-digit codes)."),
+      h("div.qr-box", qrSvg(begin.qr)),
+      h("details", h("summary", "Can't scan it? Type this key instead"), h("p.key.n", key)),
+      authForm("Turn on", [code.row], async () => {
+        showRecoveryCodes(await totpEnable(code.el.value), onDone);
+      }),
+      h("div.head", btn("Back", { kind: "g", onclick: onBack })));
+  }
+
+  function showRecoveryCodes(codes, onDone) {
+    const list = h("ol.codes.n", ...codes.map((c) => h("li", c)));
+    const copied = h("span.note", { role: "status" });
+    authScreen(
+      h("h1", "Save your recovery codes"),
+      h("p.say", "If you lose your phone, each of these codes lets you sign in once instead of a 6-digit code. Keep them somewhere safe, like a password manager. They won't be shown again."),
+      list,
+      h("div.head",
+        btn("Copy codes", {
+          kind: "g",
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(codes.join("\n"));
+              copied.textContent = "Copied.";
+            } catch {
+              copied.textContent = "Couldn't copy. Select them and copy by hand.";
+            }
+          },
+        }),
+        copied),
+      h("div.head", btn("I've saved them", { onclick: onDone })));
+  }
+
+  // --------------------------------------------------------------- sign in
+
+  function showLogin(expired) {
+    S.status = null;
+    const user = input("li-user", "Username", { type: "text", autocomplete: "username webauthn", required: true, spellcheck: "false" });
+    const pw = input("li-pw", "Password", { type: "password", autocomplete: "current-password", required: true });
+    const passkey = AUTH.passkeys ? passkeySignIn() : null;
+    authScreen(
+      h("h1", "Sign in"),
+      expired ? h("div.error", { role: "alert" }, icon("alert"), "You were signed out. Sign in again.") : null,
+      authForm("Sign in", [user.row, pw.row], async () => {
+        const r = await api("auth/login", { username: user.el.value, password: pw.el.value });
+        if (r.step === "totp") showCode();
+        else if (r.step === "choose") showChoice();
+        else await enter();
+      }),
+      passkey ? [h("div.or", h("span", "or")), passkey] : null,
+      h("p.note", "Forgot your password? On the server, run siftar auth reset to set up again."));
+  }
+
+  function passkeySignIn() {
+    const slot = h("div");
+    const b = btn("Sign in with a passkey", {
+      kind: "g", icon: "key",
+      onclick: async () => {
+        b.disabled = true;
+        slot.replaceChildren();
+        try {
+          const begin = await api("auth/passkey/login/begin", {});
+          const pk = begin.publicKey;
+          let cred;
+          try {
+            cred = await navigator.credentials.get({
+              publicKey: { ...pk, challenge: b64u.dec(pk.challenge), allowCredentials: [] },
+            });
+          } catch {
+            throw new ApiError("passkey_cancelled", 0);
+          }
+          const r = cred.response;
+          await api("auth/passkey/login/finish", {
+            challenge_id: begin.challenge_id,
+            id: b64u.enc(cred.rawId),
+            clientDataJSON: b64u.enc(r.clientDataJSON),
+            authenticatorData: b64u.enc(r.authenticatorData),
+            signature: b64u.enc(r.signature),
+          });
+          await enter();
+        } catch (err) {
+          slot.replaceChildren(errorLine(err));
+        } finally {
+          b.disabled = false;
+        }
+      },
+    });
+    return h("div.stack", b, slot);
+  }
+
+  function showCode() {
+    const code = input("li-code", "Code", {
+      type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 11, required: true, spellcheck: "false",
+    }, "The 6-digit code from your authenticator app, or one of your recovery codes.");
+    authScreen(
+      h("h1", "Two-factor check"),
+      authForm("Continue", [code.row], async () => {
+        let r;
+        try {
+          r = await api("auth/login/totp", { code: code.el.value.replace(/\s/g, "") });
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "start_again") {
+            showLogin(false);
+            return;
+          }
+          throw err;
+        }
+        if (typeof r.recovery_codes_left === "number") {
+          authScreen(
+            h("h1", "Recovery code used"),
+            h("p.say", `That code won't work again. You have ${num(r.recovery_codes_left)} left. You can make new ones in Settings.`),
+            h("div.head", btn("Continue", { onclick: () => enter() })));
+        } else {
+          await enter();
+        }
+      }),
+      h("div.head", btn("Back", { kind: "g", onclick: signOut })));
   }
 
   // ---------------------------------------------------------------- routing
@@ -1782,9 +2173,6 @@
         checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
         checkLine("ok", "Dry run first", "Every job starts as a dry run.")),
       card("Look", themes),
-      card("This browser",
-        h("p.note", "The admin key is kept only until you close this tab."),
-        h("div.head", btn("Sign out", { kind: "g", onclick: () => { sessionStorage.removeItem(KEY); showLogin(false); } }))),
       h("p.note", "Servers, limits and schedules are set in Siftar's settings file. Keys are never shown here."),
     ];
   };
@@ -1802,7 +2190,7 @@
     paintShell();
     render(true);
     S.timer = setInterval(() => {
-      if (document.hidden || !sessionStorage.getItem(KEY)) return;
+      if (document.hidden) return;
       refresh().catch(() => { /* the next tick tries again */ });
     }, POLL_MS);
   }
@@ -1818,13 +2206,5 @@
   });
 
   applyTheme();
-  if (!sessionStorage.getItem(KEY)) {
-    showLogin(false);
-  } else {
-    api("status").then((st) => { S.status = st; start(); }).catch((e) => {
-      if (!(e instanceof ApiError && e.code === "unauthorised")) {
-        showLogin(false);
-      }
-    });
-  }
+  boot();
 })();

@@ -6,15 +6,48 @@ run by `siftar worker`. In the example compose file, `web` runs the API and
 
 ## Access
 
-- It listens on `127.0.0.1:8780` by default (`[api] host`, `port`). Put a
-  reverse proxy with single sign-on in front of it if you need it elsewhere.
-- Every `/api` call needs `Authorization: Bearer <admin key>`. The key is the
-  file `[api] admin_key_file` (default `admin.key`) in the secrets folder,
-  at least 16 characters, mode 0600.
+- It listens on `127.0.0.1:8780` by default (`[api] host`, `port`). Put an
+  https reverse proxy in front of it if you need it elsewhere, and set
+  `[api] public_url` to the address people type.
+- Every `/api` call needs a signed-in session: the `siftar_session` cookie
+  that the sign-in calls below set. The cookie is `HttpOnly` and
+  `SameSite=Strict`; the database keeps only a hash of it.
+- A browser's `POST` must carry an `Origin` that matches the page
+  (`public_url` when set, otherwise the `Host` header), or it is refused with
+  `bad_origin`.
 - No CORS headers are sent, so other websites can't read its answers.
 - The API reads only Siftar's database and config. It never talks to Immich,
   so nothing from your library can reach an answer. Tag and album names show
   up only in `/api/rules`, which returns the rules you wrote.
+
+## Sign-in
+
+These work without a session. Answers are never cached.
+
+| Path | What |
+|---|---|
+| `GET /api/auth/state` | `setup` (no account yet), `signed_in`, `step` (`"totp"` while a code is due), `passkeys_possible`; when signed in, `protection` (`passkey`, `app`, `both` or `none`) |
+| `POST /api/auth/setup` `{"username", "password"}` | First-run setup; refused with `already_set_up` once an account exists. Answers `{"step": "choose"}` |
+| `POST /api/auth/login` `{"username", "password"}` | Signs in, or answers `{"step": "totp"}` when a code is due |
+| `POST /api/auth/login/totp` `{"code"}` | A 6-digit code or a recovery code; gives a new session |
+| `POST /api/auth/passkey/login/begin`, `.../finish` | Sign in with a passkey (WebAuthn); works during a lockout |
+| `POST /api/auth/logout` | Ends this session |
+
+Until a passkey or an app is set up, a password sign-in (and setup) gives a
+limited session, `{"step": "choose"}`: it can use only the calls below, and
+everything else answers `protection_needed`. Adding the first one swaps it
+for a full session.
+
+Adding a sign-in method needs a session **and** the password again:
+
+| Path | What |
+|---|---|
+| `POST /api/auth/totp/begin` `{"password"}` | A new authenticator secret, its `otpauth://` link and QR squares |
+| `POST /api/auth/totp/enable` `{"code"}` | Turns it on with one code; answers the 10 recovery codes, once |
+| `POST /api/auth/passkey/register/begin` `{"password"}`, `.../finish` | Add a passkey (attestation `none`; ES256, EdDSA or RS256) |
+
+Ten failed tries in 15 minutes answer `too_many_attempts` until the window
+passes or `siftar auth unlock` is run on the server.
 
 ## Reads
 
