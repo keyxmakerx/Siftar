@@ -652,3 +652,25 @@ def test_window_keys_are_keyed_per_install(on):
     assert stop.hashed("Siftar/Scene/Sky") == autotag.WindowStop(on.conn, "main", 0.9, 10).hashed(
         "Siftar/Scene/Sky"
     )
+
+
+def test_servers_added_on_the_page_are_watched(on, monkeypatch):
+    """tend() reads the server list through effective(cfg, conn)."""
+    from siftar import server_settings
+
+    seen = []
+
+    def factory(cfg, name):
+        seen.append(name)
+        return on.factory(on.cfg, "main")
+
+    extra = on.cfg.instance("main").model_copy(update={"name": "archive"})
+    monkeypatch.setattr(
+        server_settings,
+        "effective",
+        lambda cfg, conn: cfg.model_copy(update={"instances": [*cfg.instances, extra]}),
+    )
+    with tx(on.conn):
+        kv_set(on.conn, "autotag:archive", json.dumps({"on": True, "cursor": _later(-60)}))
+    autotag.tend(on.conn, on.cfg, factory, force=True)
+    assert "archive" in seen

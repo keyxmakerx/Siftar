@@ -1454,7 +1454,7 @@
     const at = i.autotag;
     const slot = h("div");
     const [label, kind] = AT_STATE[at.state] || [words(at.state), null];
-    const toggle = switchBox(`at-${i.id}`, at.on, compact ? `On ${i.id}` : "Tag new uploads on this server", (want) => act(toggle.querySelector("input"), slot, async () => {
+    const toggle = switchBox(`at-${i.id}`, at.on, compact ? "Tag new uploads" : "Tag new uploads on this server", (want) => act(toggle.querySelector("input"), slot, async () => {
       try {
         if (want) {
           if (!(await autotagOn(i.id, at, false))) { render(false); return; }
@@ -2692,7 +2692,7 @@
   // The server's Tag new uploads switch, from the status the shell keeps.
   function autotagRow(id) {
     const i = ((S.status && S.status.instances) || []).find((s) => s.id === id);
-    return i && i.autotag ? h("div.at-row", h("b", "Tag new uploads"), autotagCard(i, true)) : null;
+    return i && i.autotag ? h("div.at-row", autotagCard(i, true)) : null;
   }
 
   function healthPill(x) {

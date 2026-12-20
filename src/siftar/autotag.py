@@ -584,8 +584,11 @@ def tend(
     force: bool = False,
 ) -> None:
     """The worker's step for every switched-on server: check if due, then schedule."""
+    from .server_settings import effective
+
     if KillSwitch(Path(cfg.siftar.data_dir), conn).engaged():
         return
+    cfg = effective(cfg, conn)  # servers added on the web page count too
     for inst in cfg.instances:
         st = load(conn, inst.name)
         if not st.get("on"):

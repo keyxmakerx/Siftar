@@ -421,8 +421,10 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
 
 def cmd_autotag(cfg: Config, args: argparse.Namespace) -> int:
     from . import autotag
+    from .server_settings import effective
 
     conn = _open(cfg)
+    cfg = effective(cfg, conn)
     cfg.instance(args.instance)  # KeyError for an unknown server
     if args.autotag_command == "on":
         try:
