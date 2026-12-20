@@ -526,17 +526,17 @@ def remove(cfg: Config, conn: sqlite3.Connection, name: str, *, confirm_name: st
 
 def _undo_refusal(conn: sqlite3.Connection, r: sqlite3.Row) -> str | None:
     if r["undone_by"] is not None:
-        return "already_undone"
+        return "server_undone"
     if r["kind"] == Kind.UNDO:
-        return "is_undo"
+        return "server_undo_of_undo"
     later = conn.execute(
         "SELECT 1 FROM server_changes WHERE instance = ? AND id > ? LIMIT 1",
         (r["instance"], r["id"]),
     ).fetchone()
     if later is not None:
-        return "changed_since"
+        return "server_changed_since"
     if _snapshot(conn, r["instance"]) != json.loads(r["after"]):
-        return "changed_since"
+        return "server_changed_since"
     if _gone(json.loads(r["before"])) and in_use(conn, r["instance"]):
         return "in_use"
     return None

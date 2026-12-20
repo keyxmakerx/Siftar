@@ -220,7 +220,7 @@ def test_remove_and_undo(web, conn):
     assert ids == ["main"]
     # Undoing the add is refused: the server changed since.
     r = http.post(f"/api/servers/changes/{added}/undo", headers=AUTH)
-    assert r.json()["error"] == "changed_since"
+    assert r.json()["error"] == "server_changed_since"
     # Undoing the remove brings it back with its key and pin.
     assert http.post(f"/api/servers/changes/{removed}/undo", headers=AUTH).status_code == 200
     listing = http.get("/api/servers", headers=AUTH).json()

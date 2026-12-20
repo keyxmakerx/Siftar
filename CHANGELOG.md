@@ -17,6 +17,11 @@ notes on the GitHub releases page.
 - `siftar auth status`, `siftar auth unlock` and `siftar auth reset --yes`
   (forgets the account and shows the setup screen again).
 - `[api] public_url`, for running the page behind an https reverse proxy.
+- **Immich servers on the web page:** Settings → Immich servers adds, tests,
+  edits and removes servers, with undo. API keys are sealed so only the worker
+  can open them, and never come back to the page. Servers in `siftar.toml`
+  keep working and can be moved to the page.
+- A health dot per server, from the worker's calls in the last few minutes.
 
 ### Changed
 
@@ -27,6 +32,12 @@ notes on the GitHub releases page.
   already reachable through a reverse proxy, do the setup straight after
   updating, or stop the proxy until it's done: until an account exists,
   whoever opens the page first can make it.
+- The server switcher in the top bar is now a menu that lines up with it and
+  follows the theme, with a link to manage servers.
+- Settings is split into sections.
+- A job whose server key is missing now waits for the key instead of failing.
+- `compose.yaml`: the worker mounts a new `./keyring` folder (create it, owned
+  by uid 1000, mode 700).
 
 ## [0.1.0-beta.1] - 2026-12-19
 

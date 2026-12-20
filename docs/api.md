@@ -16,6 +16,9 @@ run by `siftar worker`. In the example compose file, `web` runs the API and
   (`public_url` when set, otherwise the `Host` header), or it is refused with
   `bad_origin`.
 - No CORS headers are sent, so other websites can't read its answers.
+- Immich API keys sent to `/api/servers/check` are sealed for the worker
+  before anything else happens; no answer, log line or audit row ever holds
+  one.
 - The API reads only Siftar's database and config. It never talks to Immich,
   so nothing from your library can reach an answer. Tag and album names show
   up only in `/api/rules`, which returns the rules you wrote.
@@ -60,6 +63,8 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
+| `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
+| `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
 
 ## Actions
 
@@ -77,6 +82,10 @@ the API itself, and always start as dry runs.
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
+| `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
+| `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name` |
+| `POST /api/servers/{name}/remove` `{"confirm_name": "archive"}` | Stop using a server added on the page; refused while jobs use it |
+| `POST /api/servers/changes/{id}/undo` | Put a server back as it was before a change, while it is still as that change left it |
 
 If the mapping or rules file changed between a dry run and its live run, the
 worker doesn't run it: the job pauses with `rules_changed`, and you start a

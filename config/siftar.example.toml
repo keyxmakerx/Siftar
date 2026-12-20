@@ -3,12 +3,16 @@
 
 [siftar]
 data_dir = "/data"                      # database, checkpoints, PAUSE file
-secrets_dir = "/run/secrets/siftar"     # one 0600 file per Immich API key
+secrets_dir = "/run/secrets/siftar"     # one 0600 file per key kept in files
+# keyring_dir = "/keyring"              # worker's key for API keys saved on the web page
+                                        # (default: $SIFTAR_KEYRING_DIR, else data_dir/keyring)
 parent_tag = "Siftar"                   # every Siftar tag lives under this tag
 batch_size = 100
 log_level = "info"
 
-# One block per Immich instance. "name" is a short slug used in logs.
+# Immich servers. The easiest way is the web page: Settings > Immich servers.
+# Servers can also be set here, one block each, with the key in a file.
+# "name" is a short slug used in logs.
 # Plain http is allowed only on private addresses; anything else needs https.
 [[instances]]
 name = "main"                           # example value
