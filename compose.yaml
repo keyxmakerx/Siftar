@@ -46,7 +46,9 @@ services:
 
   # The web page and control API. It reads only Siftar's database and never
   # talks to Immich, so it doesn't join the internal network. It listens on
-  # this computer only; put a reverse proxy with sign-on in front of it.
+  # this computer only. Keep it that way until you have made your account on
+  # the setup screen; then, to use it from other machines, put an https
+  # reverse proxy in front and set [api] public_url in siftar.toml.
   web:
     image: ghcr.io/keyxmakerx/siftar:latest
     command: ["api", "--host", "0.0.0.0"]
@@ -62,7 +64,6 @@ services:
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
       - ./rules:/etc/siftar/rules           # writable: the Rules page saves here
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
-      - ./secrets:/run/secrets/siftar:ro
       - ./models/requests:/models/requests   # "Check for updates" leaves a note here
     networks: [siftar_web]
     restart: unless-stopped

@@ -19,16 +19,36 @@ page, which shows the rules you wrote yourself.
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
-| Settings | Servers, safety limits, theme, sign out |
+| Settings | Servers, safety limits, theme |
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.
 
 ## Signing in
 
-The page asks for the admin key (the `[api] admin_key_file` in the secrets
-folder). It keeps the key in the tab's session storage, so it is gone when the
-tab closes.
+The first time you open the page it shows a **setup screen**: choose a
+username and a password (at least 12 characters), then, if you like, add a
+passkey and an authenticator app. Siftar stores only a hash of the password.
+The setup screen closes for good once the account exists.
+
+After that the page asks for the username and password, then a 6-digit code
+if an authenticator app is set up (a recovery code works there too). A
+passkey signs you in on its own, without the password or a code.
+
+- Signing in sets a cookie the page itself can't read (`HttpOnly`,
+  `SameSite=Strict`, and `Secure` on https). It ends after a day unused, and
+  after 30 days in any case. **Sign out** is the button at the top right.
+- After 10 wrong tries in 15 minutes, password sign-in pauses for 15
+  minutes. Passkeys still work.
+- Passkeys need the page on `https`, or opened as `localhost` on the server.
+  Behind a reverse proxy, set `[api] public_url` (see the
+  [install guide](install.md#using-the-page-from-other-machines)).
+- Forgot the password? On the server: `siftar auth reset --yes` shows the
+  setup screen again, and `siftar auth unlock` ends a pause. `siftar auth
+  status` says whether an account, an authenticator app and passkeys are set
+  up (counts only).
+- The authenticator app's secret is kept in Siftar's database as it is, as
+  apps need it to make codes. Keep the `data` folder private.
 
 ## Safety
 

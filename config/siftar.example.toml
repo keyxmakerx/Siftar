@@ -86,6 +86,8 @@ dry_run_max_age_h = 72
 # tmp_dir = "/data/tmp"                 # where one file waits while it is checked
 
 [api]
-host = "127.0.0.1"                      # the web page and control API; use a reverse proxy with sign-on
+host = "127.0.0.1"                      # the web page; keep it here until first-run setup is done
 port = 8780
-admin_key_file = "admin.key"            # file in secrets_dir, at least 16 characters
+# public_url = "https://siftar.example.org"  # behind an https reverse proxy: the address you type
+# Sign-in is set up on the web page itself (first-run setup). There is no
+# key or password file; "admin_key_file" is no longer used.

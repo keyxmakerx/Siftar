@@ -7,6 +7,24 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Sign-in on the web page.** The first time you open the page, a setup
+  screen asks for a username and password (Siftar keeps only a hash). Then you
+  can add a passkey and an authenticator app with 10 one-time recovery codes,
+  both optional. Ten wrong tries in 15 minutes pause password sign-in;
+  passkeys still work.
+- `siftar auth status`, `siftar auth unlock` and `siftar auth reset --yes`
+  (forgets the account and shows the setup screen again).
+- `[api] public_url`, for running the page behind an https reverse proxy.
+
+### Changed
+
+- The web page's admin key file is gone, and so is the `secrets` folder in the
+  `web` service. After updating, open the page on the server itself
+  (`http://localhost:8780/`) to set up your account, then delete
+  `secrets/admin.key`. `[api] admin_key_file` is ignored.
+
 ## [0.1.0-beta.1] - 2026-12-19
 
 The first public beta: a fresh rebuild, with no code or data carried over
