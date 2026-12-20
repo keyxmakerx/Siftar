@@ -35,6 +35,16 @@ notes on the GitHub releases page.
   show counts only. See [docs/rules.md](docs/rules.md) for the Immich
   permissions each one needs.
 
+- **Notifications.** Siftar can tell you by email, a JSON webhook or an
+  ntfy-compatible push URL when something waits for you: a job paused by a
+  safety check, a paused transfer or a failed copy check, an Immich server
+  unreachable for over 30 minutes, a model update ready or held back, tag new
+  uploads waiting, or a folder over 90% full. Messages hold counts and a link
+  only; news close together is merged, rate limited, reminded after a day,
+  and followed by an all-clear. Each way is off until set up in the new
+  `[notify]` section and turned on in Settings > Notifications after a test.
+  URLs and tokens live in their own files, mounted into the web service only.
+
 ### Changed
 
 - `compose.yaml`: the web service set its user twice; once is enough.

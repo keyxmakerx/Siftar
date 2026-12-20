@@ -356,6 +356,13 @@
     server_changed_since: "This server has changed since then, so that change can't be undone. Undo the newer change first.",
     server_undone: "That change was already undone.",
     server_undo_of_undo: "An undo can't be undone. Make the change again instead.",
+    // settings: notifications
+    test_required: "Send a test first. Switching on needs a test that arrived, from the last 15 minutes, to the same place.",
+    too_soon: "Wait half a minute between tests.",
+    not_set_up: "This one isn't set up in Siftar's settings file yet.",
+    no_change: "It's already like that.",
+    already_undone: "That change was already undone.",
+    changed_since: "It has changed since then, so that change can't be undone. Undo the newer change first.",
     // settings: security
     same_password: "The new password is the same as the old one.",
     totp_off: "Two-factor is already off.",
@@ -3467,9 +3474,126 @@
     return [securityEl];
   }
 
+  // ------------------------------------------------- settings: notifications
+  //
+  // Email, a webhook or push, when something waits for you. Where each one
+  // sends is set in Siftar's settings file and secrets folder; this page
+  // never sees an address, URL or token, only whether it is set up. Turning
+  // one on needs a test that arrived (the dry run).
+
+  const NOTIFY_NAMES = { email: "Email", webhook: "Webhook", push: "Push (ntfy)" };
+  const NOTIFY_HOW = {
+    email: "Messages go to the address in Settings > Security, through the [mail] settings.",
+    webhook: "A JSON message is posted to your URL, for home automation or chat bots.",
+    push: "A short message is posted to an ntfy-compatible topic URL, for your phone.",
+  };
+  const NOTIFY_SETUP = {
+    email: "Add a [mail] section to Siftar's settings file and an address in Settings > Security (see the install guide).",
+    webhook: "Put the URL in its own file in the secrets folder, mount that one file into the web service, and set webhook_url_file in [notify] (see the install guide).",
+    push: "Put the topic URL in its own file in the secrets folder, mount that one file into the web service, and set push_url_file in [notify] (see the install guide).",
+  };
+  const NOTIFY_FAILS = {
+    no_email: "There's no address in Settings > Security yet.",
+    secret_missing: "Siftar couldn't read the file with the address. Check that it is mounted into the web service and readable only by user 1000.",
+    url_policy: "That address isn't allowed. Use https, or plain http only on your home network.",
+    mail_failed: "The mail server didn't take the message. Check the [mail] settings.",
+    redirect: "The address answered with a redirect. Use the final address; Siftar doesn't follow redirects.",
+    http_4xx: "The address refused the message. Check the URL and token.",
+    http_5xx: "The address answered with an error. Try again in a minute.",
+    timeout: "The address didn't answer in time.",
+    network: "Siftar couldn't reach the address.",
+    not_set_up: "It isn't set up in the settings file.",
+  };
+  const NOTIFY_KINDS = { needs_you: "Needs you", reminder: "Reminder", resolved: "All clear", test: "Test" };
+
+  let notifyEl = null;
+  let notifyFlash = null;
+
+  function notifyCard(n, c) {
+    const slot = h("div", { role: "status" }, notifyFlash && notifyFlash[0] === c.channel ? notifyFlash[1] : null);
+    const name = NOTIFY_NAMES[c.channel];
+    const st = c.state;
+    const pills = [st === "on" ? pill("On", "ok") : st === "needs_test" ? pill("Needs a new test", "warn") : st === "off" ? pill("Off") : pill("Not set up")];
+    if (c.signed) pills.push(pill("Signed"));
+    if (c.token) pills.push(pill("Token"));
+    const parts = [h("h2", name, " ", ...pills), h("p.say", NOTIFY_HOW[c.channel])];
+    if (st === "not_set_up") {
+      parts.push(h("p.note", NOTIFY_SETUP[c.channel]));
+      return h("section.card", ...parts);
+    }
+    if (st === "needs_test") parts.push(checkLine("warn", "Where it sends has changed", "Nothing is sent until you test it and turn it on again."));
+    const lt = c.last_test;
+    if (lt) parts.push(lt.ok
+      ? checkLine("ok", "Last test arrived", when(lt.at))
+      : checkLine("err", `Last test failed, ${when(lt.at)}`, NOTIFY_FAILS[lt.code] || "It didn't arrive."));
+    const test = btn("Send test", { kind: "g", onclick: () => act(test, slot, async () => {
+      const r = await api(`notify/${c.channel}/test`, {});
+      await refreshNotify(c.channel, r.ok
+        ? checkLine("ok", "Test sent.", st === "on" ? "Check that it arrived." : "If it arrived, turn it on.")
+        : checkLine("err", "The test didn't arrive.", NOTIFY_FAILS[r.code] || ""));
+    }) });
+    const on = st === "on";
+    const toggle = btn(on ? "Turn off" : "Turn on", { kind: on ? "g" : undefined, onclick: () => act(toggle, slot, async () => {
+      await api(`notify/${c.channel}`, { on: !on });
+      await refreshNotify(c.channel, checkLine("ok", on ? `${name} is off.` : `${name} is on.`, on ? "" : "Siftar tells you here when something waits for you."));
+    }) });
+    parts.push(h("div.head", test, toggle), slot);
+    return h("section.card", ...parts);
+  }
+
+  function notifyHistory(n) {
+    const out = [];
+    if (n.changes.length) {
+      out.push(h("section.card", h("h2", "Changes"), h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "What"), h("th.r", h("span", "Undo")))),
+        h("tbody", ...n.changes.map((x) => {
+          const slot = h("span");
+          const b = x.undone ? h("span.note", "Undone") : btn("Undo", { kind: "g", onclick: () => act(b, slot, async () => {
+            await api(`notify/changes/${x.id}/undo`, {});
+            await refreshNotify(null);
+          }) });
+          return h("tr", h("td", when(x.at)),
+            h("td", `${NOTIFY_NAMES[x.channel]} ${x.on ? "on" : "off"}${x.kind === "undo" ? " (undo)" : ""}`),
+            h("td.r", b, slot));
+        }))))));
+    }
+    if (n.sends.length) {
+      out.push(h("section.card", h("h2", "Sent"), h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "Where"), h("th", "What"), h("th", "Result"))),
+        h("tbody", ...n.sends.map((x) => h("tr", h("td", when(x.at)), h("td", NOTIFY_NAMES[x.channel]),
+          h("td", NOTIFY_KINDS[x.kind] || words(x.kind)),
+          h("td", x.ok ? pill("Sent", "ok") : h("span", { title: NOTIFY_FAILS[x.code] || "" }, pill("Failed", "err")))))))),
+        h("p.note", "Messages hold counts and a link to this page only, never names of photos, tags, servers or models.")));
+    }
+    return out;
+  }
+
+  async function refreshNotify(key, line) {
+    notifyFlash = key ? [key, line] : null;
+    if (!notifyEl) return;
+    const n = await api("notify");
+    const waiting = n.preview.length
+      ? n.preview.map((x) => checkLine("warn", x))
+      : [checkLine("ok", "Nothing is waiting for you.")];
+    notifyEl.replaceChildren(
+      card("Waiting for you now", ...waiting,
+        h("p.note", `A message goes out when something new waits, at most every ${num(n.min_gap_minutes)} minutes and ${num(n.max_per_day)} a day; more news in between is added to the next one.${n.remind_hours ? ` Still waiting after ${num(n.remind_hours)} hours: a reminder.` : ""} When it's sorted, you get an all-clear.`),
+        n.public_url_set ? null : checkLine("warn", "Siftar's web address isn't set", "Messages can't link to this page until [api] public_url is set in the settings file.")),
+      ...n.channels.map((c) => notifyCard(n, c)),
+      ...notifyHistory(n));
+    notifyFlash = null;
+  }
+
+  async function notifySection() {
+    notifyEl = h("div.sec");
+    await refreshNotify(null);
+    return [notifyEl];
+  }
+
   const SETTINGS_SECTIONS = [
     ["general", "General", generalSection],
     ["servers", "Immich servers", (q) => serversSection(q)],
+    ["notifications", "Notifications", notifySection],
     ["security", "Security", securitySection],
   ];
 

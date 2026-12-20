@@ -325,12 +325,17 @@ def record_health(
     now = utcnow()
     with tx(conn):
         conn.execute("INSERT OR IGNORE INTO server_health(instance) VALUES (?)", (name,))
+        # down_since: when the current run of failures began (for notifications).
         if code is None:
-            conn.execute("UPDATE server_health SET ok_at = ? WHERE instance = ?", (now, name))
+            conn.execute(
+                "UPDATE server_health SET ok_at = ?, down_since = NULL WHERE instance = ?",
+                (now, name),
+            )
         else:
             conn.execute(
-                "UPDATE server_health SET fail_at = ?, code = ? WHERE instance = ?",
-                (now, code, name),
+                "UPDATE server_health SET fail_at = ?, code = ?,"
+                " down_since = COALESCE(down_since, ?) WHERE instance = ?",
+                (now, code, now, name),
             )
 
 

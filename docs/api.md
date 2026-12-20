@@ -111,6 +111,22 @@ names that are wrong, never their values. A rules save that fails its checks
 answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 "needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
 
+## Notifications (Settings > Notifications)
+
+Nothing here returns an address, URL or token. Channels are `email`,
+`webhook` and `push`; states are `not_set_up`, `off`, `on` and `needs_test`.
+
+| Call | Does |
+|---|---|
+| `GET /api/notify` | Each channel's state and last test (time, ok, code); what is waiting now as codes, counts and the message lines; the limits; the last 20 sends and 10 changes |
+| `POST /api/notify/{channel}/test` `{}` | Send a test message. Answers `{"ok", "code", "test"}`; `429 too_soon` within 30 seconds of the last test |
+| `POST /api/notify/{channel}` `{"on": true}` | Turn on; `409 test_required` without a passed test of the same destination in the last 15 minutes. `{"on": false}` turns off |
+| `POST /api/notify/changes/{id}/undo` `{}` | Undo a change; `409 changed_since`, `already_undone` or `test_required` |
+
+Event codes in messages and the webhook body: `job_paused`,
+`transfer_paused`, `transfer_check_failed`, `server_down`, `model_ready`,
+`model_held`, `autotag_waiting`, `disk_full`.
+
 ## Account (Settings > Security)
 
 These need a signed-in session (an admin key alone is refused) and are never
