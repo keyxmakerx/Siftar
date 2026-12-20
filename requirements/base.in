@@ -4,3 +4,5 @@ starlette>=0.40
 uvicorn>=0.30
 numpy>=2
 pillow>=11
+cryptography>=44
+segno>=1.6

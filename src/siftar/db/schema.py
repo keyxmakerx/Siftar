@@ -184,4 +184,58 @@ MIGRATIONS: list[str] = [
         job_id      INTEGER REFERENCES jobs(id)     -- the dry run it led into
     )
     """,
+    # 7: sign-in for the web page. One account. The password is an scrypt
+    # hash, sessions and recovery codes are SHA-256 hashes, passkeys are
+    # public keys. Only the two-factor secret is kept as is: the
+    # authenticator app and Siftar must both know it.
+    """
+    CREATE TABLE auth_account (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        username    TEXT NOT NULL,
+        password    TEXT NOT NULL,                  -- scrypt$N$r$p$salt$hash
+        user_handle BLOB NOT NULL,                  -- random WebAuthn user id
+        created_at  TEXT NOT NULL,
+        changed_at  TEXT NOT NULL
+    );
+    CREATE TABLE auth_totp (
+        id          INTEGER PRIMARY KEY CHECK (id = 1),
+        secret      TEXT NOT NULL,                  -- base32
+        enabled     INTEGER NOT NULL DEFAULT 0,     -- 0 while being set up
+        last_step   INTEGER,                        -- replay guard
+        created_at  TEXT NOT NULL
+    );
+    CREATE TABLE auth_recovery_codes (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        code_hash   TEXT NOT NULL UNIQUE,           -- sha256 hex
+        created_at  TEXT NOT NULL,
+        used_at     TEXT
+    );
+    CREATE TABLE auth_passkeys (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        cred_id     BLOB NOT NULL UNIQUE,
+        public_key  BLOB NOT NULL,                  -- DER SubjectPublicKeyInfo
+        alg         INTEGER NOT NULL,               -- COSE algorithm
+        sign_count  INTEGER NOT NULL DEFAULT 0,
+        name        TEXT NOT NULL,                  -- the owner's label, never logged
+        created_at  TEXT NOT NULL,
+        last_used   TEXT
+    );
+    CREATE TABLE auth_sessions (
+        id          TEXT PRIMARY KEY,               -- sha256 hex of the cookie token
+        level       TEXT NOT NULL,                  -- full, or totp (password done, code next)
+        created_at  TEXT NOT NULL,
+        last_seen   TEXT NOT NULL,
+        expires_at  TEXT NOT NULL
+    );
+    CREATE TABLE auth_challenges (
+        id          TEXT PRIMARY KEY,               -- random, sent to the page
+        kind        TEXT NOT NULL,                  -- login or register
+        challenge   BLOB NOT NULL,
+        session     TEXT,                           -- registering: the session that asked
+        created_at  TEXT NOT NULL
+    );
+    CREATE TABLE auth_failures (
+        at          TEXT NOT NULL
+    )
+    """,
 ]
