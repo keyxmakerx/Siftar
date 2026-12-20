@@ -2144,11 +2144,15 @@
   };
 
   // ------------------------------------------------------------- settings
+  //
+  // Settings is split into sections, each with its own route
+  // (#/settings, #/settings/servers, #/settings/security, ...). A section is
+  // [key, label, async render(query)] and returns an array of nodes. "general"
+  // is the default and lives at plain #/settings.
 
-  SCREENS.settings = async () => {
-    const st = S.status;
+  function themeChips() {
     const theme = localStorage.getItem(THEME) || "system";
-    const themes = h("div.chips", { role: "group", "aria-label": "Theme" },
+    return h("div.chips", { role: "group", "aria-label": "Theme" },
       ...[["system", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, label]) =>
         h(theme === k ? "button.chip.cur" : "button.chip", {
           type: "button", "aria-pressed": theme === k ? "true" : "false",
@@ -2158,23 +2162,45 @@
             render(false);
           },
         }, label)));
+  }
+
+  async function generalSection() {
+    const st = S.status;
     return [
-      head("Settings"),
-      card("Immich servers", st.instances.length
-        ? h("div.scroll", h("table",
-          h("thead", h("tr", h("th", "Name"), h("th", "Used for"), h("th", "Checked"))),
-          h("tbody", ...st.instances.map((i) => h("tr",
-            h("td", h("b", i.id)),
-            h("td", i.roles.map(words).join(", ")),
-            h("td", i.pinned ? pill("Yes", "ok") : pill("Not yet")))))))
-        : h("p.note", "None yet.")),
+      card("Look", themeChips()),
       card("Safety",
         checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
         checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
         checkLine("ok", "Dry run first", "Every job starts as a dry run.")),
-      card("Look", themes),
-      h("p.note", "Servers, limits and schedules are set in Siftar's settings file. Keys are never shown here."),
+      h("p.note", "Limits and schedules are set in Siftar's settings file."),
     ];
+  }
+
+  async function serversSection() {
+    return [card("Immich servers", h("p.note", "Coming in this change."))];
+  }
+
+  const SETTINGS_SECTIONS = [
+    ["general", "General", generalSection],
+    ["servers", "Immich servers", (q) => serversSection(q)],
+  ];
+
+  // "#/settings/servers?first=1" -> ["servers", URLSearchParams("first=1")]
+  function settingsRoute(arg) {
+    const [key, query] = String(arg || "").split("?");
+    return [key || "general", new URLSearchParams(query || "")];
+  }
+
+  SCREENS.settings = async (arg) => {
+    const [key, query] = settingsRoute(arg);
+    const sec = SETTINGS_SECTIONS.find((s) => s[0] === key) || SETTINGS_SECTIONS[0];
+    const tabs = h("nav.tabs", { "aria-label": "Settings sections" },
+      ...SETTINGS_SECTIONS.map(([k, label]) => h("a", {
+        href: k === "general" ? "#/settings" : `#/settings/${k}`,
+        class: k === sec[0] ? "cur" : null,
+        "aria-current": k === sec[0] ? "page" : null,
+      }, label)));
+    return [head("Settings"), tabs, ...await sec[2](query)];
   };
 
   // ---------------------------------------------------------------- start

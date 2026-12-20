@@ -119,6 +119,10 @@ svg.qr{display:block;width:200px;height:200px}
 .key{font-family:ui-monospace,monospace;font-size:15px;letter-spacing:.04em;margin:8px 0 0;word-break:break-all;user-select:all}
 details summary{cursor:pointer;color:var(--pr);font-weight:600;font-size:13px}
 ol.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:0;padding:14px 16px 14px 36px;background:var(--gray);border-radius:16px;font-family:ui-monospace,monospace;font-size:15px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{padding:8px 14px;color:var(--muted);text-decoration:none;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;min-height:40px;display:flex;align-items:center}
+.tabs a:hover{color:var(--ink)}
+.tabs a.cur{color:var(--pr);border-bottom-color:var(--pr)}
 
 @media (max-width:720px){
   .body{grid-template-columns:1fr}
