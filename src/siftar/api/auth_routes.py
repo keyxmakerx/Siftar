@@ -32,11 +32,51 @@ def _err(code: str, status: int) -> JSONResponse:
 def origin_of(request: Request) -> str | None:
     """The page's address, from the browser's Origin header."""
     o = request.headers.get("origin")
-    return o if o and o != "null" else None
+    return o.lower() if o and o != "null" else None
 
 
-def set_session_cookie(response: Response, request: Request, token: str) -> None:
-    secure = (origin_of(request) or "").startswith("https://") or request.url.scheme == "https"
+def page_origin(cfg: Config, request: Request) -> str | None:
+    """The page's address for this request, once it is checked.
+
+    With ``api.public_url`` set (a reverse proxy in front), the browser's
+    Origin must be exactly that. Without it, the Origin's host and port must
+    match the Host header (the scheme is not compared: behind a proxy the app
+    sees plain http). None when the request has no Origin (not a browser).
+    Raises ``AuthRefused("bad_origin")`` on a mismatch.
+    """
+    o = origin_of(request)
+    if o is None:
+        return None
+    if cfg.api.public_url:
+        if o != cfg.api.public_url:
+            raise AuthRefused("bad_origin")
+        return o
+    if o.split("://", 1)[-1] != request.headers.get("host", "").lower():
+        raise AuthRefused("bad_origin")
+    return o
+
+
+def site_address(cfg: Config, request: Request) -> str:
+    """Best guess at the page's address, for GETs (which carry no Origin)."""
+    if cfg.api.public_url:
+        return cfg.api.public_url
+    try:
+        o = page_origin(cfg, request)
+    except AuthRefused:
+        o = None
+    return o or f"{request.url.scheme}://{request.headers.get('host', '')}"
+
+
+def no_store(response: Response) -> Response:
+    """Keep a response out of every cache (secrets, codes, sign-in state)."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def set_session_cookie(response: Response, request: Request, token: str, cfg: Config) -> None:
+    """The one place the session cookie is written: HttpOnly, SameSite=Strict,
+    Path=/, 30 days, and Secure whenever the page is on https."""
+    secure = site_address(cfg, request).startswith("https://") or request.url.scheme == "https"
     response.set_cookie(
         COOKIE,
         token,
@@ -53,14 +93,15 @@ def clear_session_cookie(response: Response) -> None:
 
 
 def _signed_in(
-    request: Request, conn: Any, level: str, extra: dict[str, Any] | None = None
+    cfg: Config, request: Request, conn: Any, level: str, extra: dict[str, Any] | None = None
 ) -> JSONResponse:
+    """A new session, always with a new token (never an old one raised)."""
     token = store.new_session(conn, level)
     body: dict[str, Any] = {"signed_in": level == "full", **(extra or {})}
     if level == "totp":
         body["step"] = "totp"
     resp = JSONResponse(body)
-    set_session_cookie(resp, request, token)
+    set_session_cookie(resp, request, token, cfg)
     return resp
 
 
@@ -71,11 +112,22 @@ def _audit(conn: Any, action: str) -> None:
     )
 
 
-def _need_origin(request: Request) -> str:
-    o = origin_of(request)
+def _need_origin(cfg: Config, request: Request) -> str:
+    o = page_origin(cfg, request)
     if o is None:
         raise AuthRefused("no_origin")
     return o
+
+
+# HTTP status for each refusal the sign-in routes give.
+STATUS = {
+    "password_needed": 401,
+    "wrong_password": 403,
+    "too_many_attempts": 429,
+    "already_set_up": 409,
+    "setup_needed": 409,
+    "totp_already_on": 409,
+}
 
 
 def routes(
@@ -95,7 +147,7 @@ def routes(
         with tx(conn):
             store.prune(conn)
         s = current(conn, request)
-        o = origin_of(request) or f"{request.url.scheme}://{request.headers.get('host', '')}"
+        o = site_address(cfg, request)
         out: dict[str, Any] = {
             "setup": not store.has_account(conn),
             "signed_in": bool(s and s.level == "full"),
@@ -114,7 +166,7 @@ def routes(
             return refused(exc, 409 if exc.code == "already_set_up" else 422)
         with tx(conn):
             _audit(conn, "auth.setup")
-            resp = _signed_in(request, conn, "full")
+            resp = _signed_in(cfg, request, conn, "full")
         resp.status_code = 201
         return resp
 
@@ -130,10 +182,10 @@ def routes(
             return _err("wrong_sign_in", 401)
         with tx(conn):
             if store.totp_enabled(conn):
-                return _signed_in(request, conn, "totp")
+                return _signed_in(cfg, request, conn, "totp")
             store.clear_failures(conn)
             _audit(conn, "auth.login")
-            return _signed_in(request, conn, "full")
+            return _signed_in(cfg, request, conn, "full")
 
     def post_login_totp(conn, request, body):  # noqa: ANN001, ANN202
         if store.locked_out(conn):
@@ -159,13 +211,13 @@ def routes(
             extra = (
                 {"recovery_codes_left": store.recovery_codes_left(conn)} if used_recovery else None
             )
-            return _signed_in(request, conn, "full", extra)
+            return _signed_in(cfg, request, conn, "full", extra)
 
+    # Passkey sign-in still works during a lockout: a passkey can't be
+    # guessed, so a password guesser can't keep the owner out.
     def post_passkey_login_begin(conn, request, body):  # noqa: ANN001, ANN202
-        if store.locked_out(conn):
-            return _err("too_many_attempts", 429)
         try:
-            origin = _need_origin(request)
+            origin = _need_origin(cfg, request)
             rp_id = wa.rp_id_for(origin)
         except (AuthRefused, wa.PasskeyRefused) as exc:
             return _err(exc.code, 400)
@@ -185,10 +237,8 @@ def routes(
         )
 
     def post_passkey_login_finish(conn, request, body):  # noqa: ANN001, ANN202
-        if store.locked_out(conn):
-            return _err("too_many_attempts", 429)
         try:
-            origin = _need_origin(request)
+            origin = _need_origin(cfg, request)
             with tx(conn):
                 challenge = store.challenge_take(conn, body.get("challenge_id"), "login")
             cred_id = wa.b64url_decode(body.get("id"))
@@ -219,7 +269,7 @@ def routes(
                 store.end_session(conn, old.id)
             store.clear_failures(conn)
             _audit(conn, "auth.login_passkey")
-            return _signed_in(request, conn, "full")
+            return _signed_in(cfg, request, conn, "full")
 
     def post_logout(conn, request, body):  # noqa: ANN001, ANN202
         s = current(conn, request)
@@ -234,18 +284,12 @@ def routes(
     # -- adding two-factor or a passkey (signed in) ------------------------------
 
     def recheck(conn: Any, request: Request, body: dict[str, Any]) -> JSONResponse | None:
-        """Adding a sign-in method needs the password, unless the sign-in is
-        under ten minutes old (as right after first-run setup)."""
-        s = current(conn, request)
-        if s is not None and s.fresh and "password" not in body:
-            return None
-        if "password" not in body:
-            return _err("password_needed", 401)
-        if store.locked_out(conn):
-            return _err("too_many_attempts", 429)
-        if not store.check_password(conn, body.get("password")):
-            store.record_failure(conn)
-            return _err("wrong_password", 401)
+        """Adding a sign-in method always needs the password, so a stolen
+        session alone can't add a code app or a passkey."""
+        try:
+            store.require_password(conn, body.get("password"))
+        except AuthRefused as exc:
+            return _err(exc.code, STATUS.get(exc.code, 400))
         return None
 
     def post_totp_begin(conn, request, body):  # noqa: ANN001, ANN202
@@ -273,7 +317,7 @@ def routes(
         if (no := recheck(conn, request, body)) is not None:
             return no
         try:
-            origin = _need_origin(request)
+            origin = _need_origin(cfg, request)
             rp_id = wa.rp_id_for(origin)
         except (AuthRefused, wa.PasskeyRefused) as exc:
             return _err(exc.code, 400)
@@ -310,7 +354,7 @@ def routes(
 
     def post_passkey_register_finish(conn, request, body):  # noqa: ANN001, ANN202
         try:
-            origin = _need_origin(request)
+            origin = _need_origin(cfg, request)
             store.check_passkey_name(body.get("name"))
             with tx(conn):
                 challenge = store.challenge_take(
@@ -342,26 +386,36 @@ def routes(
             return _err(exc.code, 400)
         return JSONResponse({"id": pid}, status_code=201)
 
+    def ns(fn: Callable[..., Response]) -> Callable[..., Response]:
+        def inner(conn: Any, request: Request, body: dict[str, Any]) -> Response:
+            return no_store(fn(conn, request, body))
+
+        return inner
+
     return [
-        Route("/api/auth/state", public(get_state)),
-        Route("/api/auth/setup", public(post_setup), methods=["POST"]),
-        Route("/api/auth/login", public(post_login), methods=["POST"]),
-        Route("/api/auth/login/totp", public(post_login_totp), methods=["POST"]),
-        Route("/api/auth/passkey/login/begin", public(post_passkey_login_begin), methods=["POST"]),
+        Route("/api/auth/state", public(ns(get_state))),
+        Route("/api/auth/setup", public(ns(post_setup)), methods=["POST"]),
+        Route("/api/auth/login", public(ns(post_login)), methods=["POST"]),
+        Route("/api/auth/login/totp", public(ns(post_login_totp)), methods=["POST"]),
         Route(
-            "/api/auth/passkey/login/finish", public(post_passkey_login_finish), methods=["POST"]
+            "/api/auth/passkey/login/begin", public(ns(post_passkey_login_begin)), methods=["POST"]
         ),
-        Route("/api/auth/logout", public(post_logout), methods=["POST"]),
-        Route("/api/auth/totp/begin", endpoint(post_totp_begin), methods=["POST"]),
-        Route("/api/auth/totp/enable", endpoint(post_totp_enable), methods=["POST"]),
+        Route(
+            "/api/auth/passkey/login/finish",
+            public(ns(post_passkey_login_finish)),
+            methods=["POST"],
+        ),
+        Route("/api/auth/logout", public(ns(post_logout)), methods=["POST"]),
+        Route("/api/auth/totp/begin", endpoint(ns(post_totp_begin)), methods=["POST"]),
+        Route("/api/auth/totp/enable", endpoint(ns(post_totp_enable)), methods=["POST"]),
         Route(
             "/api/auth/passkey/register/begin",
-            endpoint(post_passkey_register_begin),
+            endpoint(ns(post_passkey_register_begin)),
             methods=["POST"],
         ),
         Route(
             "/api/auth/passkey/register/finish",
-            endpoint(post_passkey_register_finish),
+            endpoint(ns(post_passkey_register_finish)),
             methods=["POST"],
         ),
     ]

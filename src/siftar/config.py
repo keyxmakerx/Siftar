@@ -105,11 +105,41 @@ class AccelConfig(_Strict):
 
 
 class ApiConfig(_Strict):
-    host: str = "127.0.0.1"  # put a reverse proxy with sign-on in front for remote use
+    host: str = "127.0.0.1"  # keep on 127.0.0.1 until first-run setup is done
     port: int = Field(8780, ge=1, le=65535)
+    # The address people type to open the page, when a reverse proxy sits in
+    # front (for example "https://siftar.example.org"). Passkeys are tied to
+    # it, and a browser's requests must come from it. Unset: the address the
+    # browser used, checked against the Host header.
+    public_url: str | None = None
+    # No longer used: sign-in is set up on the web page. Kept so old config
+    # files still load.
     admin_key_file: Annotated[
         str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
     ] = "admin.key"
+
+    @field_validator("public_url")
+    @classmethod
+    def _public_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        parts = urlsplit(v.strip())
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.path not in ("", "/")
+            or parts.query
+            or parts.fragment
+            or parts.username
+            or parts.password
+        ):
+            raise ValueError("public_url must look like https://host or https://host:port")
+        port = parts.port  # raises on a bad port
+        default = {"http": 80, "https": 443}[parts.scheme]
+        host = parts.hostname.lower()
+        if ":" in host:
+            host = f"[{host}]"
+        return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 class RulesConfig(_Strict):

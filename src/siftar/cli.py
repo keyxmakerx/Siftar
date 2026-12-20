@@ -111,6 +111,16 @@ def cmd_auth(cfg: Config, args: argparse.Namespace) -> int:
             )
         _out({"reset": True, "next": "open the web page to set up sign-in again"})
         return 0
+    if args.auth_command == "unlock":
+        with tx(conn):
+            auth_store.clear_failures(conn)
+            conn.execute(
+                "INSERT INTO audit(at, actor, action, job_id)"
+                " VALUES (?, 'cli', 'auth.unlock', NULL)",
+                (utcnow(),),
+            )
+        _out({"unlocked": True})
+        return 0
     _out(auth_store.summary(conn))
     return 0
 
@@ -489,13 +499,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("migrate", help="create or upgrade the database")
     sub.add_parser("status", help="jobs and asset counts")
     sub.add_parser("pause", help="engage the kill switch")
-    sau = sub.add_parser("auth", help="web page sign-in: status, or reset to first-run setup")
+    sau = sub.add_parser(
+        "auth", help="web page sign-in: status, unlock, or reset to first-run setup"
+    )
     ausub = sau.add_subparsers(dest="auth_command", required=True)
     ausub.add_parser("status", help="is an account set up, two-factor on, how many passkeys")
     ar = ausub.add_parser(
         "reset", help="forget the account, two-factor and passkeys; the page asks for setup again"
     )
     ar.add_argument("--yes", action="store_true", help="really reset")
+    ausub.add_parser("unlock", help="clear failed sign-in attempts (ends a lockout)")
     sub.add_parser("resume", help="release the kill switch")
     sp = sub.add_parser("pin", help="pin an instance's server version and key owner")
     sp.add_argument("--instance", required=True)

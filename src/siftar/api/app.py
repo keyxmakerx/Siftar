@@ -109,13 +109,14 @@ def _err(code: str, status: int) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
 
-def _origin_ok(request: Request) -> bool:
-    """A browser's POST must come from a page at the address it is sent to."""
-    origin = auth_routes.origin_of(request)
-    if origin is None:
-        return True  # not a browser (curl, tests); the cookie is SameSite=Strict anyway
-    host = request.headers.get("host", "")
-    return origin.split("://", 1)[-1] == host
+def _origin_ok(cfg: Config, request: Request) -> bool:
+    """A browser's POST must come from the page's own address. A request with
+    no Origin is not a browser (curl, tests); the cookie is SameSite=Strict."""
+    try:
+        auth_routes.page_origin(cfg, request)
+    except auth_store.AuthRefused:
+        return False
+    return True
 
 
 def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
@@ -141,7 +142,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
 
     def endpoint(fn: Callable[..., Any], *, signed_in: bool = True) -> Callable[[Request], Any]:
         async def handler(request: Request) -> Response:
-            if request.method == "POST" and not _origin_ok(request):
+            if request.method == "POST" and not _origin_ok(cfg, request):
                 return _err("bad_origin", 403)
             request.state.session_id = None
             if signed_in:

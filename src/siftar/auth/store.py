@@ -6,6 +6,7 @@ unless a function says it opens its own.
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import hashlib
 import secrets
 import sqlite3
@@ -18,7 +19,6 @@ SESSION_IDLE = _dt.timedelta(hours=24)  # signed out after a day unused
 SESSION_MAX = _dt.timedelta(days=30)  # and after a month in any case
 PENDING_TTL = _dt.timedelta(minutes=5)  # password done, waiting for the code
 CHALLENGE_TTL = _dt.timedelta(minutes=5)
-FRESH = _dt.timedelta(minutes=10)  # a sign-in this recent counts as a password check
 FAIL_WINDOW = _dt.timedelta(minutes=15)
 FAIL_LIMIT = 10
 USERNAME_MAX = 64
@@ -94,11 +94,25 @@ def check_password(conn: sqlite3.Connection, password: object, username: object 
     Always runs the slow hash, even without an account, so timing says nothing.
     """
     row = account(conn)
-    stored = row["password"] if row else _DUMMY_HASH
+    stored = row["password"] if row else _dummy_hash()
     ok = passwords.verify_password(password, stored)
     if username is not None and row is not None:
         ok = ok and isinstance(username, str) and username.strip() == row["username"]
     return ok and row is not None
+
+
+def require_password(conn: sqlite3.Connection, password: object) -> None:
+    """The one re-check for anything that changes how you sign in (adding
+    two-factor or a passkey, changing the password, ...). Refuses with
+    ``password_needed``, ``too_many_attempts`` or ``wrong_password``; a wrong
+    password counts towards the lockout."""
+    if not isinstance(password, str) or not password:
+        raise AuthRefused("password_needed")
+    if locked_out(conn):
+        raise AuthRefused("too_many_attempts")
+    if not check_password(conn, password):
+        record_failure(conn)
+        raise AuthRefused("wrong_password")
 
 
 def set_password(conn: sqlite3.Connection, new_password: object) -> None:
@@ -161,10 +175,6 @@ class Session:
     id: str  # sha256 of the cookie token
     level: str  # "full" or "totp"
     created_at: _dt.datetime
-
-    @property
-    def fresh(self) -> bool:
-        return _now() - self.created_at <= FRESH
 
 
 def new_session(conn: sqlite3.Connection, level: str) -> str:
@@ -447,6 +457,8 @@ def summary(conn: sqlite3.Connection) -> dict[str, object]:
     }
 
 
-# A real scrypt hash of a random password, so a check without an account
-# takes as long as one with an account.
-_DUMMY_HASH = passwords.hash_password(secrets.token_urlsafe(16))
+@functools.cache
+def _dummy_hash() -> str:
+    """A real scrypt hash of a random password, so a check without an account
+    takes as long as one with an account. Made on first use, not at import."""
+    return passwords.hash_password(secrets.token_urlsafe(16))
