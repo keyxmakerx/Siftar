@@ -214,7 +214,7 @@ def test_new_versions(
         if m.task is Task.OCR:
             counts["ready" if _test_ocr(conn, cfg, store, m) else "held"] += 1
             continue
-        if m.task is Task.CAPTION:
+        if m.task in (Task.CAPTION, Task.SPEECH):
             counts["ready" if _test_caption(conn, store, m) else "held"] += 1
             continue
         try:
@@ -318,10 +318,12 @@ def _test_ocr(conn: sqlite3.Connection, cfg: Config, store: ModelStore, m: Manif
 def _test_caption(conn: sqlite3.Connection, store: ModelStore, m: Manifest) -> bool:
     """Captioning models run only in the captioner service, which tests each
     one on generated pictures every time it starts it (and refuses it if that
-    fails). Here: the files must be the pinned ones."""
+    fails). Speech models have no fair generated test. Here: the files must be
+    the pinned ones (fingerprints, and the ggml magic for speech)."""
     res = store.verify_dir(m, store.final_dir(m))
     ok = res.ok
-    result = {"files": res.files, "tested_in": "captioner", "agreement_pm": 1000 if ok else 0}
+    where = "captioner" if m.task is Task.CAPTION else "files_only"
+    result = {"files": res.files, "tested_in": where, "agreement_pm": 1000 if ok else 0}
     with tx(conn):
         conn.execute(
             "UPDATE models SET status = ?, test_result = ?, updated_at = ?"

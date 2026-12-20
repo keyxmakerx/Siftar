@@ -350,6 +350,32 @@ class CaptionsConfig(_Strict):
         return v
 
 
+TimeZone = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_+-]+(/[A-Za-z0-9_+-]+){0,2}$")]
+
+
+class SpeechConfig(_Strict):
+    """Write down speech in videos with whisper.cpp (see speech/). Switched on
+    from the web page (off by default). Runs in the worker, at night."""
+
+    model: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")] = "whisper-base"
+    whisper_cli: Path = Path("/opt/whisper/whisper-cli")
+    # "auto" detects the language of each video; or a code such as "en", "de".
+    language: Annotated[str, StringConstraints(pattern=r"^(auto|[a-z]{2,3})$")] = "auto"
+    window: Annotated[str, StringConstraints(pattern=r"^\d{2}:\d{2}-\d{2}:\d{2}$")] = "01:00-06:00"
+    timezone: TimeZone | None = None
+    dry_run_sample: int = Field(10, ge=1, le=10_000)
+    dry_run_max_age_h: float = Field(24 * 30, gt=0)
+    max_seconds: int = Field(600, ge=5, le=7200)  # of each video's audio
+    max_bytes: int = Field(2 * 1024**3, ge=1024)  # of video read from Immich
+    max_chars: int = Field(2000, ge=20, le=4000)  # per video
+    # Audio quieter than this (RMS, 0..32767) counts as silence and is skipped.
+    min_loudness: int = Field(200, ge=0, le=32767)
+    timeout_s: float = Field(1800, gt=0, le=6 * 3600)  # for ffmpeg, and again for whisper
+    threads: int = Field(4, ge=1, le=256)
+
+    _window = field_validator("window")(CaptionsConfig._window.__func__)  # type: ignore[attr-defined]
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -393,6 +419,7 @@ class Config(_Strict):
     transfer: TransferConfig = Field(default_factory=TransferConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
+    speech: SpeechConfig = Field(default_factory=SpeechConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)

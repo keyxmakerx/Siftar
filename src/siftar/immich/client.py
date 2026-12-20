@@ -22,7 +22,7 @@ import base64
 import enum
 import hashlib
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -388,6 +388,40 @@ class ImmichClient:
         the caller's to delete.
         """
         return self._stream_to(f"/assets/{_uuid(asset_id)}/video/playback", dest, max_bytes)[0]
+
+    def video_chunks(self, asset_id: str, *, max_bytes: int, sink: Callable[[bytes], None]) -> int:
+        """Stream the asset's playback video into ``sink``, chunk by chunk, never
+        to disk. Returns the byte count; stops with AssetFault(TOO_LARGE) past
+        ``max_bytes``. A sink may raise BrokenPipeError to stop early (the reader
+        has had enough); that is not an error."""
+        if not self.breaker.allow():
+            raise BusyError()
+        written = 0
+        try:
+            with self._http.stream("GET", f"/assets/{_uuid(asset_id)}/video/playback") as resp:
+                resp.raise_for_status()
+                for chunk in resp.iter_bytes(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        self.breaker.success()
+                        raise AssetFault(ErrorCode.TOO_LARGE)
+                    try:
+                        sink(chunk)
+                    except BrokenPipeError:
+                        break
+        except Exception as exc:  # noqa: BLE001 - every error is classified below
+            if isinstance(exc, SiftarError):
+                raise
+            fault, code = classify(exc, asset_scoped=True)
+            if fault is FaultClass.SERVICE:
+                self.breaker.failure()
+            elif fault is not FaultClass.AUTH:
+                self.breaker.success()
+            raise _fault(fault, code) from None
+        self.breaker.success()
+        if written == 0:
+            raise AssetFault(ErrorCode.BAD_RESPONSE)
+        return written
 
     def original_to(self, asset_id: str, dest: Path, *, max_bytes: int) -> tuple[int, str]:
         """Stream the original file into ``dest``. Returns (bytes, base64 SHA-1)."""

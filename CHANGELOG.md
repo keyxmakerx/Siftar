@@ -77,9 +77,22 @@ notes on the GitHub releases page.
   only; videos are skipped. Models > Describe pictures, or `siftar
   captions`. See docs/captions.md.
 
+- **Speech in videos** (off by default). The catalogue's Speech listener
+  (`whisper-base`, MIT) writes down what is said in each video into a block
+  marked "Siftar: speech", with the same rules as text in pictures. whisper.cpp
+  is now built into every image, from a pinned upstream commit. The video is
+  streamed from Immich straight into ffmpeg and the sound stays in memory;
+  nothing is written to disk. Quiet videos and videos with no sound are
+  counted and skipped. Written runs happen only in the night window (`[speech]
+  window`), like describing pictures. Videos only. Models > Speech in videos,
+  or `siftar speech`. New `[speech]` settings. See docs/speech.md.
+
 ### Changed
 
 - The Vulkan and ROCm images pin the llama.cpp base image by digest.
+- Model manifests accept whisper.cpp's ggml format, for speech models only:
+  one `.bin` file that must start with ggml's magic bytes. Pickle formats are
+  still refused everywhere.
 
 - `compose.yaml`: the web service set its user twice; once is enough.
 - The database moves to version 11 (style routing). Back up `./data` first, as

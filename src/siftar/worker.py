@@ -33,6 +33,7 @@ WORKER_CLAIMED = Event("worker.claimed")
 WORKER_FAILED = Event("worker.failed", Level.ERROR)
 
 ClientFactory = Callable[[Config, str], ImmichClient]
+DESCRIBE_KINDS = (JobKind.OCR, JobKind.CAPTION, JobKind.SPEECH)
 
 
 def _default_client(cfg: Config, instance: str) -> ImmichClient:
@@ -77,7 +78,7 @@ def run_one(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
-        if kind in (JobKind.OCR, JobKind.CAPTION) and _describe_stale(conn, cfg, row, live):
+        if kind in DESCRIBE_KINDS and _describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(conn, cfg, kind, row):
@@ -157,6 +158,10 @@ def run_one(
                 from .ocr.job import run_ocr_job
 
                 run_ocr_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
+            elif kind is JobKind.SPEECH:
+                from .speech.job import run_speech_job
+
+                run_speech_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.CAPTION:
                 from .captions.job import run_caption_job
 
@@ -207,9 +212,11 @@ def _describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, liv
     kind = JobKind(row["kind"])
     if kind is JobKind.CAPTION:
         from .captions.job import version
+    elif kind is JobKind.SPEECH:
+        from .speech.job import version
     else:
         from .ocr.job import version
-    if not is_on(conn, Kind.CAPTION if kind is JobKind.CAPTION else Kind.OCR):
+    if not is_on(conn, Kind(kind.value)):
         return True
     if not live:
         return False
@@ -319,6 +326,18 @@ def tend_captions(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(CAPTIONS_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_speech(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Speech: in the night window, pick up paused runs (and with "every night"
+    on, start new ones)."""
+    from .captions.nightly import CAPTIONS_FAILED
+    from .speech.job import tend
+
+    try:
+        tend(conn, cfg)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(CAPTIONS_FAILED, **safelog.exc_fields(exc))
+
+
 def tend_learned(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
@@ -350,4 +369,5 @@ def loop(
                 tend_models(conn, cfg)
             tend_autotag(conn, cfg)
             tend_captions(conn, cfg)
+            tend_speech(conn, cfg)
             time.sleep(poll_s)

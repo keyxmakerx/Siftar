@@ -78,8 +78,8 @@ held are never sent to the model.
 
 ## Pictures only
 
-Videos are skipped (and counted). Speech in videos is a separate, later
-feature.
+Videos are skipped (and counted). For what is said in videos, see
+[speech.md](speech.md).
 
 ## Privacy
 
