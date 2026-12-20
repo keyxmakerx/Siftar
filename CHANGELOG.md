@@ -41,6 +41,11 @@ notes on the GitHub releases page.
 - The database moves to version 11 (style routing). Back up `./data` first, as
   for every update.
 
+### Fixed
+
+- `pip install siftar` now pulls in `cryptography` and `segno`, which sign-in
+  needs. The container images already had them.
+
 ## [0.1.0-beta.2] - 2026-12-20
 
 The second public beta. Sign-in now happens on the web page, Immich servers
