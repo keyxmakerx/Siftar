@@ -6,8 +6,11 @@ with a code). Learning and finding matches are worker jobs that write nothing
 to Immich. Turning a version on changes the tag plan, so the next live tag
 run needs a new dry run; switching back goes through
 ``POST /api/jobs/{id}/undo`` like a model switch. Refusals are 409 with a
-code from ``learned.store.Refused``. Names are the operator's own settings:
-returned here to the signed-in page, never logged or audited.
+code from ``learned.store.Refused``. Names and words (a tag's phrase) are the
+operator's own settings: returned here to the signed-in page, never logged
+or audited. Changing the words of a tag that has learned before queues a new
+learn at once, so they make a new version (off until switched on, which then
+needs a new dry run, as a strictness change does).
 """
 
 from __future__ import annotations
@@ -36,6 +39,11 @@ class NewBody(_Body):
     name: str = Field(min_length=1, max_length=64)
     kind: str = Field(pattern=r"^(tag|album)$")
     source: str = Field(min_length=1, max_length=lstore.SOURCE_MAX)
+    phrase: str | None = Field(None, max_length=lstore.PHRASE_MAX * 2)
+
+
+class PhraseBody(_Body):
+    phrase: str | None = Field(None, max_length=lstore.PHRASE_MAX * 2)
 
 
 class SourceBody(_Body):
@@ -115,6 +123,7 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
         "family": "Custom",
         "parent": cfg.siftar.parent_tag,
         "min_examples": ljob.MIN_EXAMPLES,
+        "phrase_max": lstore.PHRASE_MAX,
         "target_precision": 0.9,
     }
 
@@ -143,7 +152,9 @@ def routes(
         with tx(conn):
             ensure_row(conn, nb.instance)
         try:
-            lid = lstore.create(conn, nb.instance, nb.name, nb.kind, nb.source, c.siftar.parent_tag)
+            lid = lstore.create(
+                conn, nb.instance, nb.name, nb.kind, nb.source, c.siftar.parent_tag, nb.phrase
+            )
         except lstore.LearnedRefused as exc:
             return refused(exc)
         return JSONResponse({"id": lid, "check": "pending"}, status_code=201)
@@ -157,6 +168,27 @@ def routes(
         except lstore.LearnedRefused as exc:
             return refused(exc)
         return JSONResponse({"id": _id(request), "check": "pending"}, status_code=202)
+
+    def post_phrase(conn, request, body):  # noqa: ANN001, ANN202
+        pb = PhraseBody.model_validate(body)
+        lid = _id(request)
+        try:
+            changed = lstore.set_phrase(conn, lid, pb.phrase)
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        t = lstore.row(conn, lid)
+        jid = None
+        if (
+            changed
+            and t["check_state"] == "passed"
+            and lstore._latest(conn, lid) is not None
+            and embed.available(eff(conn), t["instance"])
+        ):
+            try:
+                jid = ljob.queue(conn, lid, "train")
+            except lstore.LearnedRefused:
+                jid = None
+        return JSONResponse({"id": lid, "changed": changed, "job": jid}, status_code=200)
 
     def post_check(conn, request, body):  # noqa: ANN001, ANN202
         lstore.recheck(conn, _id(request))
@@ -214,6 +246,7 @@ def routes(
         Route("/api/learned", endpoint(get_all)),
         Route("/api/learned", endpoint(post_new), methods=["POST"]),
         Route("/api/learned/{id}/source", endpoint(post_source), methods=["POST"]),
+        Route("/api/learned/{id}/phrase", endpoint(post_phrase), methods=["POST"]),
         Route("/api/learned/{id}/check", endpoint(post_check), methods=["POST"]),
         Route("/api/learned/{id}/learn", endpoint(post_learn), methods=["POST"]),
         Route("/api/learned/{id}/score", endpoint(post_score), methods=["POST"]),

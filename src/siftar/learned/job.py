@@ -9,8 +9,12 @@ scores items that the version has not scored yet (new uploads, say). The
 tag itself is written later, by the ordinary tag job, once the operator has
 turned a version on and a dry run has passed.
 
-Reports hold counts only. The tag's name and the examples' name never leave
-the database.
+With words (the tag's phrase), the learn job also asks the ML service for the
+phrase's text embedding, once, and the probe starts from it (see probe). The
+embedding is used and dropped; the phrase is never in a report or job params.
+
+Reports hold counts only. The tag's name, its words and the examples' name
+never leave the database.
 """
 
 from __future__ import annotations
@@ -314,6 +318,16 @@ def _fail_counts(conn: sqlite3.Connection, job_id: int, counts: dict[str, int]) 
         )
 
 
+def _words(ml: MlClient, phrase: str, dim: int) -> np.ndarray:
+    """The phrase's text embedding from the same CLIP model, unit length."""
+    t = np.asarray(ml.embed_text(phrase), dtype=np.float64)
+    n = float(np.linalg.norm(t))
+    if t.shape != (dim,) or not np.isfinite(n) or n == 0:
+        # A text encoder that doesn't match the pictures' model: stop, write nothing.
+        raise SiftarError(ErrorCode.BAD_RESPONSE)
+    return t / n
+
+
 def run_learn_job(
     conn: sqlite3.Connection,
     cfg: Config,
@@ -425,8 +439,10 @@ def _run(
             _fail_counts(conn, job_id, {**runner.report.counts(), "examples": n_pos})
             raise TooFewExamples()
         x = np.vstack([vecs[a] for a in ids])
+        phrase = lstore.row(conn, lid)["phrase"]
+        text = _words(ml, phrase, x.shape[1]) if phrase else None
         lib_others = max(0, _library(conn, instance, types) - len(examples))
-        result = probe.learn(x, y, seed=lid, library_others=lib_others)
+        result = probe.learn(x, y, seed=lid, library_others=lib_others, t=text)
         v = lstore.next_version(conn, lid)
         # Raw held-out counts; the page scales the wrong picks to the library.
         curve = {
@@ -435,11 +451,13 @@ def _run(
             "target": probe.TARGET_PRECISION,
             "library_others": lib_others,
         }
+        if result.words is not None:
+            curve["words"] = result.words
         with tx(conn):
             conn.execute(
                 "INSERT INTO learned_versions(learned_id, version, weights, job_id, clip, probe,"
-                " threshold, curve, examples, others, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " threshold, curve, examples, others, seeded, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     lid,
                     v,
@@ -451,10 +469,13 @@ def _run(
                     json.dumps(curve, sort_keys=True),
                     n_pos,
                     n_neg,
+                    lstore.phrase_mark(phrase) if text is not None else None,
                     utcnow(),
                 ),
             )
         runner.report.add("versions_made")
+        if text is not None:
+            runner.report.add("seeded_by_words")
         runner.report.add("meets_target" if result.meets_target else "below_target")
         safelog.emit(
             LEARNED_TRAINED,

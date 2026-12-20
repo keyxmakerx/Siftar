@@ -11,6 +11,14 @@ probe trained on the other parts. Those held-out scores give the counts per
 threshold step (found, missed, wrongly picked). The default threshold is the
 lowest step whose held-out precision is at least ``TARGET_PRECISION``. The
 probe that is kept is then trained on everything.
+
+Words (optional): the operator's phrase, as a CLIP text embedding ``t``, gives
+a starting point. On the training items only, a one-number logistic on the
+cosine between each item and ``t`` says how far the words alone go; written
+in the probe's own standardised space it is a prototype (``w0``, ``b0``).
+The fit starts there, and its L2 pull is toward the prototype instead of
+toward zero: with few examples the words carry it, with many the examples
+win. The same folds also score the words alone, for the page to compare.
 """
 
 from __future__ import annotations
@@ -74,18 +82,67 @@ def _sigmoid(t: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(t, -40, 40)))
 
 
-def fit(x: np.ndarray, y: np.ndarray) -> Probe:
-    """Fit on raw embeddings ``x`` (n x d) and labels ``y`` (1 = example)."""
-    u = _unit(x)
-    y = np.asarray(y, dtype=np.float64)
+def _balance(y: np.ndarray) -> np.ndarray:
     pos = max(1.0, float(y.sum()))
     neg = max(1.0, float(len(y) - y.sum()))
-    sw = np.where(y > 0, 0.5 / pos, 0.5 / neg)  # each class weighs half
+    return np.where(y > 0, 0.5 / pos, 0.5 / neg)  # each class weighs half
+
+
+def calibrate(x: np.ndarray, y: np.ndarray, t: np.ndarray) -> tuple[float, float]:
+    """(A, B) so that sigmoid(A * cos(x, t) + B) is the words-alone score,
+    fitted on ``x``/``y`` (class-balanced, a little ridge on the slope). A is
+    0 when the words don't point toward the examples: they then add nothing."""
+    cos = _unit(x) @ _unit(t)[0]
+    y = np.asarray(y, dtype=np.float64)
+    sw = _balance(y)
+    m = float(cos.mean())
+    sd = float(cos.std()) or 1.0
+    s = (cos - m) / sd
+    a = bb = 0.0
+    for _ in range(50):  # Newton on two numbers
+        p = _sigmoid(a * s + bb)
+        g = sw * (p - y)
+        h = sw * p * (1 - p)
+        ga, gb = float(g @ s) + 1e-2 * a, float(g.sum())
+        haa, hab, hbb = float(h @ (s * s)) + 1e-2, float(h @ s), float(h.sum()) + 1e-9
+        det = haa * hbb - hab * hab
+        if det <= 0:
+            break
+        da, db = (hbb * ga - hab * gb) / det, (haa * gb - hab * ga) / det
+        a, bb = a - da, bb - db
+        if abs(da) + abs(db) < 1e-9:
+            break
+    if not np.isfinite(a) or a <= 0:
+        return 0.0, 0.0
+    return a / sd, bb - a * m / sd
+
+
+def words_scores(x: np.ndarray, t: np.ndarray, ab: tuple[float, float]) -> np.ndarray:
+    a, b = ab
+    return _sigmoid(a * (_unit(x) @ _unit(t)[0]) + b)
+
+
+def fit(x: np.ndarray, y: np.ndarray, t: np.ndarray | None = None) -> Probe:
+    """Fit on raw embeddings ``x`` (n x d) and labels ``y`` (1 = example),
+    starting from the words ``t`` (a text embedding) when given."""
+    u = _unit(x)
+    y = np.asarray(y, dtype=np.float64)
+    sw = _balance(y)
     mean = u.mean(axis=0)
     scale = u.std(axis=0) + 1e-6
     z = (u - mean) / scale
-    w = np.zeros(z.shape[1])
-    b = 0.0
+    w0 = np.zeros(z.shape[1])
+    b0 = 0.0
+    if t is not None:
+        # cos(u, t) = z . (scale * t) + mean . t, so the words' logistic in z space:
+        tu = _unit(t)[0]
+        if tu.shape[0] != z.shape[1]:
+            raise ValueError("embedding")
+        a, bb = calibrate(x, y, tu)
+        w0 = a * scale * tu
+        b0 = a * float(mean @ tu) + bb
+    w = w0.copy()
+    b = b0
     # Adam on the weighted log loss: stable without tuning for these sizes.
     mw = np.zeros_like(w)
     vw = np.zeros_like(w)
@@ -94,7 +151,7 @@ def fit(x: np.ndarray, y: np.ndarray) -> Probe:
     for t in range(1, ITERS + 1):
         p = _sigmoid(z @ w + b)
         g = sw * (p - y)
-        gw = z.T @ g + L2 * w
+        gw = z.T @ g + L2 * (w - w0)
         gb = float(g.sum())
         mw = b1 * mw + (1 - b1) * gw
         vw = b2 * vw + (1 - b2) * gw * gw
@@ -106,8 +163,11 @@ def fit(x: np.ndarray, y: np.ndarray) -> Probe:
     return Probe(mean, scale, w, b)
 
 
-def held_out_scores(x: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
-    """Each item's score from a probe that did not see it (stratified folds)."""
+def held_out_scores(
+    x: np.ndarray, y: np.ndarray, seed: int = 0, t: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Each item's score from a probe that did not see it (stratified folds),
+    and with words ``t`` also each item's words-alone score, fitted the same way."""
     y = np.asarray(y)
     rng = np.random.default_rng(seed)
     folds = np.zeros(len(y), dtype=int)
@@ -116,11 +176,15 @@ def held_out_scores(x: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
         rng.shuffle(idx)
         folds[idx] = np.arange(len(idx)) % FOLDS
     out = np.zeros(len(y))
+    words = None if t is None else np.zeros(len(y))
     for f in range(FOLDS):
         test = folds == f
-        p = fit(x[~test], y[~test])
+        p = fit(x[~test], y[~test], t)
         out[test] = p.scores(x[test])
-    return out
+        if words is not None and t is not None:
+            ab = calibrate(x[~test], y[~test], t)
+            words[test] = words_scores(x[test], t, ab) if ab[0] > 0 else 0.0
+    return out, words
 
 
 def curve(scores: np.ndarray, y: np.ndarray) -> list[dict[str, Any]]:
@@ -171,12 +235,20 @@ class Learned:
     steps: list[dict[str, Any]]
     threshold: float
     meets_target: bool
+    words: list[dict[str, Any]] | None = None  # held-out counts of the words alone
 
 
-def learn(x: np.ndarray, y: np.ndarray, seed: int = 0, library_others: int = 0) -> Learned:
-    """``library_others``: how many items in the library are not examples."""
-    held = held_out_scores(x, y, seed)
+def learn(
+    x: np.ndarray,
+    y: np.ndarray,
+    seed: int = 0,
+    library_others: int = 0,
+    t: np.ndarray | None = None,
+) -> Learned:
+    """``library_others``: how many items in the library are not examples.
+    ``t``: the operator's words as a text embedding (optional)."""
+    held, words = held_out_scores(x, y, seed, t)
     steps = curve(held, y)
     others = int(len(y) - np.sum(np.asarray(y) > 0))
     thr, ok = default_threshold(steps, others, library_others)
-    return Learned(fit(x, y), steps, thr, ok)
+    return Learned(fit(x, y, t), steps, thr, ok, None if words is None else curve(words, y))

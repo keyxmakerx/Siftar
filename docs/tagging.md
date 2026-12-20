@@ -103,6 +103,34 @@ On the web page, **Your own tags > Teach a new tag**:
 - **What it needs.** The machine-learning address on the server (Settings >
   Immich servers, or `ml_url`), as for style sorting, and a library check.
 
+### Describe it in words
+
+A learned tag can also have a few words that describe it, like
+`a red kite flying over a beach` (**Describe it in words** when you make it,
+or **Add words…** / **Change words…** later; up to 120 characters).
+
+- **Words are a starting point, not a replacement for examples.** When it
+  learns, Siftar asks the same machine-learning service for the words' CLIP
+  text embedding, works out on the items it is learning from how well the
+  words alone pick out your examples, and starts the classifier there. With
+  few examples the words carry more of it; with many, your examples decide.
+  The same held-out counts, strictness and 9-in-10 starting point apply.
+- **You still need at least 20 examples.** Without examples there is nothing
+  to measure how often the tag would be right, so a tag can't be switched on
+  from words alone. To find examples, search Immich with the same words
+  (smart search), tag the photos that fit, and use that tag.
+- **The page compares.** Under the counts, a line says how the words alone
+  would have done on the same held-back items, at the same strictness.
+- **Changing the words** of a tag that has learned starts learning again at
+  once. That makes a new version; the one that is on stays on until you
+  switch the new one on and look at a dry run. Clearing the words means the
+  next version learns from examples only.
+- **Child safety and privacy.** Words that suggest a minor are refused, with
+  no setting to change that. The words are kept like the tag's name: in
+  Siftar's database only, sent only to your server's own machine-learning
+  service, never in logs, reports, job details or audit rows. The text
+  embedding is used and dropped.
+
 ## Styles: the right models for each picture
 
 With style sorting, each photo or video is first put in a style: **photo**,

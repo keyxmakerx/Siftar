@@ -7,6 +7,19 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Describe your own tags in words.** A learned tag can have a short
+  description; Siftar starts learning from the words (Immich's CLIP text
+  embedding) and then from your examples, so fewer examples go further.
+  The page shows how the words alone would have done. At least 20 examples
+  are still needed. Words that suggest a minor are refused. See
+  [docs/tagging.md](docs/tagging.md#describe-it-in-words).
+
+### Changed
+
+- The database moves to version 15 (two new columns for learned tags).
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 The third public beta. Siftar can now learn your own tags from examples,

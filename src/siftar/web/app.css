@@ -90,6 +90,8 @@ td.r,th.r{text-align:right}
 .job h3{margin:0;font-size:15px;font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .job p{margin:0;color:var(--muted);font-size:13px}
 .job.one{grid-template-columns:minmax(0,1fr)}
+.job.lt{grid-template-columns:minmax(0,1fr)}
+.job.lt .act{grid-row:auto;justify-content:flex-start}
 .job .act{display:flex;gap:8px;grid-row:span 3;flex-wrap:wrap;justify-content:flex-end}
 .job .wide{grid-column:1/-1;display:grid;gap:10px;margin-top:6px}
 .job .wide input[type=range]{width:100%;accent-color:var(--pr)}

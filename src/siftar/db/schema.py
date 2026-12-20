@@ -463,4 +463,13 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id)
     )
     """,
+    # 15: tags from words. "phrase" is the operator's own description of a
+    # learned tag, a setting like its name: it never leaves the database
+    # (logs, reports, audit rows and job params hold ids and counts only).
+    # "seeded" on a version is a short hash of the phrase that seeded it
+    # (NULL: no words), so the page can say the words changed since.
+    """
+    ALTER TABLE learned_tags ADD COLUMN phrase TEXT;
+    ALTER TABLE learned_versions ADD COLUMN seeded TEXT
+    """,
 ]
