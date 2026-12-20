@@ -719,7 +719,7 @@
         ? checkLine("ok", "Passkey added")
         : AUTH.passkeys
           ? passkeyNameForm((name) => addPasskey(AUTH.setupPassword, name).then(() => showSetupExtras({ ...done, passkey: true })))
-          : h("p.note", "Passkeys work only when this page is on https, or opened as http://localhost on the server itself. You can add one later in Settings."));
+          : h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself. You can add one later in Settings."));
     const appCard = h("section.card.line",
       h("div.opt", icon("phone"), h("div",
         h("h2", "Authenticator app"),
