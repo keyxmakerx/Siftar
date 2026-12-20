@@ -60,9 +60,10 @@ sign-in can only add one: every other part of the page and API answers
 `protection_needed`. Siftar stores only a hash of the password.
 The setup screen closes for good once the account exists.
 
-After that the page asks for the username and password, then a 6-digit code
-if an authenticator app is set up (a recovery code works there too). A
-passkey signs you in on its own, without the password or a code.
+After that the page asks for the username and password, then always one more
+step: the passkey, or a 6-digit code from the app (a recovery code works there
+too). With both set up, either one will do. A passkey can also sign you in on
+its own from **Sign in with a passkey**, without the password.
 
 - Signing in sets a cookie the page itself can't read (`HttpOnly`,
   `SameSite=Strict`, and `Secure` on https). It ends after a day unused, and
@@ -72,7 +73,8 @@ passkey signs you in on its own, without the password or a code.
 - Passkeys need the page on `https`, or opened as `localhost` on the server.
   Behind a reverse proxy, set `[api] public_url` (see the
   [install guide](install.md#using-the-page-from-other-machines)).
-- Forgot the password? On the server: `siftar auth reset --yes` shows the
+- Forgot the password? With mail set up (`[mail]` and `public_url`), use
+  **Forgot password?** on the sign-in screen. Otherwise, on the server: `siftar auth reset --yes` shows the
   setup screen again, and `siftar auth unlock` ends a pause. `siftar auth
   status` says whether an account, an authenticator app and passkeys are set
   up (counts only).

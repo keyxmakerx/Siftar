@@ -70,6 +70,8 @@ services:
       - ./rules:/etc/siftar/rules           # writable: the Rules page saves here
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
       - ./models/requests:/models/requests   # "Check for updates" leaves a note here
+      # Only with [mail] set up and an SMTP sign-in (see docs/install.md):
+      # - ./secrets/smtp.password:/run/secrets/siftar/smtp.password:ro
     networks: [siftar_web]
     restart: unless-stopped
 

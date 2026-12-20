@@ -114,9 +114,15 @@ def _add_passkey(http: TestClient, key: SoftKey, name: str = "Laptop") -> None:
     assert r.status_code == 201, r.text
 
 
-def _passkey_login(http: TestClient, key: SoftKey):
+def _passkey_login(http: TestClient, key: SoftKey, origin: str = SITE):
     begin = http.post("/api/auth/passkey/login/begin", json={}).json()
-    return http.post("/api/auth/passkey/login/finish", json=key.get(begin))
+    return http.post("/api/auth/passkey/login/finish", json=key.get(begin, origin))
+
+
+def _step_passkey(http: TestClient, key: SoftKey, origin: str = SITE):
+    """The passkey as the second step, after the password."""
+    begin = http.post("/api/auth/login/passkey/begin", json={}).json()
+    return http.post("/api/auth/login/passkey/finish", json=key.get(begin, origin))
 
 
 def _turn_on_totp(http: TestClient) -> tuple[str, list[str]]:
@@ -159,7 +165,13 @@ def test_dummy_hash_is_made_lazily():
 
 def test_setup_once_then_closed(web, conn):
     st = web.get("/api/auth/state").json()
-    assert st == {"setup": True, "signed_in": False, "step": None, "passkeys_possible": True}
+    assert st == {
+        "setup": True,
+        "signed_in": False,
+        "step": None,
+        "passkeys_possible": True,
+        "reset_available": False,
+    }
     assert web.get("/api/status").status_code == 401
     assert web.post("/api/auth/setup", json={"username": "o", "password": "short"}).json() == {
         "error": "weak_password"
@@ -197,7 +209,7 @@ def test_responses_are_not_cached(web):
 
 
 def test_login_logout_and_cookie(web, cfg):
-    _setup(web)
+    key = _setup(web)
     web.post("/api/auth/logout")
     assert web.get("/api/status").status_code == 401
     bad = web.post("/api/auth/login", json={"username": "owner", "password": "nope nope nope"})
@@ -205,10 +217,12 @@ def test_login_logout_and_cookie(web, cfg):
     wrong_user = web.post("/api/auth/login", json={"username": "other", "password": PW})
     assert wrong_user.json() == {"error": "wrong_sign_in"}
     ok = web.post("/api/auth/login", json={"username": "owner", "password": PW})
-    assert ok.json() == {"signed_in": True}
+    assert ok.json() == {"signed_in": False, "step": "second", "methods": ["passkey"]}
     cookie = ok.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie and "path=/" in cookie
     assert "secure" not in cookie  # plain http on localhost
+    assert web.get("/api/status").status_code == 401  # the password alone isn't enough
+    assert _step_passkey(web, key).json() == {"signed_in": True}
     assert web.get("/api/status").status_code == 200
 
 
@@ -242,9 +256,8 @@ def test_lockout_after_ten_failures_and_unlock(web, conn, cfg):
     with redirect_stdout(buf):
         assert cli.main(["--config", str(_write_cfg(cfg)), "auth", "unlock"]) == 0
     assert json.loads(buf.getvalue()) == {"unlocked": True}
-    assert (
-        web.post("/api/auth/login", json={"username": "owner", "password": PW}).status_code == 200
-    )
+    r = web.post("/api/auth/login", json={"username": "owner", "password": PW})
+    assert r.json()["step"] == "second"
 
 
 # -- two-factor ----------------------------------------------------------------
@@ -256,7 +269,7 @@ def test_totp_login_and_new_token_after_code(web, conn):
     assert len(codes) == store.RECOVERY_CODES
     web.post("/api/auth/logout")
     r = web.post("/api/auth/login", json={"username": "owner", "password": PW})
-    assert r.json() == {"signed_in": False, "step": "totp"}
+    assert r.json() == {"signed_in": False, "step": "second", "methods": ["app", "passkey"]}
     pending = web.cookies.get(auth_routes.COOKIE)
     assert web.get("/api/status").status_code == 401  # a password alone isn't enough
     assert web.post("/api/auth/login/totp", json={"code": "000000"}).json() == {
@@ -392,6 +405,46 @@ def test_password_only_account_gets_no_full_session(web, conn):
     assert r.json()["signed_in"] is True and len(r.json()["recovery_codes"]) == 10
     assert web.get("/api/status").status_code == 200
     assert conn.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 1
+
+
+def test_passkey_only_account_needs_the_passkey_after_the_password(web, conn):
+    key = _setup(web)
+    web.post("/api/auth/logout")
+    web.post("/api/auth/login", json={"username": "owner", "password": PW})
+    assert web.get("/api/auth/state").json()["methods"] == ["passkey"]
+    for path in ("/api/status", "/api/jobs", "/api/rules"):
+        assert web.get(path).status_code == 401
+    # A code can't stand in for it (there is no app).
+    assert web.post("/api/auth/login/totp", json={"code": "123456"}).json() == {
+        "error": "wrong_code"
+    }
+    pending = web.cookies.get(auth_routes.COOKIE)
+    assert _step_passkey(web, key).json() == {"signed_in": True}
+    assert web.cookies.get(auth_routes.COOKIE) != pending
+    assert web.get("/api/status").status_code == 200
+
+
+def test_passkey_step_challenges_stay_with_their_session(web, cfg):
+    key = _setup(web)
+    web.post("/api/auth/logout")
+    web.post("/api/auth/login", json={"username": "owner", "password": PW})
+    step = web.post("/api/auth/login/passkey/begin", json={}).json()
+    # Not usable on the passwordless route...
+    r = web.post("/api/auth/passkey/login/finish", json=key.get(step))
+    assert r.json() == {"error": "challenge_expired"}
+    # ...nor a passwordless challenge on the step route...
+    login = web.post("/api/auth/passkey/login/begin", json={}).json()
+    r = web.post("/api/auth/login/passkey/finish", json=key.get(login))
+    assert r.json() == {"error": "challenge_expired"}
+    # ...nor from another pending session.
+    step = web.post("/api/auth/login/passkey/begin", json={}).json()
+    other = _client(cfg)
+    other.post("/api/auth/login", json={"username": "owner", "password": PW})
+    r = other.post("/api/auth/login/passkey/finish", json=key.get(step))
+    assert r.json() == {"error": "challenge_expired"}
+    # And the step needs a password first.
+    fresh = _client(cfg)
+    assert fresh.post("/api/auth/login/passkey/begin", json={}).json() == {"error": "start_again"}
 
 
 def test_state_says_which_second_check_is_set_up(web):

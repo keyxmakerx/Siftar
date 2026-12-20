@@ -162,13 +162,46 @@ public_url = "https://siftar.example.org"
 Passkeys are tied to that address, and Siftar refuses requests that come from
 any other page. Don't publish port 8780 to your network as plain `http`.
 
+### Password reset by email (optional)
+
+With mail set up, the sign-in screen offers **Forgot password?**, which sends
+a one-time link (valid for 30 minutes) to the email address on your account.
+It needs `public_url` (above): the link is always built from it, never from
+the address a request came in on. Add to `config/siftar.toml`:
+
+```toml
+[mail]
+host = "smtp.example.org"
+port = 587
+security = "starttls"        # or "tls" (usually port 465); "none" only for a relay on localhost
+from_address = "siftar@example.org"
+username = "siftar@example.org"   # leave out if your server needs no sign-in
+```
+
+Put the SMTP password in its own file and mount it into the `web` service
+only (uncomment the line in `compose.yaml`):
+
+```sh
+umask 077
+printf '%s' 'the-smtp-password' > secrets/smtp.password
+sudo chown 1000:1000 secrets/smtp.password
+```
+
+Then add your address in **Settings → Security** (or at first-run setup) and
+press **Send test email**. With mail set up, the `web` service connects out
+to that SMTP host and to nothing else. A reset changes only the password: it
+signs everyone out, and your passkey or authenticator app is still needed to
+sign in.
+
 ### If you can't sign in
 
 - After 10 wrong tries in 15 minutes, password sign-in pauses for 15 minutes.
   A passkey still works. To end the pause now:
   `docker compose run --rm siftar auth unlock`
-- If you forgot the password, or lost both your phone and your recovery codes,
-  start sign-in over from the server. This forgets the account, its passkeys
+- If you forgot the password and mail is set up, use **Forgot password?** on
+  the sign-in screen.
+- If you lost your passkey and both your phone and your recovery codes, or
+  mail isn't set up, start sign-in over from the server. This forgets the account, its passkeys
   and its authenticator app, signs everyone out and shows the setup screen
   again. Jobs, rules and history are kept.
 

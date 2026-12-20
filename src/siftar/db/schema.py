@@ -222,7 +222,7 @@ MIGRATIONS: list[str] = [
     );
     CREATE TABLE auth_sessions (
         id          TEXT PRIMARY KEY,               -- sha256 hex of the cookie token
-        level       TEXT NOT NULL,                  -- full, or totp (password done, code next)
+        level       TEXT NOT NULL,                  -- full, second (code or passkey due), or enrol
         created_at  TEXT NOT NULL,
         last_seen   TEXT NOT NULL,
         expires_at  TEXT NOT NULL
@@ -283,6 +283,17 @@ MIGRATIONS: list[str] = [
         ok_at      TEXT,
         fail_at    TEXT,
         code       TEXT                             -- error code of the last failure
+    )
+    """,
+    # 9: "Forgot password" by email. The address is the owner's, used only
+    # to send the reset link, never logged. Reset tokens are SHA-256 hashes.
+    """
+    ALTER TABLE auth_account ADD COLUMN email TEXT;
+    CREATE TABLE auth_reset_tokens (
+        id          TEXT PRIMARY KEY,               -- sha256 hex of the token in the link
+        created_at  TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        used_at     TEXT
     )
     """,
 ]

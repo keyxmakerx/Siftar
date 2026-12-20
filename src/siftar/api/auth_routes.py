@@ -11,11 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from ..auth import store, totp
+from ..auth import mail, store, totp
 from ..auth import webauthn as wa
 from ..auth.store import AuthRefused
 from ..config import Config
@@ -98,8 +99,11 @@ def _signed_in(
     """A new session, always with a new token (never an old one raised)."""
     token = store.new_session(conn, level)
     body: dict[str, Any] = {"signed_in": level == "full", **(extra or {})}
-    if level in ("totp", "enrol"):
-        body["step"] = "totp" if level == "totp" else "choose"
+    if level == "second":
+        body["step"] = "second"
+        body["methods"] = store.second_methods(conn)
+    elif level == "enrol":
+        body["step"] = "choose"
     resp = JSONResponse(body)
     set_session_cookie(resp, request, token, cfg)
     return resp
@@ -127,7 +131,39 @@ STATUS = {
     "already_set_up": 409,
     "setup_needed": 409,
     "totp_already_on": 409,
+    "bad_email": 422,
+    "weak_password": 422,
+    "reset_link_expired": 400,
+    "reset_unavailable": 409,
+    "no_email": 409,
+    "mail_not_set_up": 409,
 }
+
+
+def reset_available(cfg: Config) -> bool:
+    """Reset links need mail, and an address to put in the link that doesn't
+    come from the request (a forged Host would aim the link elsewhere)."""
+    return cfg.mail.configured and bool(cfg.api.public_url)
+
+
+def _check_passkey(
+    origin: str, challenge: bytes, body: dict[str, Any], conn: Any
+) -> tuple[Any, int]:
+    """Check a passkey's answer. Returns its row and new counter."""
+    row = store.passkey_by_cred(conn, wa.b64url_decode(body.get("id")))
+    if row is None:
+        raise wa.PasskeyRefused("unknown_passkey")
+    count = wa.verify_assertion(
+        challenge=challenge,
+        origin=origin,
+        client_data=wa.b64url_decode(body.get("clientDataJSON")),
+        authenticator_data=wa.b64url_decode(body.get("authenticatorData")),
+        signature=wa.b64url_decode(body.get("signature")),
+        public_key=bytes(row["public_key"]),
+        alg=int(row["alg"]),
+        stored_count=int(row["sign_count"]),
+    )
+    return row, count
 
 
 def routes(
@@ -148,13 +184,16 @@ def routes(
             store.prune(conn)
         s = current(conn, request)
         o = site_address(cfg, request)
-        steps = {"totp": "totp", "enrol": "choose"}
+        steps = {"second": "second", "enrol": "choose"}
         out: dict[str, Any] = {
             "setup": not store.has_account(conn),
             "signed_in": bool(s and s.level == "full"),
             "step": steps.get(s.level) if s else None,
             "passkeys_possible": wa.passkeys_possible(o),
+            "reset_available": reset_available(cfg),
         }
+        if out["step"] == "second":
+            out["methods"] = store.second_methods(conn)
         if out["signed_in"] or out["step"] == "choose":
             acct = store.account(conn)
             out["username"] = acct["username"] if acct else None
@@ -163,11 +202,16 @@ def routes(
         return JSONResponse(out)
 
     def post_setup(conn, request, body):  # noqa: ANN001, ANN202
+        email = body.get("email") or None
         try:
+            if email is not None:
+                store.check_email(email)
             store.create_account(conn, body.get("username"), body.get("password"))
         except AuthRefused as exc:
             return refused(exc, 409 if exc.code == "already_set_up" else 422)
         with tx(conn):
+            if email is not None:
+                store.set_email(conn, email)
             _audit(conn, "auth.setup")
             # No passkey or app yet: good only for adding one.
             resp = _signed_in(cfg, request, conn, "enrol")
@@ -185,18 +229,19 @@ def routes(
                 _audit(conn, "auth.login_failed")
             return _err("wrong_sign_in", 401)
         with tx(conn):
-            if store.totp_enabled(conn):
-                return _signed_in(cfg, request, conn, "totp")
+            if store.protection(conn) != "none":
+                # A password alone is never enough: a code or the passkey next.
+                return _signed_in(cfg, request, conn, "second")
+            # No passkey or app yet (setup left half-done): may only add one.
             store.clear_failures(conn)
             _audit(conn, "auth.login")
-            level = "enrol" if store.protection(conn) == "none" else "full"
-            return _signed_in(cfg, request, conn, level)
+            return _signed_in(cfg, request, conn, "enrol")
 
     def post_login_totp(conn, request, body):  # noqa: ANN001, ANN202
         if store.locked_out(conn):
             return _err("too_many_attempts", 429)
         s = current(conn, request)
-        if s is None or s.level != "totp":
+        if s is None or s.level != "second":
             return _err("start_again", 401)
         code = body.get("code")
         with tx(conn):
@@ -217,6 +262,58 @@ def routes(
                 {"recovery_codes_left": store.recovery_codes_left(conn)} if used_recovery else None
             )
             return _signed_in(cfg, request, conn, "full", extra)
+
+    # -- the passkey as the second step, after the password ----------------------
+
+    def post_step_passkey_begin(conn, request, body):  # noqa: ANN001, ANN202
+        s = current(conn, request)
+        if s is None or s.level != "second":
+            return _err("start_again", 401)
+        try:
+            rp_id = wa.rp_id_for(_need_origin(cfg, request))
+        except (AuthRefused, wa.PasskeyRefused) as exc:
+            return _err(exc.code, 400)
+        ids = store.passkey_ids(conn)
+        if not ids:
+            return _err("unknown_passkey", 400)
+        with tx(conn):
+            # Tied to this pending session: no other session can use it.
+            cid, challenge = store.challenge_new(conn, "step", s.id)
+        return JSONResponse(
+            {
+                "challenge_id": cid,
+                "publicKey": {
+                    "challenge": wa.b64url(challenge),
+                    "rpId": rp_id,
+                    "userVerification": "required",
+                    "timeout": 120000,
+                    "allowCredentials": [{"type": "public-key", "id": wa.b64url(c)} for c in ids],
+                },
+            }
+        )
+
+    def post_step_passkey_finish(conn, request, body):  # noqa: ANN001, ANN202
+        s = current(conn, request)
+        if s is None or s.level != "second":
+            return _err("start_again", 401)
+        try:
+            origin = _need_origin(cfg, request)
+            with tx(conn):
+                challenge = store.challenge_take(conn, body.get("challenge_id"), "step", s.id)
+            row, count = _check_passkey(origin, challenge, body, conn)
+        except AuthRefused as exc:
+            return _err(exc.code, 400)
+        except wa.PasskeyRefused as exc:
+            store.record_failure(conn)
+            with tx(conn):
+                _audit(conn, "auth.login_failed")
+            return _err(exc.code, 401)
+        with tx(conn):
+            store.passkey_used(conn, int(row["id"]), count)
+            store.end_session(conn, s.id)
+            store.clear_failures(conn)
+            _audit(conn, "auth.login")
+            return _signed_in(cfg, request, conn, "full")
 
     # Passkey sign-in still works during a lockout: a passkey can't be
     # guessed, so a password guesser can't keep the owner out.
@@ -246,20 +343,7 @@ def routes(
             origin = _need_origin(cfg, request)
             with tx(conn):
                 challenge = store.challenge_take(conn, body.get("challenge_id"), "login")
-            cred_id = wa.b64url_decode(body.get("id"))
-            row = store.passkey_by_cred(conn, cred_id)
-            if row is None:
-                raise wa.PasskeyRefused("unknown_passkey")
-            count = wa.verify_assertion(
-                challenge=challenge,
-                origin=origin,
-                client_data=wa.b64url_decode(body.get("clientDataJSON")),
-                authenticator_data=wa.b64url_decode(body.get("authenticatorData")),
-                signature=wa.b64url_decode(body.get("signature")),
-                public_key=bytes(row["public_key"]),
-                alg=int(row["alg"]),
-                stored_count=int(row["sign_count"]),
-            )
+            row, count = _check_passkey(origin, challenge, body, conn)
         except AuthRefused as exc:
             return _err(exc.code, 400)
         except wa.PasskeyRefused as exc:
@@ -275,6 +359,40 @@ def routes(
             store.clear_failures(conn)
             _audit(conn, "auth.login_passkey")
             return _signed_in(cfg, request, conn, "full")
+
+    # -- "Forgot password" ---------------------------------------------------------
+
+    def post_reset_request(conn, request, body):  # noqa: ANN001, ANN202
+        if not reset_available(cfg):
+            return _err("reset_unavailable", 409)
+        if store.locked_out(conn):
+            return _err("too_many_attempts", 429)
+        store.record_failure(conn)  # every request counts towards the lockout
+        task = None
+        with tx(conn):
+            _audit(conn, "auth.reset_requested")
+            if store.has_account(conn) and store.email_matches(conn, body.get("email")):
+                token = store.reset_new(conn)
+                to = store.account_email(conn)
+                if token is not None and to:
+                    _audit(conn, "auth.reset_mailed")
+                    link = f"{cfg.api.public_url}/#/reset/{token}"
+                    minutes = int(store.RESET_TTL.total_seconds() // 60)
+                    # Sent after the answer has gone out, so how long the
+                    # answer takes says nothing about the address.
+                    task = BackgroundTask(mail.send_reset, cfg, to, link, minutes)
+        return JSONResponse({"sent": True}, status_code=202, background=task)
+
+    def post_reset_finish(conn, request, body):  # noqa: ANN001, ANN202
+        try:
+            with tx(conn):
+                store.reset_use(conn, body.get("token"), body.get("password"))
+                _audit(conn, "auth.reset_done")
+        except AuthRefused as exc:
+            return _err(exc.code, STATUS.get(exc.code, 400))
+        resp = JSONResponse({"reset": True})
+        clear_session_cookie(resp)
+        return resp
 
     def post_logout(conn, request, body):  # noqa: ANN001, ANN202
         s = current(conn, request)
@@ -310,6 +428,44 @@ def routes(
         except AuthRefused as exc:
             return _err(exc.code, STATUS.get(exc.code, 400))
         return None
+
+    # -- email address and mail (signed in) ---------------------------------------
+
+    def post_email(conn, request, body):  # noqa: ANN001, ANN202
+        if (no := recheck(conn, request, body)) is not None:
+            return no
+        try:
+            with tx(conn):
+                store.set_email(conn, body.get("email"))
+                _audit(conn, "auth.email_set")
+        except AuthRefused as exc:
+            return _err(exc.code, STATUS.get(exc.code, 400))
+        return JSONResponse({"email_set": store.account_email(conn) is not None})
+
+    def get_mail(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(
+            {
+                "configured": cfg.mail.configured,
+                "public_url_set": bool(cfg.api.public_url),
+                "email_set": store.account_email(conn) is not None,
+            }
+        )
+
+    def post_mail_test(conn, request, body):  # noqa: ANN001, ANN202
+        if (no := recheck(conn, request, body)) is not None:
+            return no
+        if not cfg.mail.configured:
+            return _err("mail_not_set_up", 409)
+        to = store.account_email(conn)
+        if not to:
+            return _err("no_email", 409)
+        with tx(conn):
+            _audit(conn, "auth.mail_test")
+        try:
+            mail.send(cfg, to, mail.TEST_SUBJECT, mail.TEST_BODY)
+        except mail.MailFailed:
+            return _err("mail_failed", 502)
+        return JSONResponse({"sent": True})
 
     def post_totp_begin(conn, request, body):  # noqa: ANN001, ANN202
         if (no := recheck(conn, request, body)) is not None:
@@ -422,6 +578,14 @@ def routes(
         Route("/api/auth/login", public(ns(post_login)), methods=["POST"]),
         Route("/api/auth/login/totp", public(ns(post_login_totp)), methods=["POST"]),
         Route(
+            "/api/auth/login/passkey/begin", public(ns(post_step_passkey_begin)), methods=["POST"]
+        ),
+        Route(
+            "/api/auth/login/passkey/finish",
+            public(ns(post_step_passkey_finish)),
+            methods=["POST"],
+        ),
+        Route(
             "/api/auth/passkey/login/begin", public(ns(post_passkey_login_begin)), methods=["POST"]
         ),
         Route(
@@ -430,6 +594,11 @@ def routes(
             methods=["POST"],
         ),
         Route("/api/auth/logout", public(ns(post_logout)), methods=["POST"]),
+        Route("/api/auth/reset/request", public(ns(post_reset_request)), methods=["POST"]),
+        Route("/api/auth/reset/finish", public(ns(post_reset_finish)), methods=["POST"]),
+        Route("/api/auth/email", endpoint(ns(post_email)), methods=["POST"]),
+        Route("/api/auth/mail", endpoint(ns(get_mail))),
+        Route("/api/auth/mail/test", endpoint(ns(post_mail_test)), methods=["POST"]),
         Route("/api/auth/totp/begin", endpoint(ns(post_totp_begin), enrol=True), methods=["POST"]),
         Route(
             "/api/auth/totp/enable", endpoint(ns(post_totp_enable), enrol=True), methods=["POST"]

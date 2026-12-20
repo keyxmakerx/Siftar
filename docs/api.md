@@ -29,10 +29,11 @@ These work without a session. Answers are never cached.
 
 | Path | What |
 |---|---|
-| `GET /api/auth/state` | `setup` (no account yet), `signed_in`, `step` (`"totp"` while a code is due), `passkeys_possible`; when signed in, `protection` (`passkey`, `app`, `both` or `none`) |
+| `GET /api/auth/state` | `setup` (no account yet), `signed_in`, `step` (`"second"` while the code or passkey is due, with `methods`: `app` and/or `passkey`; `"choose"` while neither is set up), `passkeys_possible`; when signed in, `protection` (`passkey`, `app`, `both` or `none`) |
 | `POST /api/auth/setup` `{"username", "password"}` | First-run setup; refused with `already_set_up` once an account exists. Answers `{"step": "choose"}` |
-| `POST /api/auth/login` `{"username", "password"}` | Signs in, or answers `{"step": "totp"}` when a code is due |
-| `POST /api/auth/login/totp` `{"code"}` | A 6-digit code or a recovery code; gives a new session |
+| `POST /api/auth/login` `{"username", "password"}` | Never a full session on its own: answers `{"step": "second", "methods": [...]}` (or `"choose"` while no passkey or app is set up) |
+| `POST /api/auth/login/totp` `{"code"}` | Second step: a 6-digit code or a recovery code; gives a new, full session |
+| `POST /api/auth/login/passkey/begin`, `.../finish` | Second step: the account's passkey, tied to this pending sign-in; gives a new, full session |
 | `POST /api/auth/passkey/login/begin`, `.../finish` | Sign in with a passkey (WebAuthn); works during a lockout |
 | `POST /api/auth/logout` | Ends this session |
 
@@ -48,6 +49,17 @@ Adding a sign-in method needs a session **and** the password again:
 | `POST /api/auth/totp/begin` `{"password"}` | A new authenticator secret, its `otpauth://` link and QR squares |
 | `POST /api/auth/totp/enable` `{"code"}` | Turns it on with one code; answers the 10 recovery codes, once |
 | `POST /api/auth/passkey/register/begin` `{"password"}`, `.../finish` | Add a passkey (attestation `none`; ES256, EdDSA or RS256) |
+
+"Forgot password" by email (only with `[mail]` and `public_url` set; see
+`reset_available` in the state):
+
+| Path | What |
+|---|---|
+| `POST /api/auth/reset/request` `{"email"}` | Always `202 {"sent": true}`; sends a one-time link to `public_url/#/reset/<token>` if the address is the account's. Counts towards the lockout |
+| `POST /api/auth/reset/finish` `{"token", "password"}` | Sets the password, signs everyone out; no session (sign in as usual) |
+| `POST /api/auth/email` `{"password", "email"}` | Set (or with `""` remove) the account's email |
+| `GET /api/auth/mail` | `configured`, `public_url_set`, `email_set` (booleans only) |
+| `POST /api/auth/mail/test` `{"password"}` | Send a test email to the account's address |
 
 Ten failed tries in 15 minutes answer `too_many_attempts` until the window
 passes or `siftar auth unlock` is run on the server.
