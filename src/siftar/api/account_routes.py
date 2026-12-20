@@ -10,6 +10,9 @@ passkey) live in ``auth_routes``. These routes change the account afterwards:
 * ``POST /api/auth/recovery-codes``: password + code. Returns new codes, once.
 * ``POST /api/auth/passkey/{id}/rename``: a new name.
 * ``POST /api/auth/passkey/{id}/delete``: password.
+
+The account always keeps a passkey or an authenticator app (or both): removing
+the last one is refused with ``409 last_factor``.
 * ``POST /api/auth/sessions/revoke``: password. Signs out every other session.
 
 Every route sits behind ``endpoint()``, so it needs a full session. Every
@@ -112,6 +115,19 @@ def _check_code(conn: sqlite3.Connection, code: str | None) -> None:
         raise _Refused("wrong_code", 403)
 
 
+def _passkey_count(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("SELECT COUNT(*) FROM auth_passkeys").fetchone()[0])
+
+
+def _keep_a_factor(conn: sqlite3.Connection, *, dropping: str) -> None:
+    """Every account keeps a passkey or an authenticator app (or both), so
+    the last of them can't be removed. ``dropping`` is "totp" or "passkey"."""
+    others = _passkey_count(conn) - (1 if dropping == "passkey" else 0)
+    app = store.totp_enabled(conn) and dropping != "totp"
+    if others <= 0 and not app:
+        raise _Refused("last_factor", 409)
+
+
 def security(conn: sqlite3.Connection, session_id: str) -> dict[str, Any]:
     acct = store.account(conn)
     if acct is None:
@@ -175,16 +191,19 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
     def post_totp_disable(conn, request, body):  # noqa: ANN001, ANN202
         cb = ConfirmCodeBody.model_validate(body)
         _session_id(request)
-        _check_password(conn, cb.password)
         if not store.totp_enabled(conn):
             raise _Refused("totp_off", 409)
+        _keep_a_factor(conn, dropping="totp")  # before asking for anything
+        _check_password(conn, cb.password)
         try:
             with tx(conn):
+                _keep_a_factor(conn, dropping="totp")  # and again, atomically
                 _check_code(conn, cb.code)
                 store.totp_disable(conn)
                 _audit(conn, "auth.totp_off")
-        except _Refused:
-            store.record_failure(conn)
+        except _Refused as exc:
+            if exc.code == "wrong_code":
+                store.record_failure(conn)
             raise
         safelog.emit(ACCOUNT_CHANGED, what=What.TOTP_OFF)
         return JSONResponse({"two_factor": False})
@@ -226,8 +245,12 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         cb = ConfirmBody.model_validate(body)
         _session_id(request)
         pid = _passkey_id(request)
+        if conn.execute("SELECT 1 FROM auth_passkeys WHERE id = ?", (pid,)).fetchone() is None:
+            raise KeyError("passkey")
+        _keep_a_factor(conn, dropping="passkey")
         _check_password(conn, cb.password)
         with tx(conn):
+            _keep_a_factor(conn, dropping="passkey")
             if not store.passkey_delete(conn, pid):
                 raise KeyError("passkey")
             _audit(conn, "auth.passkey_removed")

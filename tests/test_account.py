@@ -134,6 +134,7 @@ def test_wrong_passwords_lock_out(acct):
 def test_turn_off_two_factor_needs_password_and_code(acct):
     http, conn, _, _ = acct
     secret, _codes = _turn_on_totp(conn)
+    _add_passkey(conn, "Laptop", 1)
     r = http.post("/api/auth/totp/disable", json={"password": PW, "code": "000000"})
     assert r.json()["error"] == "wrong_code"
     r = http.post("/api/auth/totp/disable", json={"password": PW})
@@ -153,6 +154,7 @@ def test_turn_off_two_factor_needs_password_and_code(acct):
 def test_turn_off_two_factor_with_a_recovery_code(acct):
     http, conn, _, _ = acct
     _, codes = _turn_on_totp(conn)
+    _add_passkey(conn, "Laptop", 1)
     r = http.post("/api/auth/totp/disable", json={"password": PW, "code": codes[3]})
     assert r.status_code == 200
     assert not store.totp_enabled(conn)
@@ -260,6 +262,7 @@ def test_every_wrong_password_counts_towards_the_lockout(acct, path, make):
 def test_wrong_codes_count_towards_the_lockout(acct):
     http, conn, _, _ = acct
     _turn_on_totp(conn)
+    _add_passkey(conn, "Laptop", 1)
     for _ in range(store.FAIL_LIMIT):
         r = http.post("/api/auth/totp/disable", json={"password": PW, "code": "000000"})
         assert r.json()["error"] == "wrong_code"
@@ -341,3 +344,35 @@ def test_other_sites_cannot_post(acct):
     )
     assert r.status_code == 403
     assert store.summary(conn)["sessions"] == 3
+
+
+def test_the_last_passkey_stays_while_the_app_is_off(acct):
+    http, conn, _, _ = acct
+    a = _add_passkey(conn, "Laptop", 1)
+    b = _add_passkey(conn, "Phone", 2)
+    assert http.post(f"/api/auth/passkey/{a}/delete", json={"password": PW}).status_code == 200
+    r = http.post(f"/api/auth/passkey/{b}/delete", json={"password": PW})
+    assert (r.status_code, r.json()["error"]) == (409, "last_factor")
+    assert [p["id"] for p in store.passkeys_list(conn)] == [b]
+    # Refused before the password is checked, so it costs no try.
+    r = http.post(f"/api/auth/passkey/{b}/delete", json={"password": "not the password"})
+    assert r.json()["error"] == "last_factor"
+    assert conn.execute("SELECT COUNT(*) FROM auth_failures").fetchone()[0] == 0
+    # With the app on, the last passkey can go.
+    _turn_on_totp(conn)
+    assert http.post(f"/api/auth/passkey/{b}/delete", json={"password": PW}).status_code == 200
+    assert _audit(conn) == ["auth.passkey_removed", "auth.passkey_removed"]
+
+
+def test_the_app_stays_on_without_a_passkey(acct):
+    http, conn, _, _ = acct
+    secret, codes = _turn_on_totp(conn)
+    r = http.post("/api/auth/totp/disable", json={"password": PW, "code": codes[0]})
+    assert (r.status_code, r.json()["error"]) == (409, "last_factor")
+    assert store.totp_enabled(conn)
+    assert store.recovery_codes_left(conn) == 10  # the code wasn't spent
+    assert conn.execute("SELECT COUNT(*) FROM auth_failures").fetchone()[0] == 0
+    _add_passkey(conn, "Laptop", 1)
+    r = http.post("/api/auth/totp/disable", json={"password": PW, "code": codes[0]})
+    assert r.status_code == 200
+    assert _audit(conn) == ["auth.totp_off"]

@@ -305,6 +305,7 @@
     // settings: security
     same_password: "The new password is the same as the old one.",
     totp_off: "Two-factor is already off.",
+    last_factor: "Add a passkey or an authenticator app first, so your account always has a second check.",
   };
 
   // Why a connection test failed, in plain words.
@@ -2708,6 +2709,8 @@
       await api("auth/totp/disable", got);
       await refreshSecurity("totp", checkLine("ok", "Two-factor is off.", ""));
     }) });
+    const lastFactor = !(sec.passkeys || []).length;
+    if (lastFactor) off.disabled = true;
     const regen = btn("New recovery codes", { kind: "g", onclick: () => act(regen, slot, async () => {
       const codes = await newRecoveryCodes();
       if (codes) {
@@ -2719,6 +2722,7 @@
       checkLine("ok", "On.", tf.since ? `Since ${when(tf.since)}. Signing in asks for a code from your authenticator app.` : "Signing in asks for a code from your authenticator app."),
       checkLine(left <= 2 ? "warn" : "ok", `${num(left)} of 10 recovery codes left.`,
         left <= 2 ? "Make new ones soon, so you can still get in if you lose your phone." : "Each one works once if you lose your phone."),
+      lastFactor ? h("p.note", "To turn it off, add a passkey first, so your account always has a second check.") : null,
       h("div.head", regen, off), slot);
   }
 
@@ -2756,6 +2760,8 @@
       await refreshSecurity("passkeys", checkLine("ok", "Passkey added.", "You can sign in with it next time."));
     }) });
     if (!supported) addB.disabled = true;
+    // The account always keeps a passkey or the app: the last one stays.
+    const lastKey = keys.length === 1 && !(sec.two_factor || {}).on;
     const rows = keys.map((k) => {
       const rename = h("button.icon-btn.sm", { type: "button", "aria-label": `Rename ${k.name}`, title: "Rename",
         onclick: () => act(rename, slot, async () => {
@@ -2764,7 +2770,8 @@
           await api(`auth/passkey/${encodeURIComponent(k.id)}/rename`, { name });
           await refreshSecurity();
         }) }, icon("pencil"));
-      const remove = h("button.icon-btn.sm", { type: "button", "aria-label": `Remove ${k.name}`, title: "Remove",
+      const remove = h("button.icon-btn.sm", { type: "button", "aria-label": `Remove ${k.name}`,
+        title: lastKey ? "Your only second check can't be removed" : "Remove", disabled: lastKey,
         onclick: () => act(remove, slot, async () => {
           const got = await passwordDialog({
             title: `Remove "${k.name}"?`,
@@ -2788,6 +2795,7 @@
           h("thead", h("tr", h("th", "Name"), h("th", "Added"), h("th", "Last used"), h("th.r", h("span.vh", "Actions")))),
           h("tbody", ...rows)))
         : h("p.say", "No passkeys yet."),
+      lastKey ? h("p.note", "This is your only second check, so it can't be removed. Add another passkey or turn on two-factor first.") : null,
       supported ? null : h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself."),
       h("div.head", addB), slot);
   }
