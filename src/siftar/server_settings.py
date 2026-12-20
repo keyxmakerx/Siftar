@@ -244,7 +244,7 @@ def run_checks(
     limit: int = 5,
 ) -> int:
     """Worker side: run queued connection tests. Returns how many ran."""
-    kr = keyring or Keyring(cfg.keyring_path)
+    kr = keyring or Keyring.for_config(cfg)
     ran = 0
     for row in conn.execute(
         "SELECT * FROM server_checks WHERE state = 'pending' ORDER BY id LIMIT ?", (limit,)

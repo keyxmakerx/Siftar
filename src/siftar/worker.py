@@ -206,7 +206,7 @@ def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
     last_tend = last_ping = -tend_every_s
-    keyring = Keyring(cfg.keyring_path)
+    keyring = Keyring.for_config(cfg)
     while True:
         due = time.monotonic() - last_ping >= tend_every_s
         if due:

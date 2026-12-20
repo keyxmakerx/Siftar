@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from . import safelog
+from .config import Config
 from .db import kv_get, kv_set, tx, utcnow
 from .failures import ErrorCode, FaultClass, SiftarError
 from .safelog import Event, Level
@@ -107,11 +108,31 @@ def sealed_key_id(sealed: str) -> str | None:
 
 
 class Keyring:
-    """The worker's private key. Created on first use, 0600 in a 0700 folder."""
+    """The worker's private key. Created on first use, 0600 in a 0700 folder.
 
-    def __init__(self, folder: Path) -> None:
+    ``forbid`` is a folder the keyring must not sit in: Siftar's data folder,
+    which the web service mounts. A keyring there is refused, never used.
+    """
+
+    def __init__(self, folder: Path, *, forbid: Path | None = None) -> None:
         self.folder = folder
+        self.forbid = forbid
         self._private: X25519PrivateKey | None = None
+
+    @classmethod
+    def for_config(cls, cfg: Config) -> Keyring:
+        return cls(cfg.keyring_path, forbid=cfg.siftar.data_dir)
+
+    def _check_place(self) -> None:
+        if self.forbid is None:
+            return
+        try:
+            here = self.folder.resolve()
+            data = self.forbid.resolve()
+        except OSError:
+            raise KeyringError() from None
+        if here == data or data in here.parents:
+            raise KeyringError()
 
     @property
     def path(self) -> Path:
@@ -120,6 +141,7 @@ class Keyring:
     def _load(self) -> X25519PrivateKey:
         if self._private is not None:
             return self._private
+        self._check_place()
         p = self.path
         try:
             st = p.lstat()

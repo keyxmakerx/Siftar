@@ -65,7 +65,7 @@ def read_key(
     """
     if inst.key_sealed is not None:
         try:
-            return (keyring or Keyring(cfg.keyring_path)).open(
+            return (keyring or Keyring.for_config(cfg)).open(
                 inst.key_sealed, bind=binding(inst.name, inst.url)
             )
         except KeyringError:

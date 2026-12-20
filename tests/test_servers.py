@@ -20,9 +20,15 @@ NEW_KEY = "archive-key-0123456789"
 URL = "http://immich-archive:2283"
 
 
+@pytest.fixture(autouse=True)
+def keyring_dir(tmp_path, monkeypatch):
+    # Like compose: a folder of its own, outside the data folder.
+    monkeypatch.setenv("SIFTAR_KEYRING_DIR", str(tmp_path / "keyring"))
+
+
 @pytest.fixture
 def ring(cfg, conn):
-    k = Keyring(cfg.keyring_path)
+    k = Keyring.for_config(cfg)
     assert k.publish(conn)
     return k
 
@@ -95,6 +101,21 @@ def test_keyring_file_is_private(cfg, conn, ring):
 def test_keyring_folder_from_env(cfg, monkeypatch, tmp_path):
     monkeypatch.setenv("SIFTAR_KEYRING_DIR", str(tmp_path / "kr"))
     assert cfg.keyring_path == tmp_path / "kr"
+    monkeypatch.delenv("SIFTAR_KEYRING_DIR")
+    assert str(cfg.keyring_path) == "/keyring"  # never inside the data folder
+
+
+def test_keyring_inside_the_data_folder_is_refused(cfg, conn, monkeypatch, logbuf):
+    # The web service mounts the data folder, so a key there could be read by it.
+    for inside in (cfg.siftar.data_dir, cfg.siftar.data_dir / "keyring"):
+        monkeypatch.setenv("SIFTAR_KEYRING_DIR", str(inside))
+        k = Keyring.for_config(cfg)
+        assert not k.publish(conn)
+        with pytest.raises(KeyringError):
+            k.open("v1.x.y", bind=b"")
+        assert not (cfg.siftar.data_dir / "keyring").exists()
+    assert kr_mod.public_key(conn) is None
+    assert "keyring.unavailable" in logbuf.getvalue()
 
 
 # -- the web page ------------------------------------------------------------------

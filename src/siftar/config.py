@@ -30,6 +30,7 @@ TagSegment = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _
 DEFAULT_CONFIG_PATH = Path("/etc/siftar/siftar.toml")
 CONFIG_ENV = "SIFTAR_CONFIG"
 KEYRING_ENV = "SIFTAR_KEYRING_DIR"
+DEFAULT_KEYRING_DIR = Path("/keyring")
 
 
 class Role(enum.StrEnum):
@@ -208,8 +209,8 @@ class SiftarConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/siftar")
     # Where the worker keeps the private key that opens Immich API keys saved
-    # on the web page. Mount it into the worker only. Default: $SIFTAR_KEYRING_DIR,
-    # else <data_dir>/keyring.
+    # on the web page. Mount it into the worker only, never inside data_dir
+    # (the web service sees that). Default: $SIFTAR_KEYRING_DIR, else /keyring.
     keyring_dir: Path | None = None
     parent_tag: TagSegment = "Siftar"
     batch_size: int = Field(100, ge=1, le=1000)
@@ -254,7 +255,7 @@ class Config(_Strict):
         if self.siftar.keyring_dir is not None:
             return self.siftar.keyring_dir
         env = os.environ.get(KEYRING_ENV)
-        return Path(env) if env else self.siftar.data_dir / "keyring"
+        return Path(env) if env else DEFAULT_KEYRING_DIR
 
 
 _PRIVATE_SUFFIXES = (".local", ".internal", ".lan", ".home.arpa", ".ts.net")
