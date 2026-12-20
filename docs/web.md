@@ -93,11 +93,13 @@ After first-run setup, **Settings > Security** changes how you sign in:
   them; **Turn off** needs your password and a code (or a recovery code).
 - **Passkeys**: add one (your device asks for your fingerprint, face or PIN),
   rename it, or remove it. Passkeys need the page on https, or opened at
-  localhost on the server. Removing every passkey is fine: the password still
-  works.
+  localhost on the server.
 - **Where you're signed in**: how many other browsers are signed in and when
   one was last used (no addresses or browser names are kept), and **Sign out
   other browsers**.
+
+Your account always keeps a passkey or an authenticator app (or both): the
+last one can't be removed until you add the other.
 
 Every change asks for your password again. Wrong passwords and wrong codes
 count towards the same lockout as signing in (10 in 15 minutes). Each change

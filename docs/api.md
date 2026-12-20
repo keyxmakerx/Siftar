@@ -101,7 +101,8 @@ answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 These need a signed-in session (an admin key alone is refused) and are never
 cached. Every change except a rename needs `password`; a wrong one answers
 `403 wrong_password` and counts towards the sign-in lockout (`429
-too_many_attempts`).
+too_many_attempts`). Removing the last passkey while two-factor is off,
+or turning two-factor off with no passkeys, answers `409 last_factor`.
 
 | Call | Does |
 |---|---|
