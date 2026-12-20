@@ -27,7 +27,10 @@ def test_no_html_injection_sinks():
 def test_nothing_loaded_from_other_sites():
     for text in (JS, HTML, CSS):
         urls = re.findall(r"https?://[^\s\"')]+", text)
-        assert all(u == "http://www.w3.org/2000/svg" for u in urls), urls
+        # The SVG namespace, and the example Immich address shown as placeholder
+        # and help text on the servers screen (text, never fetched).
+        allowed = ("http://www.w3.org/2000/svg", "http://immich-server:2283")
+        assert all(u in allowed for u in urls), urls
 
 
 def test_no_inline_script_or_style():
