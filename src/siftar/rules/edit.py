@@ -41,7 +41,7 @@ from .. import safelog
 from ..config import Config
 from ..db import tx, utcnow
 from ..safelog import Event
-from .model import Rule, Rules, load_rules
+from .model import AlbumRule, Duplicates, Rule, Rules, load_rules
 
 SAVED = Event("rules.file.saved")
 RESTORED = Event("rules.file.restored")
@@ -65,6 +65,13 @@ CODES = frozenset(
         "trash_off",  # a new or changed trash rule while allow_trash is off
         "not_a_rule",  # unknown fields or wrong shapes
         "too_many",
+        # Album clean-ups ([[albums]] and [duplicates]).
+        "album_action",  # one of rename, merge or adopt, with its new name
+        "album_allow",  # merge and adopt need "I understand" ticked
+        "album_link",  # not an Immich album link or id
+        "album_twice",  # one old album going two places, or a name adopted twice
+        "album_loop",  # names that go round in a loop
+        "duplicates_choice",  # stack them, or an album: one of the two
     }
 )
 FIELDS = frozenset({"title", "all", "any", "none", "type", "album", "rating", "then"})
@@ -202,6 +209,8 @@ def check(cfg: Config, body: dict[str, Any]) -> dict[str, Any]:
         ):
             problems.append({"rule": i, "code": "trash_off", "field": "then"})
 
+    albums, dups = _album_parts(body, current, problems)
+
     stack_s = body.get("stack_within_s", current.stack_within_s if current else 10)
     new: Rules | None = None
     if not problems:
@@ -210,9 +219,17 @@ def check(cfg: Config, body: dict[str, Any]) -> dict[str, Any]:
                 album_prefix=current.album_prefix if current else "Siftar: ",
                 stack_within_s=stack_s,
                 rules=parsed,
+                albums=albums,
+                duplicates=dups,
             )
-        except ValidationError:
-            problems.append({"rule": None, "code": "not_a_rule"})
+        except ValidationError as exc:
+            msgs = " ".join(str(e.get("msg", "")) for e in exc.errors())
+            if "loop" in msgs:
+                problems.append({"album": None, "code": "album_loop"})
+            elif "twice" in msgs:
+                problems.append({"album": None, "code": "album_twice"})
+            else:
+                problems.append({"rule": None, "code": "not_a_rule"})
     summary = _summary(current, new) if new is not None else None
     return {
         "ok": not problems,
@@ -221,6 +238,54 @@ def check(cfg: Config, body: dict[str, Any]) -> dict[str, Any]:
         "version": version_of(current_bytes),
         "_rules": new,
     }
+
+
+def _album_problem(e: dict[str, Any]) -> tuple[str, str | None]:
+    loc = [str(p) for p in e.get("loc", ())]
+    msg = str(e.get("msg", ""))
+    if e.get("type") == "extra_forbidden":
+        return "not_a_rule", None
+    if loc and loc[0] == "adopt":
+        return "album_link", "adopt"
+    if loc and loc[0] in ("rename", "to", "into", "name", "merge"):
+        return "album_name", loc[0]
+    if "allow" in msg:
+        return "album_allow", "allow"
+    return "album_action", None
+
+
+def _album_parts(
+    body: dict[str, Any], current: Rules | None, problems: list[dict[str, Any]]
+) -> tuple[list[AlbumRule], Duplicates | None]:
+    """Album clean-ups from the page, or the file's own when the page sent none."""
+    if "albums" not in body:
+        albums = list(current.albums) if current else []
+    else:
+        raw = body.get("albums")
+        albums = []
+        if not isinstance(raw, list) or len(raw) > 100:
+            problems.append({"album": None, "code": "too_many" if raw else "not_a_rule"})
+            raw = []
+        for i, a in enumerate(raw):
+            if not isinstance(a, dict):
+                problems.append({"album": i, "code": "not_a_rule"})
+                continue
+            try:
+                albums.append(AlbumRule.model_validate(a))
+            except ValidationError as exc:
+                seen = {_album_problem(dict(e)) for e in exc.errors()}
+                for code, field in sorted(seen, key=lambda x: (x[0], x[1] or "")):
+                    problems.append({"album": i, "code": code, "field": field})
+    if "duplicates" not in body:
+        return albums, current.duplicates if current else None
+    raw_d = body.get("duplicates")
+    if raw_d is None:
+        return albums, None
+    try:
+        return albums, Duplicates.model_validate(raw_d)
+    except ValidationError:
+        problems.append({"album": None, "code": "duplicates_choice", "field": "duplicates"})
+        return albums, None
 
 
 def _summary(old: Rules | None, new: Rules) -> dict[str, int]:
@@ -244,6 +309,12 @@ def _summary(old: Rules | None, new: Rules) -> dict[str, int]:
         "off": sum(1 for r in new.rules if not r.enabled),
         "trash_rules": sum(1 for r in new.rules if r.then.trash and r.enabled),
         "settings_changed": int(old is not None and old.stack_within_s != new.stack_within_s),
+        "album_rules": len(new.albums),
+        "album_rules_changed": int(
+            [a.model_dump() for a in (old.albums if old else [])]
+            != [a.model_dump() for a in new.albums]
+        ),
+        "duplicates_changed": int((old.duplicates if old else None) != new.duplicates),
     }
 
 
@@ -289,6 +360,20 @@ def dump(rules: Rules) -> str:
         if not r.enabled:
             lines.append("enabled = false")
         lines += [f"when = {_table(when)}", f"then = {_table(then)}"]
+    for a in rules.albums:
+        lines += ["", "[[albums]]"]
+        d = a.model_dump(exclude_none=True, exclude_defaults=True)
+        if not a.enabled:
+            d["enabled"] = False
+        for k in ("rename", "to", "merge", "into", "adopt", "name", "allow", "enabled"):
+            if k in d:
+                lines.append(f"{k} = {_val(d[k])}")
+    if rules.duplicates is not None:
+        lines += ["", "[duplicates]"]
+        d = rules.duplicates.model_dump(exclude_none=True)
+        for k in ("stack", "album", "enabled"):
+            if k in d and not (k == "enabled" and d[k]):
+                lines.append(f"{k} = {_val(d[k])}")
     return "\n".join(lines) + "\n"
 
 

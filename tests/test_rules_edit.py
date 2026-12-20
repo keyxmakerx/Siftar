@@ -87,6 +87,9 @@ def test_check_is_a_dry_run(ecfg):
         "off": 0,
         "trash_rules": 0,
         "settings_changed": 0,
+        "album_rules": 0,
+        "album_rules_changed": 0,
+        "duplicates_changed": 0,
     }
     assert ecfg.rules.file.read_bytes() == before
 

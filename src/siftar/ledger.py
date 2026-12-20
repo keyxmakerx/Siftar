@@ -25,7 +25,12 @@ class Action(enum.StrEnum):
     ALBUM_ADD = "album.add"
     ALBUM_REMOVE = "album.remove"
     ALBUM_CREATE = "album.create"
-    ALBUM_RENAME = "album.rename"
+    ALBUM_RENAME = "album.rename"  # a Siftar album's name (before/after: rule titles)
+    ALBUM_ADOPT = "album.adopt"  # one of the user's albums, now managed by Siftar
+    # An item the user put in a Siftar album, moved by a merge. Kept apart from
+    # album.add/remove so the rules never later take it out of its new album.
+    ALBUM_MERGE_IN = "album.merge_in"
+    ALBUM_MERGE_OUT = "album.merge_out"
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
     ASSET_TRASH = "asset.trash"
     ASSET_RESTORE = "asset.restore"
@@ -48,6 +53,8 @@ _INVERSE: dict[Action, Action] = {
     Action.ASSET_RETIRE: Action.ASSET_RESTORE,  # a moved original comes back from the trash
     Action.STACK_CREATE: Action.STACK_DELETE,
     Action.ALBUM_RENAME: Action.ALBUM_RENAME,
+    Action.ALBUM_MERGE_IN: Action.ALBUM_MERGE_OUT,
+    Action.ALBUM_MERGE_OUT: Action.ALBUM_MERGE_IN,
     # Created tags and albums are left in place on undo; emptying them is enough,
     # and a later cleanup removes empty Siftar-owned objects.
 }
