@@ -7,18 +7,6 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-## [0.1.0-beta.2] - 2026-12-20
-
-The second public beta. Sign-in now happens on the web page, Immich servers
-are set up there too, and Siftar can tag new uploads on its own. If you run
-beta 1, read **Changed** below before you update: the admin key is gone and
-you make your account on a setup screen.
-
-Install it with the
-[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.2/docs/install.md).
-Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.2` (CPU),
-`0.1.0-beta.2-vulkan` and `0.1.0-beta.2-rocm`.
-
 ### Added
 
 - **Ready-to-use models.** Models > Add from catalogue (or `siftar models
@@ -36,6 +24,26 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.2` (CPU),
   knows any child-safety label always runs on everything. Sort by style on
   the Models page, or `siftar route`; tag new uploads sorts its own items.
   The page shows counts per style only. New `[routing]` settings.
+
+### Changed
+
+- `compose.yaml`: the web service set its user twice; once is enough.
+- The database moves to version 11 (style routing). Back up `./data` first, as
+  for every update.
+
+## [0.1.0-beta.2] - 2026-12-20
+
+The second public beta. Sign-in now happens on the web page, Immich servers
+are set up there too, and Siftar can tag new uploads on its own. If you run
+beta 1, read **Changed** below before you update: the admin key is gone and
+you make your account on a setup screen.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.2/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.2` (CPU),
+`0.1.0-beta.2-vulkan` and `0.1.0-beta.2-rocm`.
+
+### Added
 
 - **Forgot password? by email.** With an optional `[mail]` section and
   `[api] public_url`, the sign-in screen sends a one-time reset link, valid
@@ -81,9 +89,6 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.2` (CPU),
 - A job whose server key is missing now waits for the key instead of failing.
 - `compose.yaml`: the worker mounts a new `./keyring` folder (create it, owned
   by uid 1000, mode 700).
-- `compose.yaml`: the web service set its user twice; once is enough.
-- The database moves to version 11 (style routing). Back up `./data` first, as
-  for every update.
 
 ## [0.1.0-beta.1] - 2026-12-19
 
