@@ -46,7 +46,8 @@ passkey signs you in on its own, without the password or a code.
 - Passkeys need the page on `https`, or opened as `localhost` on the server.
   Behind a reverse proxy, set `[api] public_url` (see the
   [install guide](install.md#using-the-page-from-other-machines)).
-- Forgot the password? On the server: `siftar auth reset --yes` shows the
+- Forgot the password? With mail set up (`[mail]` and `public_url`), use
+  **Forgot password?** on the sign-in screen. Otherwise, on the server: `siftar auth reset --yes` shows the
   setup screen again, and `siftar auth unlock` ends a pause. `siftar auth
   status` says whether an account, an authenticator app and passkeys are set
   up (counts only).

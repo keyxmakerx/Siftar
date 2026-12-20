@@ -10,15 +10,28 @@ from __future__ import annotations
 import enum
 import ipaddress
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 TagSegment = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,63}$")]
+
+# A bare address: local@domain, printable ASCII, no spaces, quotes or angle
+# brackets, so it can't carry a display name or a second header.
+PLAIN_ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+PLAIN_ADDRESS_MAX = 254
 
 DEFAULT_CONFIG_PATH = Path("/etc/siftar/siftar.toml")
 CONFIG_ENV = "SIFTAR_CONFIG"
@@ -142,6 +155,53 @@ class ApiConfig(_Strict):
         return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
+class MailConfig(_Strict):
+    """Outgoing mail, for "Forgot password" links. Off unless host and
+    from_address are set. The SMTP password lives in its own file in the
+    secrets folder, mounted into the web service only."""
+
+    host: str | None = None
+    port: int = Field(587, ge=1, le=65535)
+    security: Literal["starttls", "tls", "none"] = "starttls"
+    from_address: str | None = None
+    username: str | None = None
+    password_file: Annotated[
+        str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    ] = "smtp.password"  # noqa: S105 (a file name, not a password)
+    timeout_s: float = Field(10, gt=0, le=60)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.host and self.from_address)
+
+    @model_validator(mode="after")
+    def _plain_only_locally(self) -> MailConfig:
+        # Unencrypted SMTP only to a relay on this machine.
+        if self.security == "none" and self.host not in (None, "localhost", "127.0.0.1", "::1"):
+            raise ValueError("mail security = none is only allowed for localhost")
+        return self
+
+    @field_validator("host")
+    @classmethod
+    def _host(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v or any(c in v for c in "/ @:\t\r\n"):
+            raise ValueError("mail host must be a bare host name")
+        return v
+
+    @field_validator("from_address")
+    @classmethod
+    def _from(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not PLAIN_ADDRESS.fullmatch(v):
+            raise ValueError("from_address must be a plain email address")
+        return v
+
+
 class RulesConfig(_Strict):
     # The operator's own rules file. Kept outside the repository.
     file: Path = Path("/etc/siftar/rules/rules.toml")
@@ -201,6 +261,7 @@ class Config(_Strict):
     rules: RulesConfig = Field(default_factory=RulesConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
+    mail: MailConfig = Field(default_factory=MailConfig)
 
     @field_validator("instances")
     @classmethod

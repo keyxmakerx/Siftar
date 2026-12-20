@@ -8,10 +8,12 @@ from __future__ import annotations
 import datetime as _dt
 import functools
 import hashlib
+import hmac
 import secrets
 import sqlite3
 from dataclasses import dataclass
 
+from ..config import PLAIN_ADDRESS, PLAIN_ADDRESS_MAX
 from ..db import tx, utcnow
 from . import passwords, totp
 
@@ -19,6 +21,8 @@ SESSION_IDLE = _dt.timedelta(hours=24)  # signed out after a day unused
 SESSION_MAX = _dt.timedelta(days=30)  # and after a month in any case
 PENDING_TTL = _dt.timedelta(minutes=5)  # password done, waiting for the code
 ENROL_TTL = _dt.timedelta(minutes=30)  # password done, no passkey or app set up yet
+RESET_TTL = _dt.timedelta(minutes=30)  # a "Forgot password" link
+RESET_LIVE_MAX = 3  # unused, unexpired reset links at once
 CHALLENGE_TTL = _dt.timedelta(minutes=5)
 FAIL_WINDOW = _dt.timedelta(minutes=15)
 FAIL_LIMIT = 10
@@ -150,6 +154,7 @@ def reset_all(conn: sqlite3.Connection) -> None:
             "auth_passkeys",
             "auth_recovery_codes",
             "auth_totp",
+            "auth_reset_tokens",
             "auth_account",
             "auth_failures",
         ):
@@ -460,6 +465,75 @@ def protection(conn: sqlite3.Connection) -> str:
     pk = conn.execute("SELECT 1 FROM auth_passkeys LIMIT 1").fetchone() is not None
     app = totp_enabled(conn)
     return "both" if pk and app else "passkey" if pk else "app" if app else "none"
+
+
+# -- email and "Forgot password" -------------------------------------------------
+
+
+def check_email(email: object) -> str:
+    """A plain address (no display name, no control characters), or
+    ``AuthRefused("bad_email")``."""
+    if not isinstance(email, str):
+        raise AuthRefused("bad_email")
+    e = email.strip()
+    if len(e) > PLAIN_ADDRESS_MAX or not PLAIN_ADDRESS.fullmatch(e):
+        raise AuthRefused("bad_email")
+    return e
+
+
+def set_email(conn: sqlite3.Connection, email: object) -> None:
+    """Set the address for reset links; an empty string removes it."""
+    value = None if email in ("", None) else check_email(email)
+    conn.execute(
+        "UPDATE auth_account SET email = ?, changed_at = ? WHERE id = 1", (value, utcnow())
+    )
+
+
+def account_email(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT email FROM auth_account WHERE id = 1").fetchone()
+    return row["email"] if row else None
+
+
+def email_matches(conn: sqlite3.Connection, email: object) -> bool:
+    stored = account_email(conn)
+    if not stored or not isinstance(email, str):
+        return False
+    return hmac.compare_digest(stored.casefold().encode(), email.strip().casefold().encode())
+
+
+def reset_new(conn: sqlite3.Connection) -> str | None:
+    """A new reset link token (kept only as a hash), or None when enough
+    links are already waiting."""
+    now = _now()
+    live = conn.execute(
+        "SELECT COUNT(*) FROM auth_reset_tokens WHERE used_at IS NULL AND expires_at > ?",
+        (_iso(now),),
+    ).fetchone()[0]
+    if live >= RESET_LIVE_MAX:
+        return None
+    token = secrets.token_urlsafe(32)
+    conn.execute(
+        "INSERT INTO auth_reset_tokens(id, created_at, expires_at) VALUES (?, ?, ?)",
+        (sha(token), _iso(now), _iso(now + RESET_TTL)),
+    )
+    return token
+
+
+def reset_use(conn: sqlite3.Connection, token: object, new_password: object) -> None:
+    """Use a reset link: set the new password, end every session and every
+    other link, clear failed attempts. Only the password changes: passkeys
+    and the authenticator app stay, so they are still needed to sign in."""
+    if not isinstance(token, str) or not 16 <= len(token) <= 128:
+        raise AuthRefused("reset_link_expired")
+    row = conn.execute("SELECT * FROM auth_reset_tokens WHERE id = ?", (sha(token),)).fetchone()
+    if row is None or row["used_at"] is not None or _now() >= _parse(row["expires_at"]):
+        raise AuthRefused("reset_link_expired")
+    set_password(conn, new_password)
+    conn.execute("UPDATE auth_reset_tokens SET used_at = ? WHERE id = ?", (utcnow(), row["id"]))
+    conn.execute("DELETE FROM auth_reset_tokens WHERE id != ?", (row["id"],))
+    conn.execute("DELETE FROM auth_sessions")
+    conn.execute("DELETE FROM auth_challenges")
+    clear_failures(conn)
 
 
 def summary(conn: sqlite3.Connection) -> dict[str, object]:

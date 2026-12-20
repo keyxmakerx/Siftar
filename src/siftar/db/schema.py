@@ -238,4 +238,15 @@ MIGRATIONS: list[str] = [
         at          TEXT NOT NULL
     )
     """,
+    # next: "Forgot password" by email. The address is the owner's, used only
+    # to send the reset link, never logged. Reset tokens are SHA-256 hashes.
+    """
+    ALTER TABLE auth_account ADD COLUMN email TEXT;
+    CREATE TABLE auth_reset_tokens (
+        id          TEXT PRIMARY KEY,               -- sha256 hex of the token in the link
+        created_at  TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        used_at     TEXT
+    )
+    """,
 ]

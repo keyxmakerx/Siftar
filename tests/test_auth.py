@@ -114,9 +114,9 @@ def _add_passkey(http: TestClient, key: SoftKey, name: str = "Laptop") -> None:
     assert r.status_code == 201, r.text
 
 
-def _passkey_login(http: TestClient, key: SoftKey):
+def _passkey_login(http: TestClient, key: SoftKey, origin: str = SITE):
     begin = http.post("/api/auth/passkey/login/begin", json={}).json()
-    return http.post("/api/auth/passkey/login/finish", json=key.get(begin))
+    return http.post("/api/auth/passkey/login/finish", json=key.get(begin, origin))
 
 
 def _turn_on_totp(http: TestClient) -> tuple[str, list[str]]:
@@ -159,7 +159,13 @@ def test_dummy_hash_is_made_lazily():
 
 def test_setup_once_then_closed(web, conn):
     st = web.get("/api/auth/state").json()
-    assert st == {"setup": True, "signed_in": False, "step": None, "passkeys_possible": True}
+    assert st == {
+        "setup": True,
+        "signed_in": False,
+        "step": None,
+        "passkeys_possible": True,
+        "reset_available": False,
+    }
     assert web.get("/api/status").status_code == 401
     assert web.post("/api/auth/setup", json={"username": "o", "password": "short"}).json() == {
         "error": "weak_password"

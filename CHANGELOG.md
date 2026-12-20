@@ -9,6 +9,10 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Forgot password? by email.** With an optional `[mail]` section and
+  `[api] public_url`, the sign-in screen sends a one-time reset link, valid
+  for 30 minutes, to the account's email. A reset changes only the password
+  and signs everyone out; the passkey or authenticator app is still needed.
 - **Sign-in on the web page.** The first time you open the page, a setup
   screen asks for a username and password (Siftar keeps only a hash), then a
   second check for every sign-in: a passkey, an authenticator app (with 10

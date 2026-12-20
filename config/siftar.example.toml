@@ -91,3 +91,12 @@ port = 8780
 # public_url = "https://siftar.example.org"  # behind an https reverse proxy: the address you type
 # Sign-in is set up on the web page itself (first-run setup). There is no
 # key or password file; "admin_key_file" is no longer used.
+
+# Optional: email for "Forgot password?" links. Needs [api] public_url.
+# [mail]
+# host = "smtp.example.org"
+# port = 587
+# security = "starttls"                # "tls" (port 465), or "none" for a localhost relay only
+# from_address = "siftar@example.org"
+# username = "siftar@example.org"      # leave out if the server needs no sign-in
+# password_file = "smtp.password"      # in the secrets folder, mounted into web only

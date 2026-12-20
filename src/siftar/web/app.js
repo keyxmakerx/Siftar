@@ -281,6 +281,12 @@
     totp_already_on: "An authenticator app is already set up.",
     bad_name: "Give the passkey a name of 1 to 64 characters.",
     passkey_exists: "That passkey is already added.",
+    bad_email: "That doesn't look like an email address.",
+    reset_link_expired: "That reset link has expired or was already used. Ask for a new one.",
+    reset_unavailable: "Password reset by email isn't set up on this server.",
+    no_email: "Add an email address first.",
+    mail_not_set_up: "Email isn't set up on this server.",
+    mail_failed: "Siftar couldn't send the email. Check the mail settings on the server.",
     protection_needed: "Add a passkey or an authenticator app first.",
     too_many_passkeys: "That's the most passkeys Siftar keeps. Remove one first.",
   };
@@ -668,6 +674,14 @@
       return;
     }
     AUTH.passkeys = passkeysHere(st);
+    AUTH.reset = Boolean(st.reset_available);
+    const reset = location.hash.match(/^#\/reset\/([A-Za-z0-9_-]{16,128})$/);
+    if (reset) {
+      // Keep the link's token in memory only, out of the address bar and history.
+      history.replaceState(null, "", location.pathname + location.search);
+      showResetFinish(reset[1]);
+      return;
+    }
     if (st.setup) showSetup();
     else if (st.step === "choose" || (st.signed_in && st.protection === "none")) showChoice();
     else if (st.signed_in) await enter();
@@ -701,12 +715,18 @@
     const pw = input("su-pw", "Password", { type: "password", autocomplete: "new-password", required: true, minlength: 12 },
       "At least 12 characters. A few unrelated words work well.");
     const pw2 = input("su-pw2", "Password again", { type: "password", autocomplete: "new-password", required: true, minlength: 12 });
+    const email = AUTH.reset
+      ? input("su-email", "Email for password resets (optional)", { type: "email", autocomplete: "email", maxlength: 254, spellcheck: "false" },
+        "If you forget your password, Siftar can send a reset link here.")
+      : null;
     authScreen(
       h("h1", "Set up Siftar"),
       h("p.say", "Choose how you will sign in to this page. Siftar keeps only a scrambled copy (a hash) of your password, never the password itself."),
-      authForm("Create account", [user.row, pw.row, pw2.row], async () => {
+      authForm("Create account", [user.row, pw.row, pw2.row, email ? email.row : null], async () => {
         if (pw.el.value !== pw2.el.value) throw new ApiError("passwords_differ", 0);
-        await api("auth/setup", { username: user.el.value, password: pw.el.value });
+        const body = { username: user.el.value, password: pw.el.value };
+        if (email && email.el.value.trim()) body.email = email.el.value.trim();
+        await api("auth/setup", body);
         AUTH.setupPassword = pw.el.value;
         showChoice();
       }));
@@ -911,7 +931,43 @@
         else await enter();
       }),
       passkey ? [h("div.or", h("span", "or")), passkey] : null,
-      h("p.note", "Forgot your password? On the server, run siftar auth reset to set up again."));
+      AUTH.reset
+        ? h("div.head", btn("Forgot password?", { kind: "g", onclick: showResetRequest }))
+        : h("p.note", "Forgot your password? On the server, run siftar auth reset to set up again."));
+  }
+
+  // ------------------------------------------------------- forgot password
+
+  function showResetRequest() {
+    const email = input("rs-email", "Your email address", { type: "email", autocomplete: "email", required: true, maxlength: 254 });
+    authScreen(
+      h("h1", "Reset your password"),
+      h("p.say", "If this address is the one on your Siftar account, a link to choose a new password is on its way. It works once, for 30 minutes."),
+      authForm("Send link", [email.row], async () => {
+        await api("auth/reset/request", { email: email.el.value.trim() });
+        authScreen(
+          h("h1", "Check your email"),
+          h("p.say", "If that address is on your Siftar account, the link is in your inbox now. If nothing arrives, check spam, or ask whoever runs the server."),
+          h("div.head", btn("Back to sign in", { kind: "g", onclick: () => showLogin(false) })));
+      }),
+      h("div.head", btn("Back", { kind: "g", onclick: () => showLogin(false) })));
+  }
+
+  function showResetFinish(token) {
+    const pw = input("rf-pw", "New password", { type: "password", autocomplete: "new-password", required: true, minlength: 12 },
+      "At least 12 characters.");
+    const pw2 = input("rf-pw2", "New password again", { type: "password", autocomplete: "new-password", required: true, minlength: 12 });
+    authScreen(
+      h("h1", "Choose a new password"),
+      h("p.say", "This signs you out everywhere. Your passkey or authenticator app stays as it is, and is still needed when you sign in."),
+      authForm("Save new password", [pw.row, pw2.row], async () => {
+        if (pw.el.value !== pw2.el.value) throw new ApiError("passwords_differ", 0);
+        await api("auth/reset/finish", { token, password: pw.el.value });
+        authScreen(
+          h("h1", "Password changed"),
+          h("p.say", "Sign in with your new password."),
+          h("div.head", btn("Sign in", { onclick: () => showLogin(false) })));
+      }));
   }
 
   function passkeySignIn() {
@@ -2196,6 +2252,10 @@
   }
 
   window.addEventListener("hashchange", () => {
+    if (location.hash.startsWith("#/reset/")) {
+      boot();
+      return;
+    }
     if (!mainEl) return;
     paintShell();
     render(true);

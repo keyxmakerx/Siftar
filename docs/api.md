@@ -46,6 +46,17 @@ Adding a sign-in method needs a session **and** the password again:
 | `POST /api/auth/totp/enable` `{"code"}` | Turns it on with one code; answers the 10 recovery codes, once |
 | `POST /api/auth/passkey/register/begin` `{"password"}`, `.../finish` | Add a passkey (attestation `none`; ES256, EdDSA or RS256) |
 
+"Forgot password" by email (only with `[mail]` and `public_url` set; see
+`reset_available` in the state):
+
+| Path | What |
+|---|---|
+| `POST /api/auth/reset/request` `{"email"}` | Always `202 {"sent": true}`; sends a one-time link to `public_url/#/reset/<token>` if the address is the account's. Counts towards the lockout |
+| `POST /api/auth/reset/finish` `{"token", "password"}` | Sets the password, signs everyone out; no session (sign in as usual) |
+| `POST /api/auth/email` `{"password", "email"}` | Set (or with `""` remove) the account's email |
+| `GET /api/auth/mail` | `configured`, `public_url_set`, `email_set` (booleans only) |
+| `POST /api/auth/mail/test` `{"password"}` | Send a test email to the account's address |
+
 Ten failed tries in 15 minutes answer `too_many_attempts` until the window
 passes or `siftar auth unlock` is run on the server.
 
