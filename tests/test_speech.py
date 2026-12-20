@@ -588,3 +588,31 @@ def test_api_switches_and_jobs(env, conn):
         ]
         assert "speech.nightly_on" in audit and "speech.off" in audit
         assert utcnow()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_download_errors_fail_and_retry_not_no_sound(env, conn, clock):
+    """Only ffmpeg's own failure counts as "no sound"; an Immich error while
+    streaming the video fails the item, so it is tried again later."""
+    c2, client, immich, vids = env
+    set_on(conn, Kind.SPEECH, True)
+    for a in vids:
+        immich.videos.pop(a, None)  # the server has no playback file: 404
+    _, res = sj.run_speech_job(
+        conn,
+        c2,
+        "main",
+        client,
+        transcribe=Ear().transcribe,
+        now=lambda: NIGHT,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    c = res.report.counts()
+    assert c.get("videos_no_sound", 0) == 0 and c.get("videos_listened", 0) == 0
+    failed = conn.execute(
+        "SELECT COUNT(*) FROM assets WHERE instance = 'main' AND type = 'video'"
+        " AND status = 'failed' AND next_retry IS NOT NULL"
+    ).fetchone()[0]
+    assert failed == len(vids)
+    assert state.counts(conn, None, Kind.SPEECH)["blocks"] == 0
