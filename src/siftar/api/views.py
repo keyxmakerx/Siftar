@@ -79,7 +79,8 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "tags_owned": conn.execute("SELECT COUNT(*) FROM owned WHERE kind = 'tag'").fetchone()[0],
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
-            " WHERE l.undone_by IS NULL AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr')"
+            " WHERE l.undone_by IS NULL"
+            " AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr', 'caption')"
             " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }
@@ -174,7 +175,7 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
             {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
         ]
-    if r["kind"] == JobKind.OCR.value:
+    if r["kind"] in (JobKind.OCR.value, JobKind.CAPTION.value):
         checks = [
             {
                 "name": "same_text",
@@ -186,6 +187,16 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             {"name": "sample", "state": "on", "value": c.get("assets_read", 0)},
             checks[-1],
         ]
+        if r["kind"] == JobKind.CAPTION.value:
+            checks.insert(
+                -1,
+                {
+                    "name": "night_window",
+                    "state": "on",
+                    "window": cfg.captions.window,
+                    "videos_skipped": c.get("videos_skipped", 0),
+                },
+            )
     if r["kind"] == JobKind.REORGANIZE.value and any(
         c.get(k)
         for k in (
@@ -215,7 +226,13 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
         done
         and r["mode"] == JobMode.DRY_RUN.value
         and r["kind"]
-        in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value, JobKind.OCR.value)
+        in (
+            JobKind.TAG.value,
+            JobKind.REORGANIZE.value,
+            JobKind.TRANSFER.value,
+            JobKind.OCR.value,
+            JobKind.CAPTION.value,
+        )
         and not (j["trash"] and not cfg.rules.allow_trash)
     )
     return {"job": j, "checks": checks, "can_write": writable}

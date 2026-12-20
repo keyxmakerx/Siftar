@@ -45,6 +45,12 @@ model found into memory, writes Siftar's own marked block back into Immich and
 drops both. The database keeps only a fingerprint (an HMAC with a key in the
 database) of the block it wrote, so it can tell its block from yours.
 
+Describing pictures ([captions.md](captions.md)) works the same way. The model
+runs in the captioner service, which has no network at all; the worker hands
+it re-encoded previews over a unix socket in a RAM disk only the two share.
+The captioner's own output goes to `/dev/null`, and Siftar logs only its exit
+codes and restart counts.
+
 ## What the database holds
 
 Ids, scores, plans, the ledger and history. No table has a column for a file

@@ -53,7 +53,7 @@ class _Body(BaseModel):
 
 
 class NewJob(_Body):
-    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer", "ocr"]
+    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer", "ocr", "caption"]
     instance: str  # for a transfer, the target
     model: str | None = None
     # transfers only
@@ -267,6 +267,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "route": JobKind.ROUTE,
             "transfer": JobKind.TRANSFER,
             "ocr": JobKind.OCR,
+            "caption": JobKind.CAPTION,
         }[nj.kind]
         params: dict[str, str | int] = {}
         version = None
@@ -321,6 +322,20 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 params["model"] = settings(conn, eff)[0]
             except ModelError:
                 return _err("ocr_model_missing", 422)
+        if kind is JobKind.CAPTION:
+            from ..captions.job import settings as caption_settings
+            from ..captions.job import version as caption_version
+            from ..describe.blocks import Kind
+            from ..describe.job import is_on
+            from ..models.store import ModelError
+
+            if not is_on(conn, Kind.CAPTION):
+                return _err("captions_off", 409)
+            try:
+                version = caption_version(conn, eff)
+                params["model"] = caption_settings(conn, eff)[0]
+            except ModelError:
+                return _err("caption_model_missing", 422)
         if kind is JobKind.REORGANIZE:
             from ..rules.job import rules_version
 

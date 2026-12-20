@@ -244,6 +244,12 @@ class Manifest(_Strict):
                 raise ManifestError("an OCR model has one detector and a character list")
         elif detectors:
             raise ManifestError("detector files are for OCR models")
+        projectors = [f for f in self.files if f.role is FileRole.PROJECTOR]
+        if self.task is Task.CAPTION:
+            if self.format is not Format.GGUF or self.output is not Output.TEXT:
+                raise ManifestError("a captioning model is GGUF with text output")
+            if len(projectors) != 1:
+                raise ManifestError("a captioning model has exactly one vision projector")
         has_labels = any(f.role is FileRole.LABELS for f in self.files)
         if self.labels is not None and not has_labels:
             raise ManifestError("a labels spec needs a labels file")

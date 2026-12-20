@@ -39,7 +39,7 @@ from ..jobs import (
     recent_dry_run,
 )
 from ..models import store as mstore
-from ..rails import KillSwitch, SameTagStop, WriteBudget, WriteLimits
+from ..rails import KillSwitch, PauseReason, SameTagStop, WriteBudget, WriteLimits
 from ..safelog import Report
 from ..tagging import safety
 from ..tagging.writer import TagWriter
@@ -83,6 +83,21 @@ class Producer(Protocol):
     def todo(self, after: str, size: int, live: bool) -> list[str]: ...
 
     def read(self, asset_id: str, report: Report) -> list[str]: ...
+
+
+class Session(Protocol):
+    """Optional extra a producer may have: work that needs a service started
+    first (captions) and that may have to stop part way (the night ends)."""
+
+    def begin(self, report: Report) -> PauseReason | None:
+        """Get ready. A reason pauses the job before any picture is read."""
+        ...
+
+    def check(self) -> None:
+        """Before each picture: raise RailTripped to pause the job."""
+        ...
+
+    def finish(self) -> None: ...
 
 
 def version_of(kind: Kind, model_key: str, settings: dict[str, object]) -> str:
@@ -198,7 +213,11 @@ def run_describe_job(
         writer.apply(asset_id, before, "", batch)
         tags.apply(asset_id, [], batch)
 
+    session = p if hasattr(p, "begin") else None
+
     def work(asset_id: str, batch: int) -> None:
+        if session is not None:
+            session.check()
         if writer.released(asset_id):
             rep.add("assets_left_to_you")
             return
@@ -217,4 +236,12 @@ def run_describe_job(
         if new_mac is not None:
             stop.observe([new_mac])
 
-    return job_id, runner.run(fetch, work)
+    if session is None:
+        return job_id, runner.run(fetch, work)
+    try:
+        reason = session.begin(rep)
+        if reason is not None:
+            return job_id, runner.pause(reason)
+        return job_id, runner.run(fetch, work)
+    finally:
+        session.finish()

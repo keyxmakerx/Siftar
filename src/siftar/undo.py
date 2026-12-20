@@ -65,6 +65,7 @@ UNDO_KINDS = {
     JobKind.REORGANIZE.value,
     JobKind.TRANSFER.value,
     JobKind.OCR.value,
+    JobKind.CAPTION.value,
 }
 
 

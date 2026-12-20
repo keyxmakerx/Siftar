@@ -5,7 +5,8 @@
 # GPUs that the installed ROCm does not list (such as gfx1103, the Radeon 780M)
 # are tried with HSA_OVERRIDE_GFX_VERSION by the speed test; see docs/hardware.md.
 # Build: docker build -f docker/rocm.Dockerfile -t siftar:rocm .
-ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-rocm
+# Pinned by digest (the multi-arch index), so a rebuild gets the same llama.cpp.
+ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-rocm@sha256:3cfeb5f0c9930ea19251e5bf5878ee2e695559587b59a612f39d9b6efd36ead8
 FROM ${LLAMA_IMAGE}
 
 RUN apt-get update \

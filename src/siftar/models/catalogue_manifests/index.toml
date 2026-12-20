@@ -26,3 +26,10 @@ title = "Text reader"
 summary = "Reads printed text in pictures (signs, screenshots, posters) into a Siftar block of the description."
 license = "Apache-2.0"
 upstream = "PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt"
+
+[[models]]
+name = "smolvlm2-2b"
+title = "Picture describer"
+summary = "Writes a short plain description of each picture, overnight, in the separate captioner service with no network."
+license = "Apache-2.0"
+upstream = "HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF by ggml-org"

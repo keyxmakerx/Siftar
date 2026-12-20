@@ -77,7 +77,7 @@ def run_one(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
-        if kind is JobKind.OCR and _ocr_stale(conn, cfg, row, live):
+        if kind in (JobKind.OCR, JobKind.CAPTION) and _describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(conn, cfg, kind, row):
@@ -157,6 +157,10 @@ def run_one(
                 from .ocr.job import run_ocr_job
 
                 run_ocr_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
+            elif kind is JobKind.CAPTION:
+                from .captions.job import run_caption_job
+
+                run_caption_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.TRANSFER:
                 from .transfer import TransferSpec, run_transfer_job
 
@@ -193,15 +197,19 @@ def run_one(
     return job_id
 
 
-def _ocr_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, live: bool) -> bool:
-    """A text job waits if reading was switched off, or (live) the model in use
-    or the settings changed since its dry run."""
+def _describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, live: bool) -> bool:
+    """A text or captions job waits if its kind was switched off, or (live) the
+    model in use or the settings changed since its dry run."""
     from .describe.blocks import Kind
     from .describe.job import is_on
     from .models.store import ModelError
-    from .ocr.job import version
 
-    if not is_on(conn, Kind.OCR):
+    kind = JobKind(row["kind"])
+    if kind is JobKind.CAPTION:
+        from .captions.job import version
+    else:
+        from .ocr.job import version
+    if not is_on(conn, Kind.CAPTION if kind is JobKind.CAPTION else Kind.OCR):
         return True
     if not live:
         return False
@@ -300,6 +308,17 @@ def tend_disk(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_captions(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Captions: note the captioner's state for the page, and in the night
+    window pick up paused runs (and, with "every night" on, start new ones)."""
+    from .captions.nightly import CAPTIONS_FAILED, tend
+
+    try:
+        tend(conn, cfg)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(CAPTIONS_FAILED, **safelog.exc_fields(exc))
+
+
 def tend_learned(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
@@ -330,4 +349,5 @@ def loop(
                 last_tend = time.monotonic()
                 tend_models(conn, cfg)
             tend_autotag(conn, cfg)
+            tend_captions(conn, cfg)
             time.sleep(poll_s)

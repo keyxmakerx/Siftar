@@ -109,6 +109,22 @@ dry_run_sample = 300                    # a dry run reads this many pictures
 dry_run_max_age_h = 72
 max_chars = 2000                        # per picture
 
+[captions]
+# Describe pictures overnight in the separate captioner service (no network).
+# Switch it on on the web page (Models > Describe pictures) or with
+# `siftar captions on`; off by default. See docs/captions.md.
+model = "smolvlm2-2b"                   # from the catalogue
+window = "01:00-06:00"                  # live runs only in this window, local time
+# timezone = "Europe/Berlin"            # unset: the container's own
+dry_run_sample = 20                     # a dry run describes this many pictures
+dry_run_max_age_h = 720                 # "every night" needs a dry run this recent
+max_chars = 600                         # per picture
+max_tokens = 120
+preview_px = 768
+run_dir = "/run/siftar-captioner"       # the RAM disk shared with the captioner
+start_timeout_s = 300
+threads = 4
+
 [rules]
 file = "/etc/siftar/rules/rules.toml"   # your own rules (see rules.example.toml)
 allow_trash = false                     # let rules send items to Immich's trash

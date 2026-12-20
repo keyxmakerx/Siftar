@@ -18,6 +18,7 @@ Face and are checked against those fingerprints like any other model.
 | `vit-photo-tagger` | Everyday things, animals and places in photos (1,000 ImageNet classes) | photo | Apache-2.0 | google/vit-base-patch16-224, ONNX export by Xenova |
 | `wd-vit-tagger` | Booru-style tags for drawings, illustrations and 3D renders (WD ViT v3) | drawing, 3d | Apache-2.0 | SmilingWolf/wd-vit-tagger-v3 |
 | `paddle-ocr-en` | Reads printed text in pictures into the description, see [text.md](text.md) | text | Apache-2.0 | PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt/paddleocr-onnx |
+| `smolvlm2-2b` | Writes a short description of each picture, overnight in the captioner service, see [captions.md](captions.md) | all | Apache-2.0 | HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF (Q4_K_M + Q8_0 projector) by ggml-org |
 
 On the web page, **Models > Add from catalogue** asks the fetcher to add and
 download one. The worker then tests it, and it waits on the Models page until

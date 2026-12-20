@@ -65,7 +65,21 @@ notes on the GitHub releases page.
   it. Siftar never keeps the text: only a fingerprint and counts. Models >
   Text in pictures, or `siftar ocr`. New `[ocr]` settings. See docs/text.md.
 
+- **Describe pictures** (off by default). The catalogue's Picture describer
+  (`smolvlm2-2b`, Apache-2.0) writes a short description of each picture into
+  a block marked "Siftar: description", with the same rules as text in
+  pictures. It runs in a new `captioner` service (compose profile
+  `captions`) with no network at all, started only while there is work and
+  tested on generated pictures each time. Written runs happen only in the
+  night window (`[captions] window`, default 01:00-06:00, may cross
+  midnight), pause when the night ends and go on the next night; "every
+  night" keeps describing new pictures. Dry runs work any time. Pictures
+  only; videos are skipped. Models > Describe pictures, or `siftar
+  captions`. See docs/captions.md.
+
 ### Changed
+
+- The Vulkan and ROCm images pin the llama.cpp base image by digest.
 
 - `compose.yaml`: the web service set its user twice; once is enough.
 - The database moves to version 11 (style routing). Back up `./data` first, as

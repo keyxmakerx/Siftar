@@ -1,4 +1,5 @@
-"""API routes for Siftar's text blocks: reading text in pictures (OCR).
+"""API routes for Siftar's text blocks: reading text in pictures (OCR) and
+describing pictures (captions).
 
 Switching on is a setting only; every run still starts as a dry run from
 ``POST /api/jobs`` with ``kind = "ocr"``. Answers are counts and states only:
@@ -28,6 +29,39 @@ class SwitchBody(BaseModel):
     on: bool
 
 
+class CaptionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool | None = None
+    nightly: bool | None = None
+
+
+def caption_view(conn: Any, cfg: Config) -> dict[str, Any]:
+    import datetime as dt
+
+    from ..captions import window
+    from ..captions.job import STATUS_KV, nightly
+
+    c = cfg.captions
+    raw = kv_get(conn, STATUS_KV) or ""
+    st, backend, code = ([*raw.split(":"), "", "", ""])[:3]
+    now = dt.datetime.now(dt.UTC)
+    night = window.current(now, c.window, c.timezone)
+    return {
+        "on": is_on(conn, Kind.CAPTION),
+        "nightly": nightly(conn),
+        "model": c.model,
+        "version": mstore.active_version(conn, c.model),
+        "window": c.window,
+        "timezone": c.timezone,
+        "in_window": night is not None,
+        "next_start": None
+        if night is not None
+        else window.next_start(now, c.window, c.timezone).isoformat(timespec="minutes"),
+        "captioner": {"state": st or None, "backend": backend or None, "code": code or None},
+        **state.counts(conn, None, Kind.CAPTION),
+    }
+
+
 def view(conn: Any, cfg: Config) -> dict[str, Any]:
     version = mstore.active_version(conn, cfg.ocr.model)
     held = conn.execute("SELECT COUNT(*) FROM safety_holds").fetchone()[0]
@@ -45,7 +79,8 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
             "safety_held": int(held),
             "servers": servers,
             **state.counts(conn, None, Kind.OCR),
-        }
+        },
+        "caption": caption_view(conn, cfg),
     }
 
 
@@ -70,7 +105,30 @@ def routes(
             )
         return JSONResponse(view(conn, eff(conn)))
 
+    def post_caption(conn, request, body):  # noqa: ANN001, ANN202
+        from ..captions.job import set_nightly
+
+        cb = CaptionBody.model_validate(body)
+        acts: list[str] = []
+        if cb.on is not None:
+            set_on(conn, Kind.CAPTION, cb.on)
+            acts.append("caption.on" if cb.on else "caption.off")
+            if not cb.on:
+                set_nightly(conn, False)
+        if cb.nightly is not None:
+            if cb.nightly and not is_on(conn, Kind.CAPTION):
+                return JSONResponse({"error": "captions_off"}, status_code=409)
+            set_nightly(conn, cb.nightly)
+            acts.append("caption.nightly_on" if cb.nightly else "caption.nightly_off")
+        with tx(conn):
+            for a in acts:
+                conn.execute(
+                    "INSERT INTO audit(at, actor, action) VALUES (?, 'api', ?)", (utcnow(), a)
+                )
+        return JSONResponse(view(conn, eff(conn)))
+
     return [
         Route("/api/text", endpoint(get_text), methods=["GET"]),
         Route("/api/text/ocr", endpoint(post_ocr), methods=["POST"]),
+        Route("/api/text/caption", endpoint(post_caption), methods=["POST"]),
     ]
