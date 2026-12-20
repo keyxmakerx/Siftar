@@ -288,7 +288,7 @@
     url_policy: "That address isn't allowed. Use https, or plain http only for an address on your home network (like http://immich-server:2283). Don't put a user name or password in it.",
     url_required: "Enter the server's address.",
     key_required: "Enter the API key. A new address, or a server moved from the settings file, needs its key typed again.",
-    keyring_missing: "Siftar's background worker hasn't started yet, so it can't keep keys safe. Start it, then try again.",
+    keyring_missing: "Siftar's worker isn't ready to keep keys safe yet. Check that it is running and that its keyring folder belongs to user 1000, then try again.",
     check_not_passed: "The connection test didn't pass, so nothing was saved.",
     check_used: "That test was already used. Test again, then save.",
     check_too_old: "That test is more than 15 minutes old. Test again, then save.",
@@ -2310,7 +2310,7 @@
     }
     if (data.keyring !== "ready") {
       out.push(card(null, checkLine("warn", "Waiting for Siftar's worker",
-        "The worker keeps API keys safe, and it hasn't started yet. Start Siftar's worker, then reload this page.")));
+        "The worker keeps API keys safe, and it isn't ready yet. Check that Siftar's worker is running and that its keyring folder belongs to user 1000 (see the install guide), then reload this page.")));
     } else if (data.servers.some((x) => x.key === "needs_new")) {
       out.push(card(null, checkLine("warn", "Some servers need their API key again",
         "Siftar's key folder was replaced, so keys saved before can't be opened. Jobs on those servers wait until you type the key again. Nothing in Immich changed.")));
