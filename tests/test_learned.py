@@ -490,6 +490,21 @@ def test_safety_flag_skips_the_item_entirely(env):
     assert not env.custom() & set(range(10))
 
 
+def test_items_held_for_text_safety_get_no_learned_tag(env):
+    from siftar.tagging.safety import hold
+
+    env.score_model()
+    env.ready()
+    with tx(env.conn):
+        for aid in env.ids[:10]:
+            hold(env.conn, "main", aid, "ocr")
+    env.tag(False)
+    _, res = env.tag(True)
+    assert res.report["assets_safety_skipped"] == 10
+    assert not env.custom() & set(range(10))
+    assert env.custom() & set(range(10, N_EXAMPLES))  # the rest still get it
+
+
 def test_learned_tags_are_never_exempt_from_the_runaway_tag_stop(
     cfg, conn, breaker, clock, tmp_path
 ):

@@ -39,6 +39,9 @@ class Action(enum.StrEnum):
     STACK_CREATE = "stack.create"
     STACK_DELETE = "stack.delete"
     MODEL_SWITCH = "model.switch"  # which version of a model is on (no Immich write)
+    # A Siftar block in the description (target: its kind). before/after are
+    # fingerprints of the block, never its text; None: no block.
+    DESCRIBE = "asset.describe"
     LEARNED_SWITCH = "learned.switch"  # which version of a learned tag is on (no Immich write)
 
 
@@ -54,6 +57,7 @@ _INVERSE: dict[Action, Action] = {
     Action.ASSET_RETIRE: Action.ASSET_RESTORE,  # a moved original comes back from the trash
     Action.STACK_CREATE: Action.STACK_DELETE,
     Action.ALBUM_RENAME: Action.ALBUM_RENAME,
+    Action.DESCRIBE: Action.DESCRIBE,
     Action.ALBUM_MERGE_IN: Action.ALBUM_MERGE_OUT,
     Action.ALBUM_MERGE_OUT: Action.ALBUM_MERGE_IN,
     # Created tags and albums are left in place on undo; emptying them is enough,

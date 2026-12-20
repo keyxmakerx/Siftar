@@ -89,7 +89,9 @@ On the web page, **Your own tags > Teach a new tag**:
   suggests a minor is refused. A learned tag is planned only on items that
   every model carrying child-safety labels has already scored, so the
   filter always runs first, and an item it skips gets nothing. With no such
-  model in use, no learned tag is written at all.
+  model in use, no learned tag is written at all. An item held for safety
+  because of text read in it (see [text.md](text.md)) gets no learned tag
+  either.
 - **What is kept.** The names you typed (like your rules, in Siftar's
   database only, never in logs, reports or audit rows), each version's
   classifier and held-out counts, and the CLIP embeddings of the items it

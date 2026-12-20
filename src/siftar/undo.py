@@ -26,6 +26,8 @@ from .instances import verify
 from .jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
 from .ledger import Action, Change, Entry, entries, inverse, mark_undone, record
 from .rails import KillSwitch, WriteBudget, WriteLimits
+from .safelog import Report
+from .tagging import safety
 
 UNDOABLE = {
     Action.TAG_ADD,
@@ -36,6 +38,7 @@ UNDOABLE = {
     Action.ASSET_UPLOAD,
     Action.ASSET_RETIRE,
     Action.STACK_CREATE,
+    Action.DESCRIBE,
     Action.ALBUM_MERGE_IN,
     Action.ALBUM_MERGE_OUT,
 }
@@ -53,6 +56,15 @@ _FAMILY = {
     Action.STACK_CREATE: "stack",
     Action.ALBUM_MERGE_IN: "album",
     Action.ALBUM_MERGE_OUT: "album",
+    Action.DESCRIBE: "describe",
+}
+
+
+UNDO_KINDS = {
+    JobKind.TAG.value,
+    JobKind.REORGANIZE.value,
+    JobKind.TRANSFER.value,
+    JobKind.OCR.value,
 }
 
 
@@ -123,7 +135,7 @@ def run_undo(
     except KeyError:
         raise CannotUndo() from None
     if (
-        row["kind"] not in (JobKind.TAG.value, JobKind.REORGANIZE.value, JobKind.TRANSFER.value)
+        row["kind"] not in UNDO_KINDS
         or row["mode"] != JobMode.LIVE.value
         or row["instance"] != instance
     ):
@@ -196,6 +208,7 @@ def run_undo(
                 Action.ASSET_TRASH: "copies_trashed",
                 Action.ASSET_RESTORE: "originals_restored",
                 Action.STACK_DELETE: "stacks_taken_apart",
+                Action.DESCRIBE: "blocks_removed",
                 Action.ALBUM_MERGE_IN: "album_adds",
                 Action.ALBUM_MERGE_OUT: "album_removes",
             }[c.action]
@@ -305,9 +318,16 @@ def run_undo(
             is None
         ]
         ready: list[tuple[Entry, Change]] = []
+        kept_off = safety.held(conn, instance, asset_id)
         for e, c in pending:
             if _later_touch(conn, e):
                 rep.add("undo_conflicts")
+            elif kept_off and c.action is Action.TAG_ADD:
+                # Held by the minor-safety filter: Siftar's tags stay off.
+                rep.add("tags_kept_off_for_safety")
+            elif c.action is Action.DESCRIBE and c.before is None:
+                # Siftar removed a block; its text was never kept, so it can't come back.
+                rep.add("blocks_not_restorable")
             else:
                 ready.append((e, c))
         if not ready:
@@ -349,6 +369,9 @@ def run_undo(
                         record(conn, job_id, batch, c)
                         count(c)
                     mark_undone(conn, e.id, job_id)
+                continue
+            if c.action is Action.DESCRIBE:
+                _undo_block(conn, client, e, c, job_id, batch, rep)
                 continue
             with tx(conn):
                 if c.action in (Action.TAG_ADD, Action.TAG_REMOVE):
@@ -408,3 +431,43 @@ def run_undo(
                 mark_undone(conn, e.id, job_id)
 
     return job_id, runner.run(fetch, work)
+
+
+def _undo_block(
+    conn: sqlite3.Connection,
+    client: ImmichClient,
+    e: Entry,
+    c: Change,
+    job_id: int,
+    batch: int,
+    rep: Report,
+) -> None:
+    """Take Siftar's block back off, if it is still exactly as Siftar wrote it."""
+    from .describe import blocks, state
+    from .describe.blocks import Kind
+
+    kind = Kind(e.target or "")
+    key = state.key(conn)
+    asset_id = e.asset_id or ""
+    desc = client.description(asset_id)
+    mine = [f for f in blocks.find(desc, kind) if blocks.mac(key, kind, f.body) == e.after]
+    if not mine:
+        # Changed or removed since: theirs now, left alone.
+        rep.add("undo_conflicts")
+        return
+    with tx(conn):
+        client.set_description(asset_id, blocks.remove(desc, mine[0]))
+        record(conn, job_id, batch, Change(c.instance, asset_id, c.action, c.target, e.after, None))
+        st = state.get(conn, e.instance, asset_id, kind)
+        state.put(
+            conn,
+            e.instance,
+            asset_id,
+            kind,
+            mac=None,
+            model=None,
+            job_id=job_id,
+            released=st.released,
+        )
+        mark_undone(conn, e.id, job_id)
+    rep.add("blocks_removed")

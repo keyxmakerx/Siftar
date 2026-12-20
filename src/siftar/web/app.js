@@ -118,6 +118,7 @@
     score: "Test a model",
     route: "Sort by style",
     model_switch: "Switch model version",
+    ocr: "Read text in pictures",
     learn: "Learn your own tag",
   };
   const kindName = (k) => KINDS[k] || words(k);
@@ -146,6 +147,21 @@
   const reasonName = (r) => REASONS[r] || words(r);
 
   const COUNTS = {
+    assets_read: "Pictures read",
+    assets_with_text: "Pictures with text",
+    lines_read: "Lines of text read",
+    blocks_added: "Text blocks added",
+    blocks_replaced: "Text blocks updated",
+    blocks_removed: "Text blocks taken out",
+    blocks_changed_by_you: "Text you changed, left alone",
+    blocks_removed_by_you: "Text you removed, left alone",
+    blocks_not_restorable: "Removed text that can't come back",
+    assets_left_to_you: "Pictures left to you",
+    assets_changed_while_reading: "Descriptions changed while reading, skipped",
+    tags_kept_off_for_safety: "Tags kept off by the child-safety filter",
+    length_short: "Short texts",
+    length_medium: "Medium texts",
+    length_long: "Long texts",
     assets_changed: "Items to change",
     assets_unchanged: "Items unchanged",
     assets_ok: "Items done",
@@ -280,6 +296,8 @@
     invalid: "Some of the choices aren't valid.",
     model_required: "Pick a model to test.",
     ml_url_missing: "This server has no machine-learning address set, so Siftar can't sort by style. Add it in Settings > Immich servers.",
+    ocr_off: "Reading text in pictures is switched off. Switch it on in Models > Text in pictures first.",
+    ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     not_in_catalogue: "That model isn't in Siftar's catalogue.",
     ml_url_policy: "That machine-learning address isn't allowed. Plain http works only on private addresses; anything else needs https.",
     mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
@@ -1714,6 +1732,7 @@
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename)
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
+          : j.kind === "ocr" ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
           : !(c.tags_added || c.tags_removed);
       const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
         : tripped ? "A safety check stopped this dry run."
@@ -1792,6 +1811,10 @@
     } else if (j.kind === "transfer") {
       if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
       else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+    } else if (j.kind === "ocr") {
+      out.push(h("div.g4", stat("Pictures read", c.assets_read), stat("With text", c.assets_with_text),
+        stat(j.mode === "live" ? "Text added" : "Text to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
+        stat("Left as you had them", (c.blocks_changed_by_you || 0) + (c.blocks_removed_by_you || 0) + (c.assets_left_to_you || 0))));
     } else if (j.kind === "reorganize") {
       out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds),
         j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash)
@@ -1820,6 +1843,7 @@
     if (albums) parts.push(`reverses ${num(albums)} album changes`);
     if (c.fields_set) parts.push(`puts back ${num(c.fields_set)} details`);
     if (c.stacks_taken_apart) parts.push(`takes apart ${num(c.stacks_taken_apart)} stacks it made`);
+    if (c.blocks_removed) parts.push(`takes its text back out of ${items(c.blocks_removed)}`);
     if (c.albums_renamed) parts.push(`gives ${num(c.albums_renamed)} ${c.albums_renamed === 1 ? "album its old name" : "albums their old names"} back`);
     if (c.albums_let_go) parts.push(`hands ${num(c.albums_let_go)} ${c.albums_let_go === 1 ? "album" : "albums"} back to you`);
     if (!parts.length) return "changes nothing";
@@ -1844,6 +1868,10 @@
       }
       return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
     }
+    if (j.kind === "ocr") {
+      const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);
+      return `This dry run read ${num(c.assets_read)} pictures as a sample. If you write this, Siftar reads every picture it is set to read on ${j.instance} and puts the text it finds at the end of each one's description, in a block marked "Siftar: text in picture". In this sample that is ${items(n)}. What you wrote in a description is never changed, and nothing of the text is kept by Siftar.`;
+    }
     if (j.kind === "reorganize") {
       const bin = j.trash ? ` ${items(c.to_trash)} ${c.to_trash === 1 ? "goes" : "go"} to the trash${c.trash_skipped_favorite ? `, and ${c.trash_skipped_favorite === 1 ? "1 favourite stays where it is" : `${num(c.trash_skipped_favorite)} favourites stay where they are`}` : ""}.` : "";
       const stacks = c.stacks_to_make ? ` It also makes ${num(c.stacks_to_make)} ${c.stacks_to_make === 1 ? "stack" : "stacks"} from ${items(c.items_to_stack)}${c.dup_stacks_to_make ? `, ${num(c.dup_stacks_to_make)} of them from duplicates Immich found` : " taken close together"}.` : "";
@@ -1862,6 +1890,14 @@
           : `Stops if one tag would go on more than ${Math.round(x.threshold * 100)}% of items.`);
       case "safety_filter":
         return checkLine("ok", "Child-safety filter", `Always on. ${num(x.value)} items dropped.`);
+      case "same_text":
+        return checkLine(x.state, "Runaway-text check", x.state === "tripped"
+          ? `The same text would go on more than ${Math.round(x.threshold * 100)}% of pictures, so this stopped.`
+          : `Stops if the same text would go on more than ${Math.round(x.threshold * 100)}% of pictures.`);
+      case "your_text_kept":
+        return checkLine("ok", "Your descriptions kept", `Siftar only adds its own marked block. ${num(x.value)} descriptions where you changed Siftar's text are left alone.`);
+      case "sample":
+        return checkLine("ok", "A sample", `A dry run reads ${num(x.value)} pictures, not all of them, because reading takes real work. Writing reads them all.`);
       case "own_tags_only":
         return checkLine("ok", "Only Siftar's own tags", "Tags and albums you made yourself are never changed.");
       case "failed_items":
@@ -3014,6 +3050,50 @@
     return card("Styles", ...parts);
   }
 
+  function textCard(t, ms) {
+    const slot = h("div");
+    const ready = !!t.version;
+    const known = (t.servers || []).filter((x) => x.immich_ocr === true).map((x) => x.name);
+    const sw = switchBox("ocr-on", t.on, "Read text in pictures", async (on) => {
+      slot.replaceChildren();
+      try {
+        await api("text/ocr", { on });
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    }, !ready && !t.on);
+    const parts = [h("div.counts.n",
+      h("span", "Pictures with Siftar text", nb(t.blocks || 0)),
+      h("span", "Left as you changed them", nb(t.released || 0)),
+      h("span", "Stopped by the child-safety filter", nb(t.safety_held || 0))),
+      h("div.end", sw)];
+    if (!ready) {
+      const has = ms.some((m) => m.name === t.model);
+      parts.push(h("p.note", has
+        ? `The text reader (${t.model}) isn't switched on yet. Switch it on in the list below once its self-test has passed.`
+        : `Add the "Text reader" from the catalogue above first. It is small (about 10 MB) and runs on the CPU.`));
+    } else if (t.on) {
+      const b = btn("Dry run", { kind: "o", icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const j = await api("jobs", { kind: "ocr", instance: instanceId() });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      parts.push(h("div.end", b));
+    }
+    parts.push(slot);
+    parts.push(h("p.note", t.all_images
+      ? "Every picture is read."
+      : "Only pictures sorted into the Text style are read (screenshots, signs, posters). Sort by style first."));
+    if (known.length) {
+      parts.push(h("p.note", `Immich itself can already search text in pictures on ${known.join(", ")}. Siftar's text is extra: it shows in each picture's description and goes with it to another server.`));
+    } else {
+      parts.push(h("p.note", "Newer Immich versions can search text in pictures themselves. Siftar checks each server the first time it reads, and says so here."));
+    }
+    parts.push(h("p.note", "Siftar adds a block marked \"Siftar: text in picture\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. Text that names a child stops the whole picture: it gets no text and no Siftar tags. Siftar never keeps the text, and this page never shows it: counts only."));
+    return card("Text in pictures", ...parts);
+  }
+
   SCREENS.models = async () => {
     const res = await api("models");
     const ms = res.models;
@@ -3069,6 +3149,11 @@
 
     if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue));
     if (res.routing) out.push(stylesCard(res.routing));
+    try {
+      out.push(textCard((await api("text")).ocr, ms));
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+    }
     if (!ms.length) {
       out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
     } else {

@@ -41,6 +41,7 @@ from . import (
     model_routes,
     notify_routes,
     server_routes,
+    text_routes,
     views,
 )
 
@@ -52,7 +53,7 @@ class _Body(BaseModel):
 
 
 class NewJob(_Body):
-    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer"]
+    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer", "ocr"]
     instance: str  # for a transfer, the target
     model: str | None = None
     # transfers only
@@ -265,6 +266,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "score": JobKind.SCORE,
             "route": JobKind.ROUTE,
             "transfer": JobKind.TRANSFER,
+            "ocr": JobKind.OCR,
         }[nj.kind]
         params: dict[str, str | int] = {}
         version = None
@@ -305,6 +307,20 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             if not cfg.tagging.mapping.exists():
                 return _err("mapping_missing", 422)
             version = tag_rules_version(conn, cfg.tagging.mapping, nj.instance)
+        if kind is JobKind.OCR:
+            from ..describe.blocks import Kind
+            from ..describe.job import is_on
+            from ..models.store import ModelError
+            from ..ocr.job import settings
+            from ..ocr.job import version as ocr_version
+
+            if not is_on(conn, Kind.OCR):
+                return _err("ocr_off", 409)
+            try:
+                version = ocr_version(conn, eff)
+                params["model"] = settings(conn, eff)[0]
+            except ModelError:
+                return _err("ocr_model_missing", 422)
         if kind is JobKind.REORGANIZE:
             from ..rules.job import rules_version
 
@@ -359,11 +375,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         if r["kind"] == JobKind.LEARN.value and r["mode"] == JobMode.LIVE.value:
             # Switching a learned tag's version back: database only, like a model switch.
             return learned_routes.undo(conn, int(r["id"]), live=ub.live)
-        if r["kind"] not in (
-            JobKind.TAG.value,
-            JobKind.REORGANIZE.value,
-            JobKind.TRANSFER.value,
-        ) or (r["mode"] != JobMode.LIVE.value):
+        from ..undo import UNDO_KINDS
+
+        if r["kind"] not in UNDO_KINDS or (r["mode"] != JobMode.LIVE.value):
             return _err("cannot_undo", 409)
         jid = create_job(
             conn,
@@ -476,6 +490,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *server_routes.routes(cfg, endpoint),
         *account_routes.routes(cfg, endpoint),
         *autotag_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *text_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]

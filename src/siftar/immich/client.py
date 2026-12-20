@@ -7,7 +7,10 @@ so they never exist in Siftar's objects, logs or database.
 Every call goes through the instance's circuit breaker. Errors are raised as
 Siftar faults with a class and a code, never with a response body.
 
-One exception to dropping file names: a transfer must give the copy the same
+Two narrow exceptions. Siftar's text blocks (see ``siftar.describe``) need
+the asset's description: ``description`` and ``set_description`` read and
+write it, and their callers keep it in memory only, never logged or stored.
+And a transfer needs a file name: a transfer must give the copy the same
 name, or Immich can't tell its type. ``SourceFile.name`` carries it from the
 source's answer straight into the upload. It is hidden from ``repr``, never
 written to the database and never logged.
@@ -99,6 +102,19 @@ class _AssetState(AssetRef):
     isFavorite: bool = False  # noqa: N815
     visibility: str = "timeline"
     exifInfo: _Exif | None = None  # noqa: N815 - only the rating is read
+
+
+class _ExifDescription(_Lenient):
+    description: str | None = None
+
+
+class _AssetDescription(_Lenient):
+    id: str
+    exifInfo: _ExifDescription | None = None  # noqa: N815
+
+
+class _Features(_Lenient):
+    ocr: bool = False  # Immich's own text recognition (newer servers)
 
 
 class _ExifSize(_Exif):
@@ -425,6 +441,28 @@ class ImmichClient:
             raise ValueError("unsupported field")
         body = {"ids": [_uuid(asset_id)], **fields}
         self._request("PUT", "/assets", asset_scoped=True, json=body)
+
+    def description(self, asset_id: str) -> str:
+        """The asset's description. Library content: keep it in memory only."""
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        a = self._parse(_AssetDescription, body, asset_scoped=True)
+        if a.id != asset_id:
+            raise AssetFault(ErrorCode.BAD_RESPONSE)
+        d = a.exifInfo.description if a.exifInfo is not None else None
+        return d or ""
+
+    def set_description(self, asset_id: str, text: str) -> None:
+        """Replace the asset's description (see siftar.describe for the rules)."""
+        if not isinstance(text, str) or len(text) > 64_000:
+            raise ValueError("bad description")
+        self._request(
+            "PUT", f"/assets/{_uuid(asset_id)}", asset_scoped=True, json={"description": text}
+        )
+
+    def server_ocr(self) -> bool:
+        """True if the server says its own text recognition is on."""
+        body = self._request("GET", "/server/features", asset_scoped=False)
+        return bool(self._parse(_Features, body, asset_scoped=False).ocr)
 
     def album_ids(self, asset_id: str | None = None) -> set[str]:
         """Ids of all albums (or of those holding ``asset_id``). Names are never read."""

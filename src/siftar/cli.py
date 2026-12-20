@@ -303,6 +303,12 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         from .scoring.selftest import run_self_test
 
         m = store.get_manifest(name, version)
+        if m.task.value == "ocr":
+            from .ocr.selftest import run_ocr_self_test
+
+            res = run_ocr_self_test(conn, store, m)
+            _out({"tested": m.key, **res})
+            return 0 if res["passed"] else 2
         try:
             sc = Scorer(
                 store, m, backend=pick_backend(conn, cfg, name), threads=cfg.accel.cpu_threads
@@ -465,6 +471,44 @@ def cmd_autotag(cfg: Config, args: argparse.Namespace) -> int:
             )
     _out(autotag.view(conn, cfg, args.instance))
     return 0
+
+
+def cmd_ocr(cfg: Config, args: argparse.Namespace) -> int:
+    from .describe import state as dstate
+    from .describe.blocks import Kind
+    from .describe.job import DryRunRequired as TextDryRunRequired
+    from .describe.job import SwitchedOff, is_on, set_on
+
+    conn = _open(cfg)
+    verb = args.ocr_command
+    if verb in ("on", "off", "status"):
+        if verb != "status":
+            set_on(conn, Kind.OCR, verb == "on")
+            with tx(conn):
+                conn.execute(
+                    "INSERT INTO audit(at, actor, action) VALUES (?, 'cli', ?)",
+                    (utcnow(), f"ocr.{verb}"),
+                )
+        _out({"on": is_on(conn, Kind.OCR), **dstate.counts(conn, None, Kind.OCR)})
+        return 0
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        if verb == "undo":
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+            return _job_out(job_id, result)
+        from .ocr.job import run_ocr_job
+
+        try:
+            job_id, result = run_ocr_job(
+                conn, cfg, inst.name, client, live=verb == "apply", job_id=args.resume
+            )
+        except SwitchedOff:
+            _out({"error": "switched_off"})
+            return 2
+        except TextDryRunRequired:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
 
 
 def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
@@ -702,6 +746,20 @@ def build_parser() -> argparse.ArgumentParser:
         ("off", "switch off; items found so far wait"),
     ):
         atsub.add_parser(verb, help=text).add_argument("instance")
+    sx = sub.add_parser("ocr", help="read text in pictures into descriptions (off by default)")
+    osub = sx.add_subparsers(dest="ocr_command", required=True)
+    osub.add_parser("status", help="switched on or not, and how many pictures have Siftar text")
+    osub.add_parser("on", help="switch reading text on")
+    osub.add_parser("off", help="switch reading text off")
+    op = osub.add_parser("plan", help="dry run: read a sample and count what would change")
+    oa = osub.add_parser("apply", help="write the text (needs a recent dry run)")
+    for x in (op, oa):
+        x.add_argument("--instance", required=True)
+        x.add_argument("--resume", type=int, default=None, help="job id to resume")
+    ou = osub.add_parser("undo", help="take a text job's blocks back off (dry run unless --live)")
+    ou.add_argument("job", type=int)
+    ou.add_argument("--instance", required=True)
+    ou.add_argument("--live", action="store_true")
     sw = sub.add_parser("worker", help="run jobs queued by the web page")
     sw.add_argument("--once", action="store_true", help="run one pending job, then exit")
     sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
@@ -753,6 +811,7 @@ _COMMANDS = {
     "api": cmd_api,
     "worker": cmd_worker,
     "autotag": cmd_autotag,
+    "ocr": cmd_ocr,
 }
 
 

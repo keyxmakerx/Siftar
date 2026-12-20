@@ -49,7 +49,7 @@ from ..rails import (
 from ..safelog import Report
 from . import registry, scores
 from .plan import Plan, family_of, plan_tags
-from .safety import indicates_minor
+from .safety import held, indicates_minor
 from .vocab import LabelRule, Mapping, load_mapping
 from .writer import TagWriter
 
@@ -204,8 +204,10 @@ class _Planner:
         self.mapping = mapping
 
     def plan(self, asset_id: str) -> Plan:
+        if held(self.conn, self.instance, asset_id):
+            return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        held = 0
+        n_held = 0
         if self.learned:
             from ..learned import is_learned
 
@@ -215,10 +217,10 @@ class _Planner:
             if not self.safety or not own or not self.safety <= own:
                 # Not yet seen by the models that carry the child-safety labels:
                 # no learned tag until they have, so the filter always runs first.
-                held = sum(1 for o in outs if is_learned(o.model))
+                n_held = sum(1 for o in outs if is_learned(o.model))
                 outs = [o for o in outs if not is_learned(o.model)]
         p = plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
-        return replace(p, learned_held=held) if held else p
+        return replace(p, learned_held=n_held) if n_held else p
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []

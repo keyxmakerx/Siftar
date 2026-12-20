@@ -98,6 +98,17 @@ max_bytes = 419430400                   # 400 MB; bigger videos are skipped and 
 max_duration_s = 14400
 # tmp_dir = "/tmp"                      # where a video waits while frames are read
 
+[ocr]
+# Read text in pictures into a Siftar block of each description. Switch it on
+# on the web page (Models > Text in pictures) or with `siftar ocr on`; off by
+# default. Siftar never keeps the text.
+model = "paddle-ocr-en"                 # from the catalogue
+styles = ["text"]                       # only pictures sorted into these styles
+all_images = false                      # true: read every picture
+dry_run_sample = 300                    # a dry run reads this many pictures
+dry_run_max_age_h = 72
+max_chars = 2000                        # per picture
+
 [rules]
 file = "/etc/siftar/rules/rules.toml"   # your own rules (see rules.example.toml)
 allow_trash = false                     # let rules send items to Immich's trash
