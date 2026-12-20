@@ -40,3 +40,10 @@ title = "Speech listener"
 summary = "Writes down what is said in videos (many languages) into a Siftar block of the description."
 license = "MIT"
 upstream = "OpenAI Whisper base, ggml conversion by ggerganov/whisper.cpp"
+
+[[models]]
+name = "nudenet-320n"
+title = "Body region detector"
+summary = "Finds and counts body regions in pictures, for adult libraries. Its tags need a model with the child-safety labels switched on as well."
+license = "AGPL-3.0"
+upstream = "NudeNet 320n (YOLOv8), ONNX by deepghs"

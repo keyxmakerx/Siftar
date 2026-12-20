@@ -321,6 +321,7 @@ def test_labels_from_a_hugging_face_config(tmp_path):
 def test_catalogue_manifests_are_pinned_and_safe():
     entries = catalogue.entries()
     assert {e.name for e in entries} == {
+        "nudenet-320n",
         "paddle-ocr-en",
         "smolvlm2-2b",
         "vit-photo-tagger",
@@ -346,7 +347,7 @@ def test_catalogue_manifests_are_pinned_and_safe():
 def test_example_mapping_only_uses_catalogue_or_example_models():
     raw = tomllib.loads((ROOT / "config/mapping.example.toml").read_text())
     names = {r["model"] for r in raw.get("labels", [])}
-    assert names <= {"example-tagger", "vit-photo-tagger", "wd-vit-tagger"}
+    assert names <= {"example-tagger", "example-detector", "vit-photo-tagger", "wd-vit-tagger"}
     assert not any(indicates_minor(r["label"]) for r in raw["labels"])
 
 
@@ -386,6 +387,7 @@ def test_add_from_catalogue_goes_through_the_fetcher(tmp_path, monkeypatch):
     assert store.manifest_path("wd-vit-tagger", "3.0.0").exists()
     states = {e["name"]: e["state"] for e in catalogue.overview(None, store.root)}
     assert states == {
+        "nudenet-320n": "not_added",
         "paddle-ocr-en": "not_added",
         "smolvlm2-2b": "not_added",
         "vit-photo-tagger": "not_added",
@@ -416,7 +418,7 @@ def test_cli_catalogue_list_and_add(cfg, tmp_path, capsys):
     )
     assert cli.main(["--config", str(conf), "models", "catalogue"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert [r["added"] for r in out["catalogue"]] == [False] * 5
+    assert [r["added"] for r in out["catalogue"]] == [False] * 6
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "vit-photo-tagger"]) == 0
     assert json.loads(capsys.readouterr().out)["added"] == "vit-photo-tagger@1.0.0"
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "nope"]) == 2
@@ -437,7 +439,7 @@ def http(cfg, conn, tmp_path):
 def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
     c, root = http
     body = c.get("/api/models", headers=AUTH).json()
-    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 5
+    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 6
     assert set(body["catalogue"][0]) == {
         "name",
         "version",
@@ -447,8 +449,11 @@ def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
         "upstream",
         "bytes",
         "styles",
+        "needs_safety_model",
         "state",
     }
+    assert [e["needs_safety_model"] for e in body["catalogue"]].count(True) == 1
+    assert body["safety_model"] is False
     r = body["routing"]
     assert r["enabled"] and r["servers"] == [{"name": "main", "ml": False}]
     assert set(r["counts"]) == {

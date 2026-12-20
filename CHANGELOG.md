@@ -7,6 +7,18 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- Detector models (manifest `task = "detect"`): boxes become three scores per
+  class (`<class>`, `<class>:count>=2`, `<class>:large`) and are never stored.
+  Class names can come from the ONNX file's own metadata, checked as untrusted
+  text. Detector tags are held until a model with the child-safety labels has
+  scored the item; with no such model, none are planned. See docs/models.md.
+- Catalogue: `nudenet-320n` (ONNX by deepghs, AGPL-3.0).
+- Agreement: `min_sources` per family and a `[min_sources]` table per tag ask
+  for that many different models to agree before a tag is added (default 1,
+  as before). The dry run counts tags left out and settings no mapping can meet.
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 The third public beta. Siftar can now learn your own tags from examples,

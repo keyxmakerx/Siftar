@@ -21,6 +21,7 @@ Face and are checked against those fingerprints like any other model.
 | `wd-vit-tagger` | Booru-style tags for drawings, illustrations and 3D renders (WD ViT v3) | drawing, 3d | Apache-2.0 | SmilingWolf/wd-vit-tagger-v3 |
 | `paddle-ocr-en` | Reads printed text in pictures into the description, see [text.md](text.md) | text | Apache-2.0 | PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt/paddleocr-onnx |
 | `whisper-base` | Writes down what is said in videos (many languages), overnight, see [speech.md](speech.md) | videos | MIT | OpenAI Whisper base, ggml conversion by the whisper.cpp project |
+| `nudenet-320n` | Finds and counts body regions in pictures, for adult libraries, see [Detectors](#detectors). Its tags need a model with the child-safety labels switched on as well | photo, 3d | AGPL-3.0 (model card: Apache-2.0; the file's metadata: Ultralytics AGPL-3.0 for the YOLOv8 base) | NudeNet 320n, ONNX by deepghs/nudenet_onnx |
 | `smolvlm2-2b` | Writes a short description of each picture, overnight in the captioner service, see [captions.md](captions.md) | all | Apache-2.0 | HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF (Q4_K_M + Q8_0 projector) by ggml-org |
 
 On the web page, **Models > Add from catalogue** asks the fetcher to add and
@@ -199,7 +200,46 @@ activation = "none"                # none, sigmoid or softmax
 name = "name"                      # column (csv) or key (json) with the label
 category = "category"              # optional: column with the label's category
 category_names = { "0" = "general", "4" = "character" }
+# metadata_key = "names"           # ONNX only, no labels file: read the class
+                                   # names from the model file's own metadata
+
+# Detectors (task = "detect", output = "detections") only.
+[detect]
+decode = "yolov8"                  # rows of cx, cy, w, h then one score per class
+conf_min = 0.25                    # boxes below this are ignored
+iou = 0.45                         # overlap at which the weaker box is a duplicate
+max_boxes = 100
+large_share = 0.15                 # share of the picture a box needs for ":large"
 ```
+
+## Detectors
+
+A detector finds boxes in a picture, each with a class and a confidence.
+Siftar never stores, logs or shows a box. Each picture's boxes become three
+scores per class, and the boxes are dropped straight away:
+
+| Label | Score |
+|---|---|
+| `<class>` | the best confidence of any box of that class |
+| `<class>:count>=2` | the second best, so it is high only with two or more boxes |
+| `<class>:large` | the best among boxes covering at least `large_share` of the picture |
+
+These labels go through the same mapping, thresholds, minor-safety check and
+video frame rules as any tagger's labels. The class names come from the
+model's own files, which are pinned by fingerprint. Names read from a model
+file's metadata are checked as untrusted text: at most 1,000 of them, plain
+characters only, no `:` and no duplicates.
+
+**A detector's tags need a model with the child-safety labels.** Siftar
+plans a detector's tags on an item only after every active model with labels
+on the minor-safety list has scored it. With no such model in the mapping,
+no detector tag is planned anywhere (the dry run counts them as
+`detector_held_for_safety`). A detector never counts as that model, even one
+whose own classes are on the list. Switch on the drawing and 3D tagger from
+the catalogue, or another model with those labels, and use it in your mapping.
+
+Only ready ONNX detectors are accepted. A model published only as a `.pt`
+(PyTorch pickle) file is refused, because loading one can run code.
 
 ## Scoring
 

@@ -216,6 +216,28 @@ class LabelsSpec(_Strict):
     category_names: dict[str, Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,32}$")]] = (
         Field(default_factory=dict)
     )
+    # Read the class names from this key of the ONNX file's own metadata
+    # instead of a labels file (YOLO exports keep them under "names"). The
+    # model file is pinned by sha256, so the names are too.
+    metadata_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] | None = None
+
+
+class Decode(enum.StrEnum):
+    YOLOV8 = "yolov8"  # [4 + classes] x anchors: cx, cy, w, h, then one score per class
+
+
+class DetectSpec(_Strict):
+    """How to read a detector's output (task "detect"). See scoring/detect.py.
+
+    Boxes never leave the scorer: they become per-class scores
+    (``class``, ``class:count>=2``, ``class:large``) and are dropped.
+    """
+
+    decode: Decode = Decode.YOLOV8
+    conf_min: float = Field(0.25, gt=0, lt=1)  # boxes below this are ignored
+    iou: float = Field(0.45, gt=0, lt=1)  # overlap at which a weaker box is a duplicate
+    max_boxes: int = Field(100, ge=1, le=1000)
+    large_share: float = Field(0.15, gt=0, le=1)  # share of the picture for ":large"
 
 
 class Manifest(_Strict):
@@ -231,6 +253,7 @@ class Manifest(_Strict):
     min_ram_mb: int | None = Field(None, ge=1)
     input: InputSpec | None = None
     labels: LabelsSpec | None = None
+    detect: DetectSpec | None = None
     # The picture styles this model is for. Empty: every style. Routing may
     # skip a model for other styles, except a model whose labels include any on
     # the minor-safety list: that one runs on every picture (scoring/routing.py).
@@ -265,8 +288,18 @@ class Manifest(_Strict):
             if len(projectors) != 1:
                 raise ManifestError("a captioning model has exactly one vision projector")
         has_labels = any(f.role is FileRole.LABELS for f in self.files)
-        if self.labels is not None and not has_labels:
+        from_meta = self.labels is not None and self.labels.metadata_key is not None
+        if from_meta and (self.format is not Format.ONNX or has_labels):
+            raise ManifestError("names from model metadata are for ONNX models with no labels file")
+        if self.labels is not None and not has_labels and not from_meta:
             raise ManifestError("a labels spec needs a labels file")
+        if self.task is Task.DETECT:
+            if self.format is not Format.ONNX or self.output is not Output.DETECTIONS:
+                raise ManifestError("a detector is ONNX with detections output")
+            if self.input is None or not (has_labels or from_meta):
+                raise ManifestError("a detector needs an input spec and class names")
+        elif self.detect is not None or self.output is Output.DETECTIONS:
+            raise ManifestError("detection settings are for detectors")
         paths = [f.path for f in self.files]
         if len(paths) != len(set(paths)):
             raise ManifestError("duplicate file paths")
@@ -350,7 +383,7 @@ def dump_manifest(m: Manifest) -> str:
             out.append(f"sha256 = {q(f.sha256)}")
         if f.bytes:
             out.append(f"bytes = {q(f.bytes)}")
-    for section, spec in (("input", m.input), ("labels", m.labels)):
+    for section, spec in (("input", m.input), ("labels", m.labels), ("detect", m.detect)):
         if spec is None:
             continue
         out += ["", f"[{section}]"]

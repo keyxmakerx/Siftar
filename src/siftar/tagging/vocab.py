@@ -14,6 +14,11 @@ Two kinds of rule:
 
 The first segment of every tag path is its family. Families can be switched
 off and have their own threshold and per-asset limit.
+
+Agreement: by default one model is enough for a tag. A family's
+``min_sources`` (or a per-tag entry in the ``[min_sources]`` table, which
+wins) asks for that many *different models* to each pass the threshold for
+the same tag path before it is planned. Learned tags count as their own model.
 """
 
 from __future__ import annotations
@@ -29,6 +34,8 @@ _SEG = r"[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}"
 TagPath = Annotated[str, StringConstraints(pattern=rf"^{_SEG}(/{_SEG}){{1,3}}$")]
 Family = Annotated[str, StringConstraints(pattern=rf"^{_SEG}$")]
 ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
+MAX_SOURCES = 16
+Sources = Annotated[int, Field(ge=1, le=MAX_SOURCES)]
 
 
 class _Strict(BaseModel):
@@ -39,6 +46,7 @@ class FamilyConfig(_Strict):
     enabled: bool = True
     threshold: float = Field(0.35, gt=0, le=1)
     max: int = Field(10, ge=1, le=100)
+    min_sources: int = Field(1, ge=1, le=MAX_SOURCES)
 
 
 class LabelRule(_Strict):
@@ -59,6 +67,8 @@ class Mapping(_Strict):
     families: dict[Family, FamilyConfig] = Field(default_factory=dict)
     labels: list[LabelRule] = Field(default_factory=list)
     categories: list[CategoryRule] = Field(default_factory=list)
+    # Per-tag agreement: tag path -> how many different models must agree.
+    min_sources: dict[TagPath, Sources] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _families_known(self) -> Mapping:
@@ -70,6 +80,29 @@ class Mapping(_Strict):
 
     def family(self, name: str) -> FamilyConfig:
         return self.families.get(name, FamilyConfig())
+
+    def sources_needed(self, path: str, family: str) -> int:
+        """How many different models must agree on ``path`` (1 = any one)."""
+        return self.min_sources.get(path, self.family(family).min_sources)
+
+    def unreachable_agreement(self) -> int:
+        """Agreement settings no mapping can meet: more models asked for than map
+        to that tag (per-tag entries) or to that family (family settings). They
+        are not an error; the dry run counts them so the operator can fix them."""
+        by_tag: dict[str, set[str]] = {}
+        by_fam: dict[str, set[str]] = {}
+        for r in self.labels:
+            by_tag.setdefault(r.tag, set()).add(r.model)
+            by_fam.setdefault(r.tag.split("/", 1)[0], set()).add(r.model)
+        for c in self.categories:
+            by_fam.setdefault(c.family, set()).add(c.model)
+        n = sum(1 for t, k in self.min_sources.items() if k > len(by_tag.get(t, set())))
+        n += sum(
+            1
+            for f, cfg in self.families.items()
+            if cfg.min_sources > 1 and cfg.min_sources > len(by_fam.get(f, set()))
+        )
+        return n
 
 
 def load_mapping(path: Path) -> Mapping:

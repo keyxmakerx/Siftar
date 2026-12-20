@@ -187,6 +187,10 @@
     items_unreadable: "Items the picture model couldn't read",
     items_with_score: "Items with a score",
     learned_held_for_safety: "Your own tags held back until the child-safety models have run",
+    detector_held_for_safety: "Detector tags held back until the child-safety models have run",
+    tags_short_of_agreement: "Tags left out (not enough models agreed)",
+    agreement_settings_unreachable: "Agreement settings no mapping can meet (more models asked for than map to the tag)",
+    detectors_need_safety_model: "Detector tags need a model with the child-safety labels switched on",
     learned_unavailable: "Your own tags skipped (picture model not answering)",
     assets_unreadable: "Items the style check couldn't read",
     assets_two_styles: "Items with two styles",
@@ -3029,7 +3033,10 @@
   };
   const mb = (b) => `${Math.max(1, Math.round(Number(b || 0) / 1e6)).toLocaleString()} MB`;
 
-  function catalogueCard(entries) {
+  const SAFETY_NEEDED = ["Needs a model with the child-safety labels",
+    "Siftar adds this detector's tags only to items such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."];
+
+  function catalogueCard(entries, safetyModel) {
     const slot = h("div");
     const rows = entries.map((e) => {
       let right;
@@ -3051,7 +3058,8 @@
         h("div.t",
           h("b", e.title),
           h("span", e.summary),
-          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`)),
+          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
+          e.needs_safety_model && !safetyModel ? checkLine("warn", ...SAFETY_NEEDED) : null),
         ...right.filter(Boolean));
     });
     return card("Add from catalogue",
@@ -3300,7 +3308,7 @@
       out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
     }
 
-    if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue));
+    if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue, res.safety_model));
     if (res.routing) out.push(stylesCard(res.routing));
     try {
       const text = await api("text");

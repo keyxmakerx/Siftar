@@ -335,11 +335,14 @@ def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     from ..models import catalogue
     from ..models.switch import overview
     from ..routing.job import available, counts
+    from .learned_routes import _has_safety_model
 
     return {
         "models": out,
         "updates": overview(conn, cfg),
         "catalogue": catalogue.overview(conn, cfg.models.dir),
+        # Detector tags (and learned tags) need one: see tagging/job.py.
+        "safety_model": _has_safety_model(conn, cfg),
         "routing": {
             "enabled": cfg.routing.enabled,
             "servers": [

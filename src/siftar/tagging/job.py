@@ -47,7 +47,7 @@ from ..rails import (
     shift_ratio,
 )
 from ..safelog import Report
-from . import registry, scores
+from . import registry, safety, scores
 from .plan import Plan, family_of, plan_tags
 from .safety import held, indicates_minor
 from .vocab import LabelRule, Mapping, load_mapping
@@ -109,6 +109,7 @@ def check_mapping(m: Mapping) -> dict[str, int]:
         "label_rules": len(m.labels),
         "category_rules": len(m.categories),
         "rules_never_applied_safety": blocked,
+        "agreement_settings_unreachable": m.unreachable_agreement(),
         "models": len({r.model for r in m.labels} | {c.model for c in m.categories}),
     }
 
@@ -124,20 +125,17 @@ def model_versions(conn: sqlite3.Connection, m: Mapping) -> dict[str, str]:
 
 
 def safety_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
-    """Models whose labels include any on the minor-safety list. A learned tag
-    is planned only on items all of these have scored (see _Planner). A model
-    whose labels can't be read counts as one, to err towards holding back."""
-    from ..scoring.labels import load_labels
+    """Models whose labels include any on the minor-safety list. A learned or
+    detector tag is planned only on items all of these have scored (see
+    _Planner). A model whose labels can't be read counts as one, to err
+    towards holding back."""
+    from ..scoring.labels import model_labels
 
     store = mstore.ModelStore(cfg.models.dir)
     out: set[str] = set()
     for name, ver in versions.items():
         try:
-            m = store.get_manifest(name, ver)
-            lf = m.labels_file()
-            if lf is None:
-                raise KeyError("labels")
-            labels, _ = load_labels(store.final_dir(m) / lf.path, m.labels)
+            labels, _ = model_labels(store, store.get_manifest(name, ver))
         except (KeyError, OSError, ValueError, TypeError, SiftarError):
             out.add(name)
             continue
@@ -146,19 +144,32 @@ def safety_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def detector_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """Models in the mapping that are detectors (manifest task "detect"). Their
+    stored scores are also marked (scores.put), which is what the plan relies
+    on when a manifest can't be read."""
+    from ..models.manifest import Task
+
+    store = mstore.ModelStore(cfg.models.dir)
+    out: set[str] = set()
+    for name, ver in versions.items():
+        try:
+            if store.get_manifest(name, ver).task is Task.DETECT:
+                out.add(name)
+        except (KeyError, OSError, ValueError, TypeError, SiftarError):
+            continue
+    return frozenset(out)
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
-    from ..scoring.labels import load_labels
+    from ..scoring.labels import model_labels
 
     store = mstore.ModelStore(cfg.models.dir)
     out: dict[str, dict[str, str]] = {}
     for name, ver in versions.items():
         try:
-            m = store.get_manifest(name, ver)
-            lf = m.labels_file()
-            if lf is None:
-                continue
-            _, cats = load_labels(store.final_dir(m) / lf.path, m.labels)
+            _, cats = model_labels(store, store.get_manifest(name, ver))
         except (KeyError, OSError, ValueError, SiftarError):
             continue
         out[name] = cats
@@ -196,31 +207,50 @@ class _Planner:
                 families=dict(mapping.families),
                 labels=[*mapping.labels, *rules],
                 categories=list(mapping.categories),
+                min_sources=dict(mapping.min_sources),
             )
             self.all_versions.update({a.model: a.weights_version for a in self.learned})
-            self.safety = safety_models(cfg, versions)
-        else:
-            self.safety = frozenset()
+        # Detectors: their tags are held like learned tags (fail closed).
+        self.detectors = detector_models(cfg, versions)
+        self._cfg = cfg
+        self._sets_read = False
+        self.safety: frozenset[str] = frozenset()
+        if self.learned or self.detectors:
+            self._read_sets()
         self.mapping = mapping
+
+    def _read_sets(self) -> None:
+        if not self._sets_read:
+            self.safety = safety_models(self._cfg, self.versions)
+            self._sets_read = True
 
     def plan(self, asset_id: str) -> Plan:
         if held(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        n_held = 0
-        if self.learned:
+        # The safety check sees every output, gated ones too, before anything else.
+        if any(safety.flagged(o.scores) for o in outs):
+            return Plan(frozenset(), safety_skip=True)
+        n_learned = n_detector = 0
+        gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}
+        if gated_det:
+            self._read_sets()
+        if self.learned or gated_det:
             from ..learned import is_learned
 
             own = {o.model for o in outs if not is_learned(o.model)}
             # Fails closed: no model with child-safety labels at all means no
-            # learned tag anywhere, as does one that hasn't scored this item.
-            if not self.safety or not own or not self.safety <= own:
-                # Not yet seen by the models that carry the child-safety labels:
-                # no learned tag until they have, so the filter always runs first.
-                n_held = sum(1 for o in outs if is_learned(o.model))
-                outs = [o for o in outs if not is_learned(o.model)]
+            # learned or detector tag anywhere, as does one that hasn't scored
+            # this item (a detector's own outputs are checked above). A
+            # detector never counts as that model, even one with safety labels.
+            if not (self.safety - self.detectors - gated_det) or not self.safety <= own:
+                n_learned = sum(1 for o in outs if is_learned(o.model))
+                n_detector = sum(1 for o in outs if o.model in gated_det)
+                outs = [o for o in outs if not is_learned(o.model) and o.model not in gated_det]
         p = plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
-        return replace(p, learned_held=n_held) if n_held else p
+        if n_learned or n_detector:
+            p = replace(p, learned_held=n_learned, detector_held=n_detector)
+        return p
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []
@@ -323,6 +353,12 @@ def run_tag_job(
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories)
+    unreachable = mapping.unreachable_agreement()
+    if unreachable:
+        # A warning, not a stop: those tags are simply never planned.
+        runner.report.add("agreement_settings_unreachable", unreachable)
+    if planner.detectors and not (planner.safety - planner.detectors):
+        runner.report.add("detectors_need_safety_model")
     stop = (scope.stop if scope is not None else None) or SameTagStop(
         cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets
     )
@@ -380,6 +416,8 @@ def run_tag_job(
         runner.report.add("tags_dropped_by_limit", p.dropped_by_limit)
         runner.report.add("tags_blocked_safety", p.blocked)
         runner.report.add("learned_held_for_safety", p.learned_held)
+        runner.report.add("detector_held_for_safety", p.detector_held)
+        runner.report.add("tags_short_of_agreement", p.short_of_agreement)
         stop.observe(t for t in p.tags if family_of(t, parent) not in exempt)
         writer.apply(asset_id, p.tags, batch)
 
