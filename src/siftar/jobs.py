@@ -34,6 +34,7 @@ class JobKind(enum.StrEnum):
     UNDO = "undo"
     SCORE = "score"
     MODEL_SWITCH = "model_switch"  # switch a model's version (database only)
+    ROUTE = "route"  # sort assets into styles with Immich's CLIP (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):

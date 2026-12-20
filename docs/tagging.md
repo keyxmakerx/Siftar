@@ -43,6 +43,43 @@ are yours. Siftar never removes a tag it did not add. To have Siftar add a
 new tag automatically, add a rule to your mapping that links a model label to
 it, then run a dry run and apply.
 
+## Styles: the right models for each picture
+
+With style sorting, each photo or video is first put in a style: **photo**,
+**drawing**, **3d** or **text** (screenshots, documents). A model's manifest
+lists the styles it is made for, and scoring runs a model only on items of
+those styles, so a drawing tagger isn't run on holiday photos.
+
+- **How the style is found.** Siftar asks your Immich server's
+  machine-learning service for the picture's CLIP embedding (the same model
+  Immich uses for smart search) and compares it with a few neutral sentences
+  per style (`routing/prompts.toml`). The top style is kept, plus a second one
+  when it is close (`second_min`). If no style is clear (`min_confidence`), the
+  item is "not clear" and every model runs on it. The embedding is used and
+  dropped; Siftar keeps only the style names.
+- **What it needs.** The machine-learning address on the server (web page:
+  Settings > Immich servers; settings file: `ml_url`), and Siftar's worker
+  able to reach it (put Immich's machine-learning service on the
+  `siftar_internal` network too). It needs no API key and no extra key
+  permissions. Without it, every model runs on every item, as before.
+- **Child safety comes first.** A model whose labels include any on the
+  minor-safety list runs on every item, whatever styles its manifest names.
+  Siftar checks this from the model's own labels file; a manifest can't turn
+  it off. So style sorting never narrows what the child-safety filter sees.
+- **Running it.** **Sort by style** on the Models page, or `siftar route
+  --instance main`. It writes nothing to Immich, so it has nothing to undo.
+  Tag new uploads sorts its own new items before scoring them. Changing the
+  CLIP model or the sentences sorts everything again.
+- **What the page shows.** How many items are in each style. Never which.
+
+```toml
+[routing]
+enabled = true
+clip_model = "ViT-B-32__openai"   # match Immich's smart search model
+second_min = 0.25
+min_confidence = 0.45
+```
+
 ## Dry run first, always
 
 ```

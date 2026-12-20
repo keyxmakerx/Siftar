@@ -29,7 +29,11 @@ def test_nothing_loaded_from_other_sites():
         urls = re.findall(r"https?://[^\s\"')]+", text)
         # The SVG namespace, and the example Immich address shown as placeholder
         # and help text on the servers screen (text, never fetched).
-        allowed = ("http://www.w3.org/2000/svg", "http://immich-server:2283")
+        allowed = (
+            "http://www.w3.org/2000/svg",
+            "http://immich-server:2283",
+            "http://immich-machine-learning:3003",
+        )
         assert all(u in allowed for u in urls), urls
 
 

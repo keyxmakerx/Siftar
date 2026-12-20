@@ -320,4 +320,21 @@ MIGRATIONS: list[str] = [
     );
     ALTER TABLE assets ADD COLUMN checksum TEXT
     """,
+    # 11: style routing (see routing/). One row per sorted asset: its style
+    # names and a confidence bucket, never an embedding or a prompt. "router"
+    # is the fingerprint of the CLIP model and sentences that decided it, so
+    # a change of either counts the asset as not sorted yet. Models remember
+    # the styles their manifest lists, for the web page.
+    """
+    CREATE TABLE asset_styles (
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        asset_id    TEXT NOT NULL,
+        styles      TEXT NOT NULL,                  -- e.g. "photo", "drawing,3d", "unknown"
+        confidence  TEXT NOT NULL,                  -- high, medium, low, error
+        router      TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    );
+    ALTER TABLE models ADD COLUMN styles TEXT
+    """,
 ]

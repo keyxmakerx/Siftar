@@ -73,7 +73,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A dry run's counts, its safety checks, and whether it can be written |
 | `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
-| `GET /api/models` | Models, versions, status, self-test counts, backend in use |
+| `GET /api/models` | Models, versions, status, self-test counts, backend in use, styles each is for (and `every_style`), the starter catalogue with each entry's state, and items per style (counts only) |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
@@ -85,7 +85,8 @@ the API itself, and always start as dry runs.
 
 | Path | What |
 |---|---|
-| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score", "instance": "main", "model": "..."}` | Queue a dry run |
+| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route", "instance": "main", "model": "..."}` | Queue a dry run. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
+| `POST /api/models/catalogue` `{"name": "wd-vit-tagger"}` | Ask the fetcher to add and download a starter model. 404 `not_in_catalogue`, 503 `fetcher_unreachable` |
 | `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
@@ -97,7 +98,7 @@ the API itself, and always start as dry runs.
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
-| `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name` |
+| `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |
 | `POST /api/servers/{name}/remove` `{"confirm_name": "archive"}` | Stop using a server added on the page; refused while jobs use it |
 | `POST /api/servers/changes/{id}/undo` | Put a server back as it was before a change, while it is still as that change left it |
 

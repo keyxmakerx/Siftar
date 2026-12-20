@@ -44,6 +44,12 @@ def load_labels(path: Path, spec: LabelsSpec | None) -> tuple[list[str], dict[st
                 add(row[spec.name], row.get(spec.category) if spec.category else None)
         elif suffix == ".json":
             data = json.loads(text)
+            if isinstance(data, dict) and isinstance(data.get("id2label"), dict):
+                # A Hugging Face config.json: {"id2label": {"0": "name", ...}}.
+                table = data["id2label"]
+                if sorted(int(k) for k in table) != list(range(len(table))):
+                    raise ModelError(ErrorCode.MODEL_OUTPUT)
+                data = [table[str(i)] for i in range(len(table))]
             if not isinstance(data, list):
                 raise ModelError(ErrorCode.MODEL_OUTPUT)
             for item in data:

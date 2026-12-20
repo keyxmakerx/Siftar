@@ -43,7 +43,7 @@ class _Body(BaseModel):
 
 
 class NewJob(_Body):
-    kind: Literal["inventory", "tag", "rules", "score", "transfer"]
+    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer"]
     instance: str  # for a transfer, the target
     model: str | None = None
     # transfers only
@@ -222,7 +222,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         return JSONResponse(views.history(conn, page=_page(request), undone=undone))
 
     def get_models(conn, request, body):  # noqa: ANN001, ANN202
-        return JSONResponse(views.models(conn, cfg))
+        return JSONResponse(views.models(conn, effective(cfg, conn)))
 
     def get_rules(conn, request, body):  # noqa: ANN001, ANN202
         try:
@@ -254,6 +254,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "tag": JobKind.TAG,
             "rules": JobKind.REORGANIZE,
             "score": JobKind.SCORE,
+            "route": JobKind.ROUTE,
             "transfer": JobKind.TRANSFER,
         }[nj.kind]
         params: dict[str, str | int] = {}
@@ -280,6 +281,11 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 ensure_row(conn, spec.source)
         elif nj.source or nj.album or nj.tags or nj.into or nj.mode:
             return _err("invalid", 422)
+        if kind is JobKind.ROUTE:
+            from ..routing.job import available
+
+            if not available(eff, nj.instance):
+                return _err("ml_url_missing", 422)
         if kind is JobKind.SCORE:
             if not nj.model:
                 return _err("model_required", 422)

@@ -20,6 +20,7 @@ name = "main"                           # example value
 url = "http://immich-server:2283"       # example value
 key_file = "main.key"                   # example value: file in secrets_dir
 roles = ["tag"]                         # tag, reorganize, source, target
+# ml_url = "http://immich-machine-learning:3003"  # example value: for sorting by style
 
 # A second instance, to copy albums to (see docs/transfers.md).
 # [[instances]]
@@ -77,6 +78,16 @@ poll_minutes = 5                        # how often Immich is asked what is new
 batch_size = 50                         # items in one live tag batch
 max_items_per_day = 2000                # per server, across all batches
 overlap_minutes = 10                    # each check re-reads this far back
+
+[routing]
+# Sort items by style (photo, drawing, 3d, text) with Immich's own CLIP model,
+# so scoring runs only the models made for each style. Needs ml_url on the
+# server. Models that know any child-safety label always run on everything.
+enabled = true
+clip_model = "ViT-B-32__openai"         # match Immich's smart search model
+second_min = 0.25                       # keep a second style with this much weight
+min_confidence = 0.45                   # below this: "not clear", every model runs
+timeout_s = 30
 
 [video]
 enabled = true

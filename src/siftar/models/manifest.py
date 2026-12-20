@@ -12,6 +12,7 @@ Example::
     format = "onnx"
     license = "apache-2.0"
     output = "multilabel"
+    styles = ["photo"]  # optional: picture styles it is for (photo, drawing, 3d, text)
 
     [source]
     repo = "example-org/example-tagger"
@@ -70,6 +71,15 @@ class Task(enum.StrEnum):
     OCR = "ocr"
     CAPTION = "caption"
     SPEECH = "speech"
+
+
+class Style(enum.StrEnum):
+    """What kind of picture an asset is (see routing/). A model lists the styles it is for."""
+
+    PHOTO = "photo"
+    DRAWING = "drawing"
+    RENDER = "3d"
+    TEXT = "text"
 
 
 class Format(enum.StrEnum):
@@ -185,7 +195,8 @@ class LabelsSpec(_Strict):
     ``category`` name the columns. ``category_names`` turns raw category codes
     into names, for example ``{"0" = "general", "4" = "character"}``.
     ``txt``: one label per line. ``json``: a list of names, or of
-    ``{"name": ..., "category": ...}`` objects.
+    ``{"name": ..., "category": ...}`` objects, or a Hugging Face ``config.json``
+    with an ``id2label`` table.
     """
 
     name: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_]{1,32}$")] = "name"
@@ -208,6 +219,10 @@ class Manifest(_Strict):
     min_ram_mb: int | None = Field(None, ge=1)
     input: InputSpec | None = None
     labels: LabelsSpec | None = None
+    # The picture styles this model is for. Empty: every style. Routing may
+    # skip a model for other styles, except a model whose labels include any on
+    # the minor-safety list: that one runs on every picture (scoring/routing.py).
+    styles: list[Style] = Field(default_factory=list, max_length=len(Style))
 
     @model_validator(mode="after")
     def _check_files(self) -> Manifest:
@@ -225,6 +240,8 @@ class Manifest(_Strict):
         paths = [f.path for f in self.files]
         if len(paths) != len(set(paths)):
             raise ManifestError("duplicate file paths")
+        if len(self.styles) != len(set(self.styles)):
+            raise ManifestError("duplicate styles")
         known = sum(f.bytes or 0 for f in self.files)
         if known > self.max_total_bytes:
             raise ManifestError("files exceed max_total_bytes")
@@ -283,6 +300,8 @@ def dump_manifest(m: Manifest) -> str:
     ]
     if m.min_ram_mb is not None:
         out.append(f"min_ram_mb = {q(m.min_ram_mb)}")
+    if m.styles:
+        out.append(f"styles = {q([s.value for s in m.styles])}")
     out += [
         "",
         "[source]",

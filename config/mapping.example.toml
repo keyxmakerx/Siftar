@@ -68,3 +68,81 @@ tag = "Style/Screenshot"
 model = "example-tagger"
 category = "food"
 family = "Object"
+
+# -- Starter catalogue models (siftar models catalogue) --------------------------
+# A few safe-for-work rules for each, to start from. Add the labels you want;
+# a model's labels file lists them all.
+
+# vit-photo-tagger: ImageNet classes. One class wins per photo, so scores are
+# lower than a multi-label tagger's: use a lower threshold.
+[[labels]]
+model = "vit-photo-tagger"
+label = "seashore, coast, seacoast, sea-coast"
+tag = "Scene/Beach"
+threshold = 0.3
+
+[[labels]]
+model = "vit-photo-tagger"
+label = "alp"
+tag = "Scene/Mountains"
+threshold = 0.3
+
+[[labels]]
+model = "vit-photo-tagger"
+label = "lakeside, lakeshore"
+tag = "Scene/Lake"
+threshold = 0.3
+
+[[labels]]
+model = "vit-photo-tagger"
+label = "golden retriever"
+tag = "Animal/Dog"
+threshold = 0.3
+
+[[labels]]
+model = "vit-photo-tagger"
+label = "tabby, tabby cat"
+tag = "Animal/Cat"
+threshold = 0.3
+
+[[labels]]
+model = "vit-photo-tagger"
+label = "pizza, pizza pie"
+tag = "Object/Food"
+threshold = 0.3
+
+# wd-vit-tagger: booru-style tags for drawings and 3D renders.
+[[labels]]
+model = "wd-vit-tagger"
+label = "outdoors"
+tag = "Scene/Outdoors"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "scenery"
+tag = "Scene/Landscape"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "night"
+tag = "Scene/Night"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "beach"
+tag = "Scene/Beach"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "cat"
+tag = "Animal/Cat"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "dog"
+tag = "Animal/Dog"
+
+[[labels]]
+model = "wd-vit-tagger"
+label = "flower"
+tag = "Object/Flower"

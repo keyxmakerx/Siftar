@@ -42,7 +42,7 @@ from typing import Any
 from . import safelog
 from .config import Config
 from .db import kv_get, kv_set, tx, utcnow
-from .failures import SiftarError, classify
+from .failures import ServiceFault, SiftarError, classify
 from .immich.client import AssetType, ImmichClient
 from .instances import ensure_row, verify
 from .jobs import JobKind, JobMode, JobResult, JobState, create_job
@@ -762,9 +762,20 @@ def run_batch(
         for name in sorted(model_versions(conn, mapping))
     ]
 
+    sorter = _sorter(conn, cfg, instance, client)
+
     def prepare(asset_id: str, report: Report) -> None:
+        nonlocal sorter
+        if sorter is not None and not sorter.sorted_now(asset_id):
+            try:
+                sorter.sort(asset_id, report)
+            except ServiceFault:
+                # The ML service stopped answering: the rest of the batch runs every model.
+                report.add("routing_unavailable")
+                sorter.ml.close()
+                sorter = None
         for s in scorers:
-            if not s.has(asset_id):
+            if s.runs_on(asset_id) and not s.has(asset_id):
                 s.score(asset_id, kinds.get(asset_id), report)
 
     stop = WindowStop(conn, instance, cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets)
@@ -772,19 +783,40 @@ def run_batch(
         # The operator looked and let it go on: the check starts over.
         with tx(conn):
             conn.execute("DELETE FROM autotag_window WHERE instance = ?", (instance,))
-    return run_tag_job(
-        conn,
-        cfg,
-        instance,
-        client,
-        live=True,
-        mapping=mapping,
-        job_id=job_id,
-        force_shift=confirm,
-        scope=Scope(ids, prepare=prepare, stop=stop),
-        sleep=sleep,
-        clock=clock,
-    )
+    try:
+        return run_tag_job(
+            conn,
+            cfg,
+            instance,
+            client,
+            live=True,
+            mapping=mapping,
+            job_id=job_id,
+            force_shift=confirm,
+            scope=Scope(ids, prepare=prepare, stop=stop),
+            sleep=sleep,
+            clock=clock,
+        )
+    finally:
+        if sorter is not None:
+            sorter.ml.close()
+
+
+def _sorter(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichClient) -> Any:
+    """A style sorter for this batch, or None (no ML service set, or it isn't answering).
+
+    Without one every model runs on every item, as before routing existed.
+    """
+    from .routing.job import Sorter, available, ml_client
+
+    if not available(cfg, instance):
+        return None
+    ml = ml_client(cfg, instance)
+    try:
+        return Sorter(conn, cfg, instance, client, ml)
+    except SiftarError:
+        ml.close()
+        return None
 
 
 # -- the page --------------------------------------------------------------------

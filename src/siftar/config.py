@@ -254,6 +254,20 @@ class AutotagConfig(_Strict):
     overlap_minutes: int = Field(10, ge=0, le=24 * 60)
 
 
+class RoutingConfig(_Strict):
+    """Style routing with Immich's CLIP (see routing/). Needs ``ml_url`` on the server."""
+
+    enabled: bool = True
+    # The CLIP model Immich's ML service should use. Match Immich's smart
+    # search model so the service doesn't load a second one.
+    clip_model: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$")] = (
+        "ViT-B-32__openai"
+    )
+    second_min: float = Field(0.25, gt=0, lt=0.5)  # keep a second style with this much weight
+    min_confidence: float = Field(0.45, gt=0, lt=1)  # below this the style is unknown
+    timeout_s: float = Field(30, gt=0, le=300)
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -291,6 +305,7 @@ class Config(_Strict):
     accel: AccelConfig = Field(default_factory=AccelConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     autotag: AutotagConfig = Field(default_factory=AutotagConfig)
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)

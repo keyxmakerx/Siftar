@@ -1,9 +1,11 @@
 # Example deployment. Siftar joins an internal network that has no route to
 # the internet. Add the same network to your Immich server service so Siftar
-# can reach it:
+# can reach it (and Immich's machine-learning service too, to sort by style):
 #
 #   services:
 #     immich-server:
+#       networks: [default, siftar_internal]
+#     immich-machine-learning:
 #       networks: [default, siftar_internal]
 #   networks:
 #     siftar_internal:
@@ -69,7 +71,7 @@ services:
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
       - ./rules:/etc/siftar/rules           # writable: the Rules page saves here
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
-      - ./models/requests:/models/requests   # "Check for updates" leaves a note here
+      - ./models/requests:/models/requests   # "Check for updates" and "Add from catalogue" leave notes here
       # Only with [mail] set up and an SMTP sign-in (see docs/install.md):
       # - ./secrets/smtp.password:/run/secrets/siftar/smtp.password:ro
     networks: [siftar_web]

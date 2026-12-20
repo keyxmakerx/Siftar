@@ -120,6 +120,17 @@ networks:
 With that, `http://immich-server:2283` works as the address. If Immich runs on
 another machine, use its address instead and leave Immich's file alone.
 
+To let Siftar sort items by style (so each item only goes through the models
+made for it, see [tagging.md](tagging.md#styles-the-right-models-for-each-picture)),
+add the same network to Immich's machine-learning service too, and give
+`http://immich-machine-learning:3003` as the server's machine-learning address
+on the web page:
+
+```yaml
+  immich-machine-learning:
+    networks: [default, siftar_internal]
+```
+
 ## 4. Start it
 
 ```sh
@@ -249,10 +260,21 @@ takes one over: type its key there, then delete the key file and the block.
 
 ## 5. Add a model
 
-Siftar doesn't ship a model. You choose one, describe it in a small manifest
-file, and the fetcher downloads and checks it. The fetcher is the only part of
-Siftar that can reach the internet, and only Hugging Face. See
-[models.md](models.md) for the manifest format.
+The quickest way: on the web page, open **Models > Add from catalogue** and
+press **Add** on a starter model. The fetcher downloads and checks it, the
+worker tests it, and then you press **Switch on** (see
+[models.md](models.md#starter-catalogue)). The same from the command line:
+
+```sh
+docker compose run --rm fetcher models catalogue add vit-photo-tagger
+docker compose run --rm fetcher models fetch vit-photo-tagger@1.0.0
+docker compose run --rm siftar models tend      # records and tests it
+```
+
+You can also bring your own model: describe it in a small manifest file, and
+the fetcher downloads and checks it. The fetcher is the only part of Siftar
+that can reach the internet, and only Hugging Face. See [models.md](models.md)
+for the manifest format.
 
 ```sh
 cp my-tagger.toml models/                                   # your manifest

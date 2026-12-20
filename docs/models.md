@@ -6,6 +6,33 @@ with its SHA-256. Only ONNX and GGUF weights are accepted: pickle-based
 formats (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl` and similar) are refused
 before any download, because loading them can run code.
 
+## Starter catalogue
+
+Siftar ships a few ready-to-use models. Only their manifests are in the
+repository (`src/siftar/models/catalogue_manifests/`), each pinned to one
+commit with a SHA-256 for every file; the files themselves come from Hugging
+Face and are checked against those fingerprints like any other model.
+
+| Name | What it does | For styles | Licence | Upstream |
+|---|---|---|---|---|
+| `vit-photo-tagger` | Everyday things, animals and places in photos (1,000 ImageNet classes) | photo | Apache-2.0 | google/vit-base-patch16-224, ONNX export by Xenova |
+| `wd-vit-tagger` | Booru-style tags for drawings, illustrations and 3D renders (WD ViT v3) | drawing, 3d | Apache-2.0 | SmilingWolf/wd-vit-tagger-v3 |
+
+On the web page, **Models > Add from catalogue** asks the fetcher to add and
+download one. The worker then tests it, and it waits on the Models page until
+you **Switch on**, with a dry run first and **Switch back** to undo, like any
+new model. From the command line:
+
+```sh
+siftar models catalogue                     # what is in it, and what you added
+siftar models catalogue add wd-vit-tagger   # add its manifest (no network)
+siftar models fetch wd-vit-tagger@3.0.0     # fetcher: download and verify
+```
+
+A model's labels only become tags through your own mapping file.
+`config/mapping.example.toml` has a few safe-for-work rules for each
+catalogue model to start from.
+
 ## Adding a model
 
 ```sh
@@ -133,6 +160,7 @@ task = "tag"                       # route, tag, detect, ocr, caption, speech
 format = "onnx"                    # onnx or gguf
 output = "multilabel"              # multilabel, detections, text, embedding
 license = "apache-2.0"
+styles = ["photo"]                 # optional: photo, drawing, 3d, text (see tagging.md)
 
 [source]
 repo = "example-org/example-tagger"
@@ -160,7 +188,8 @@ resize = "pad"                     # pad (keep shape, pad to square), squash or 
 pad = [255, 255, 255]
 activation = "none"                # none, sigmoid or softmax
 
-# How the labels file is read.
+# How the labels file is read. A json labels file may also be a Hugging Face
+# config.json with an "id2label" table.
 [labels]
 name = "name"                      # column (csv) or key (json) with the label
 category = "category"              # optional: column with the label's category
