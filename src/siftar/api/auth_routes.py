@@ -99,8 +99,11 @@ def _signed_in(
     """A new session, always with a new token (never an old one raised)."""
     token = store.new_session(conn, level)
     body: dict[str, Any] = {"signed_in": level == "full", **(extra or {})}
-    if level in ("totp", "enrol"):
-        body["step"] = "totp" if level == "totp" else "choose"
+    if level == "second":
+        body["step"] = "second"
+        body["methods"] = store.second_methods(conn)
+    elif level == "enrol":
+        body["step"] = "choose"
     resp = JSONResponse(body)
     set_session_cookie(resp, request, token, cfg)
     return resp
@@ -143,6 +146,26 @@ def reset_available(cfg: Config) -> bool:
     return cfg.mail.configured and bool(cfg.api.public_url)
 
 
+def _check_passkey(
+    origin: str, challenge: bytes, body: dict[str, Any], conn: Any
+) -> tuple[Any, int]:
+    """Check a passkey's answer. Returns its row and new counter."""
+    row = store.passkey_by_cred(conn, wa.b64url_decode(body.get("id")))
+    if row is None:
+        raise wa.PasskeyRefused("unknown_passkey")
+    count = wa.verify_assertion(
+        challenge=challenge,
+        origin=origin,
+        client_data=wa.b64url_decode(body.get("clientDataJSON")),
+        authenticator_data=wa.b64url_decode(body.get("authenticatorData")),
+        signature=wa.b64url_decode(body.get("signature")),
+        public_key=bytes(row["public_key"]),
+        alg=int(row["alg"]),
+        stored_count=int(row["sign_count"]),
+    )
+    return row, count
+
+
 def routes(
     cfg: Config,
     public: Callable[[Callable[..., Any]], Any],
@@ -161,7 +184,7 @@ def routes(
             store.prune(conn)
         s = current(conn, request)
         o = site_address(cfg, request)
-        steps = {"totp": "totp", "enrol": "choose"}
+        steps = {"second": "second", "enrol": "choose"}
         out: dict[str, Any] = {
             "setup": not store.has_account(conn),
             "signed_in": bool(s and s.level == "full"),
@@ -169,6 +192,8 @@ def routes(
             "passkeys_possible": wa.passkeys_possible(o),
             "reset_available": reset_available(cfg),
         }
+        if out["step"] == "second":
+            out["methods"] = store.second_methods(conn)
         if out["signed_in"] or out["step"] == "choose":
             acct = store.account(conn)
             out["username"] = acct["username"] if acct else None
@@ -204,18 +229,19 @@ def routes(
                 _audit(conn, "auth.login_failed")
             return _err("wrong_sign_in", 401)
         with tx(conn):
-            if store.totp_enabled(conn):
-                return _signed_in(cfg, request, conn, "totp")
+            if store.protection(conn) != "none":
+                # A password alone is never enough: a code or the passkey next.
+                return _signed_in(cfg, request, conn, "second")
+            # No passkey or app yet (setup left half-done): may only add one.
             store.clear_failures(conn)
             _audit(conn, "auth.login")
-            level = "enrol" if store.protection(conn) == "none" else "full"
-            return _signed_in(cfg, request, conn, level)
+            return _signed_in(cfg, request, conn, "enrol")
 
     def post_login_totp(conn, request, body):  # noqa: ANN001, ANN202
         if store.locked_out(conn):
             return _err("too_many_attempts", 429)
         s = current(conn, request)
-        if s is None or s.level != "totp":
+        if s is None or s.level != "second":
             return _err("start_again", 401)
         code = body.get("code")
         with tx(conn):
@@ -236,6 +262,58 @@ def routes(
                 {"recovery_codes_left": store.recovery_codes_left(conn)} if used_recovery else None
             )
             return _signed_in(cfg, request, conn, "full", extra)
+
+    # -- the passkey as the second step, after the password ----------------------
+
+    def post_step_passkey_begin(conn, request, body):  # noqa: ANN001, ANN202
+        s = current(conn, request)
+        if s is None or s.level != "second":
+            return _err("start_again", 401)
+        try:
+            rp_id = wa.rp_id_for(_need_origin(cfg, request))
+        except (AuthRefused, wa.PasskeyRefused) as exc:
+            return _err(exc.code, 400)
+        ids = store.passkey_ids(conn)
+        if not ids:
+            return _err("unknown_passkey", 400)
+        with tx(conn):
+            # Tied to this pending session: no other session can use it.
+            cid, challenge = store.challenge_new(conn, "step", s.id)
+        return JSONResponse(
+            {
+                "challenge_id": cid,
+                "publicKey": {
+                    "challenge": wa.b64url(challenge),
+                    "rpId": rp_id,
+                    "userVerification": "required",
+                    "timeout": 120000,
+                    "allowCredentials": [{"type": "public-key", "id": wa.b64url(c)} for c in ids],
+                },
+            }
+        )
+
+    def post_step_passkey_finish(conn, request, body):  # noqa: ANN001, ANN202
+        s = current(conn, request)
+        if s is None or s.level != "second":
+            return _err("start_again", 401)
+        try:
+            origin = _need_origin(cfg, request)
+            with tx(conn):
+                challenge = store.challenge_take(conn, body.get("challenge_id"), "step", s.id)
+            row, count = _check_passkey(origin, challenge, body, conn)
+        except AuthRefused as exc:
+            return _err(exc.code, 400)
+        except wa.PasskeyRefused as exc:
+            store.record_failure(conn)
+            with tx(conn):
+                _audit(conn, "auth.login_failed")
+            return _err(exc.code, 401)
+        with tx(conn):
+            store.passkey_used(conn, int(row["id"]), count)
+            store.end_session(conn, s.id)
+            store.clear_failures(conn)
+            _audit(conn, "auth.login")
+            return _signed_in(cfg, request, conn, "full")
 
     # Passkey sign-in still works during a lockout: a passkey can't be
     # guessed, so a password guesser can't keep the owner out.
@@ -265,20 +343,7 @@ def routes(
             origin = _need_origin(cfg, request)
             with tx(conn):
                 challenge = store.challenge_take(conn, body.get("challenge_id"), "login")
-            cred_id = wa.b64url_decode(body.get("id"))
-            row = store.passkey_by_cred(conn, cred_id)
-            if row is None:
-                raise wa.PasskeyRefused("unknown_passkey")
-            count = wa.verify_assertion(
-                challenge=challenge,
-                origin=origin,
-                client_data=wa.b64url_decode(body.get("clientDataJSON")),
-                authenticator_data=wa.b64url_decode(body.get("authenticatorData")),
-                signature=wa.b64url_decode(body.get("signature")),
-                public_key=bytes(row["public_key"]),
-                alg=int(row["alg"]),
-                stored_count=int(row["sign_count"]),
-            )
+            row, count = _check_passkey(origin, challenge, body, conn)
         except AuthRefused as exc:
             return _err(exc.code, 400)
         except wa.PasskeyRefused as exc:
@@ -512,6 +577,14 @@ def routes(
         Route("/api/auth/setup", public(ns(post_setup)), methods=["POST"]),
         Route("/api/auth/login", public(ns(post_login)), methods=["POST"]),
         Route("/api/auth/login/totp", public(ns(post_login_totp)), methods=["POST"]),
+        Route(
+            "/api/auth/login/passkey/begin", public(ns(post_step_passkey_begin)), methods=["POST"]
+        ),
+        Route(
+            "/api/auth/login/passkey/finish",
+            public(ns(post_step_passkey_finish)),
+            methods=["POST"],
+        ),
         Route(
             "/api/auth/passkey/login/begin", public(ns(post_passkey_login_begin)), methods=["POST"]
         ),

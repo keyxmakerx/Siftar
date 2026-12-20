@@ -11,7 +11,7 @@ import re
 
 import pytest
 from starlette.testclient import TestClient
-from test_auth import PW, SoftKey, _passkey_login
+from test_auth import PW, SoftKey, _passkey_login, _step_passkey
 
 from siftar.api.app import create_app
 from siftar.auth import mail, store
@@ -166,10 +166,12 @@ def test_reset_flow(site, conn):
     assert (
         http.post("/api/auth/login", json={"username": "owner", "password": PW}).status_code == 401
     )
-    assert (
-        http.post("/api/auth/login", json={"username": "owner", "password": NEWPW}).status_code
-        == 200
-    )
+    r = http.post("/api/auth/login", json={"username": "owner", "password": NEWPW})
+    assert r.json() == {"signed_in": False, "step": "second", "methods": ["passkey"]}
+    # The mailbox alone is not enough: the passkey is still needed.
+    assert http.get("/api/status").status_code == 401
+    assert _step_passkey(http, key, origin=PUBLIC).json() == {"signed_in": True}
+    http.post("/api/auth/logout")
     assert _passkey_login(http, key, origin=PUBLIC).json() == {"signed_in": True}
 
 
@@ -188,7 +190,7 @@ def test_reset_keeps_two_factor_and_signs_everyone_out(site, conn):
     assert other.get("/api/status").status_code == 401
     assert conn.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 0
     r = http.post("/api/auth/login", json={"username": "owner", "password": NEWPW})
-    assert r.json() == {"signed_in": False, "step": "totp"}
+    assert r.json() == {"signed_in": False, "step": "second", "methods": ["app", "passkey"]}
 
 
 def test_same_answer_for_unknown_address(site, conn):

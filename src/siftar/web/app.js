@@ -685,7 +685,7 @@
     if (st.setup) showSetup();
     else if (st.step === "choose" || (st.signed_in && st.protection === "none")) showChoice();
     else if (st.signed_in) await enter();
-    else if (st.step === "totp") showCode();
+    else if (st.step === "second") showSecond(st.methods || []);
     else showLogin(false);
   }
 
@@ -758,7 +758,7 @@
       h("p.say", "Besides your password, Siftar will ask for one more thing each time you sign in. Pick one, or both."),
       pw ? pw.row : null,
       h("div.stack",
-        option("Passkey", "Your fingerprint, face, phone or security key.", ["passkey"], ["key"], noPasskey),
+        option("Passkey", "Your fingerprint, face, phone or security key. If you lose it, someone with access to the server has to reset sign-in.", ["passkey"], ["key"], noPasskey),
         option("Authenticator app", "A 6-digit code from an app on your phone.", ["app"], ["phone"], false),
         option("Both", "Either one works when you sign in.", ["passkey", "app"], ["key", "phone"], noPasskey)),
       noPasskey
@@ -926,7 +926,7 @@
       expired ? h("div.error", { role: "alert" }, icon("alert"), "You were signed out. Sign in again.") : null,
       authForm("Sign in", [user.row, pw.row], async () => {
         const r = await api("auth/login", { username: user.el.value, password: pw.el.value });
-        if (r.step === "totp") showCode();
+        if (r.step === "second") showSecond(r.methods || []);
         else if (r.step === "choose") showChoice();
         else await enter();
       }),
@@ -1007,7 +1007,69 @@
     return h("div.stack", b, slot);
   }
 
-  function showCode() {
+  // After the password: the code or the passkey, whichever the account has
+  // (with "both", either one, and a switch between them).
+  function showSecond(methods, want) {
+    const app = methods.includes("app");
+    const pk = methods.includes("passkey");
+    if (pk && (want === "passkey" || !app)) showPasskeyStep(app ? () => showSecond(methods, "app") : null);
+    else showCode(pk ? () => showSecond(methods, "passkey") : null);
+  }
+
+  function showPasskeyStep(useCode) {
+    const slot = h("div");
+    const go = btn("Use my passkey", {
+      icon: "key",
+      disabled: !AUTH.passkeys,
+      onclick: async () => {
+        go.disabled = true;
+        slot.replaceChildren();
+        try {
+          const begin = await api("auth/login/passkey/begin", {});
+          const pk = begin.publicKey;
+          let cred;
+          try {
+            cred = await navigator.credentials.get({
+              publicKey: {
+                ...pk,
+                challenge: b64u.dec(pk.challenge),
+                allowCredentials: (pk.allowCredentials || []).map((c) => ({ ...c, id: b64u.dec(c.id) })),
+              },
+            });
+          } catch {
+            throw new ApiError("passkey_cancelled", 0);
+          }
+          const r = cred.response;
+          await api("auth/login/passkey/finish", {
+            challenge_id: begin.challenge_id,
+            id: b64u.enc(cred.rawId),
+            clientDataJSON: b64u.enc(r.clientDataJSON),
+            authenticatorData: b64u.enc(r.authenticatorData),
+            signature: b64u.enc(r.signature),
+          });
+          await enter();
+        } catch (err) {
+          if (err instanceof ApiError && err.code === "start_again") {
+            showLogin(false);
+            return;
+          }
+          slot.replaceChildren(errorLine(err));
+        } finally {
+          go.disabled = !AUTH.passkeys;
+        }
+      },
+    });
+    authScreen(
+      h("h1", "Confirm with your passkey"),
+      h("p.say", "Your password was right. Now confirm it's you with your fingerprint, face, phone or security key."),
+      AUTH.passkeys ? null : h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself."),
+      h("div.stack", go, slot),
+      h("div.head",
+        useCode ? btn("Use a code instead", { kind: "g", onclick: useCode }) : null,
+        btn("Back", { kind: "g", onclick: signOut })));
+  }
+
+  function showCode(usePasskey) {
     const code = input("li-code", "Code", {
       type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 11, required: true, spellcheck: "false",
     }, "The 6-digit code from your authenticator app, or one of your recovery codes.");
@@ -1033,7 +1095,9 @@
           await enter();
         }
       }),
-      h("div.head", btn("Back", { kind: "g", onclick: signOut })));
+      h("div.head",
+        usePasskey ? btn("Use a passkey instead", { kind: "g", onclick: usePasskey }) : null,
+        btn("Back", { kind: "g", onclick: signOut })));
   }
 
   // ---------------------------------------------------------------- routing

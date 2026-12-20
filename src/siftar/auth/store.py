@@ -186,7 +186,9 @@ def clear_failures(conn: sqlite3.Connection) -> None:
 @dataclass(frozen=True)
 class Session:
     id: str  # sha256 of the cookie token
-    level: str  # "full", "totp" (code due) or "enrol" (must add a passkey or app)
+    # "full"; "second" (password done, a code or the passkey is due); or
+    # "enrol" (password done, no passkey or app yet: may only add one)
+    level: str
     created_at: _dt.datetime
 
 
@@ -194,7 +196,7 @@ def new_session(conn: sqlite3.Connection, level: str) -> str:
     """Start a session and return its cookie token (kept only as a hash)."""
     token = secrets.token_urlsafe(32)
     now = _now()
-    ttl = {"totp": PENDING_TTL, "enrol": ENROL_TTL}.get(level, SESSION_IDLE)
+    ttl = {"second": PENDING_TTL, "enrol": ENROL_TTL}.get(level, SESSION_IDLE)
     expires = now + ttl
     conn.execute(
         "INSERT INTO auth_sessions(id, level, created_at, last_seen, expires_at)"
@@ -456,6 +458,13 @@ def passkey_rename(conn: sqlite3.Connection, passkey_id: int, name: object) -> b
 
 def passkey_delete(conn: sqlite3.Connection, passkey_id: int) -> bool:
     return conn.execute("DELETE FROM auth_passkeys WHERE id = ?", (passkey_id,)).rowcount == 1
+
+
+def second_methods(conn: sqlite3.Connection) -> list[str]:
+    """What can finish a password sign-in: "app" (a code or recovery code)
+    and/or "passkey"."""
+    p = protection(conn)
+    return {"both": ["app", "passkey"], "app": ["app"], "passkey": ["passkey"]}.get(p, [])
 
 
 def protection(conn: sqlite3.Connection) -> str:
