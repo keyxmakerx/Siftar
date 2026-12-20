@@ -165,6 +165,10 @@ def verify_registration(
         raise PasskeyRefused("bad_authenticator_data")
     if alg not in ALGORITHMS:
         raise PasskeyRefused("unsupported_key")
+    # Known limit: the key is the browser's getPublicKey() answer, not decoded
+    # from the COSE key in the authenticator data. With attestation "none"
+    # nothing vouches for either, and only the signed-in owner, after typing
+    # the password again, can reach this.
     _load_key(public_key, alg)
     return NewPasskey(credential_id, public_key, alg, ad.sign_count)
 
