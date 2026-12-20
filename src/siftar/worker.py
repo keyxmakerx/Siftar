@@ -5,7 +5,8 @@ claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
 since its dry run is not run: it pauses with ``rules_changed``. So does a
 batch of tag new uploads whose model versions changed since it was queued.
-When idle, the worker also tends model updates and tag new uploads.
+When idle, the worker also tends model updates and tag new uploads; between
+jobs it runs learned tags' example checks.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ def run_one(
         if kind in (JobKind.OCR, JobKind.CAPTION) and _describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
-        if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(cfg, kind, row):
+        if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(conn, cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
         if auto:
@@ -148,6 +149,10 @@ def run_one(
                 from .routing.job import run_route_job
 
                 run_route_job(conn, cfg, instance, client, job_id=job_id, **kw)
+            elif kind is JobKind.LEARN:
+                from .learned.job import run_learn_job
+
+                run_learn_job(conn, cfg, instance, client, job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 
@@ -223,12 +228,14 @@ def _moved_from(conn: sqlite3.Connection, job_id: int) -> list[str]:
     return sorted(r["instance"] for r in rows)
 
 
-def _changed(cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
+def _changed(conn: sqlite3.Connection, cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
     if kind is JobKind.TAG:
-        from .tagging.job import mapping_version
+        from .tagging.job import tag_rules_version
 
         path = cfg.tagging.mapping
-        return not path.exists() or mapping_version(path) != row["rules_version"]
+        if not path.exists():
+            return True
+        return tag_rules_version(conn, path, row["instance"]) != row["rules_version"]
     from .rules.job import rules_version
 
     path = cfg.rules.file
@@ -312,6 +319,19 @@ def tend_captions(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(CAPTIONS_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_learned(
+    conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
+) -> None:
+    """Learned tags: find the examples the operator named (the Check button)."""
+    from .learned.job import LEARNED_CHECK_FAILED, run_checks
+    from .server_settings import effective
+
+    try:
+        run_checks(conn, effective(cfg, conn), client_factory)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(LEARNED_CHECK_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
@@ -323,6 +343,7 @@ def loop(
             last_ping = time.monotonic()
             tend_disk(conn, cfg)
         tend_servers(conn, cfg, keyring, ping=due)
+        tend_learned(conn, cfg)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()

@@ -37,6 +37,7 @@ class JobKind(enum.StrEnum):
     ROUTE = "route"  # sort assets into styles with Immich's CLIP (writes nothing to Immich)
     OCR = "ocr"  # read text in pictures into a Siftar block of the description
     CAPTION = "caption"  # describe pictures overnight into a Siftar block
+    LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):

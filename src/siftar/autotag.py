@@ -42,7 +42,7 @@ from typing import Any
 from . import safelog
 from .config import Config
 from .db import kv_get, kv_set, tx, utcnow
-from .failures import ServiceFault, SiftarError, classify
+from .failures import AssetFault, ServiceFault, SiftarError, classify
 from .immich.client import AssetType, ImmichClient
 from .instances import ensure_row, verify
 from .jobs import JobKind, JobMode, JobResult, JobState, create_job
@@ -119,9 +119,10 @@ def _now() -> _dt.datetime:
 # -- the fingerprint -----------------------------------------------------------
 
 
-def fingerprint(conn: sqlite3.Connection, cfg: Config) -> tuple[str, str]:
-    """(mapping version, models version) of what a batch would use now."""
-    from .tagging.job import mapping_version, model_versions, models_version
+def fingerprint(conn: sqlite3.Connection, cfg: Config, instance: str) -> tuple[str, str]:
+    """(rules version, models version) of what a batch would use now. The rules
+    version covers the mapping and the server's learned tags that are on."""
+    from .tagging.job import model_versions, models_version, tag_rules_version
     from .tagging.vocab import load_mapping
 
     path = cfg.tagging.mapping
@@ -132,7 +133,7 @@ def fingerprint(conn: sqlite3.Connection, cfg: Config) -> tuple[str, str]:
     versions = model_versions(conn, mapping)
     if not versions:
         raise CannotSwitchOn(Refused.NO_MODELS)
-    return mapping_version(path), models_version(versions)
+    return tag_rules_version(conn, path, instance), models_version(versions)
 
 
 def passed_dry_run(
@@ -206,7 +207,7 @@ def _stop_and_release(conn: sqlite3.Connection, job_ids: Iterable[int]) -> None:
 
 def switch_on(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]:
     """Switch on (or approve again after a change). Raises CannotSwitchOn."""
-    fp = fingerprint(conn, cfg)
+    fp = fingerprint(conn, cfg, instance)
     dry = passed_dry_run(conn, cfg, instance, fp)
     if dry is None:
         raise CannotSwitchOn(Refused.DRY_RUN_REQUIRED)
@@ -481,7 +482,7 @@ def schedule(conn: sqlite3.Connection, cfg: Config, instance: str) -> int | None
         return None
     _clear_done(conn, instance)
     try:
-        fp = fingerprint(conn, cfg)
+        fp = fingerprint(conn, cfg, instance)
     except CannotSwitchOn:
         _set_waiting(conn, instance, Waiting.MODELS_CHANGED)
         return None
@@ -717,7 +718,7 @@ def is_auto(row: sqlite3.Row) -> bool:
 def batch_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> bool:
     """True if the models changed since this batch was queued."""
     try:
-        fp = fingerprint(conn, cfg)
+        fp = fingerprint(conn, cfg, row["instance"])
     except CannotSwitchOn:
         return True
     params = json.loads(row["params"] or "{}")
@@ -763,9 +764,10 @@ def run_batch(
     ]
 
     sorter = _sorter(conn, cfg, instance, client)
+    learned = _learned(conn, cfg, instance, client)
 
     def prepare(asset_id: str, report: Report) -> None:
-        nonlocal sorter
+        nonlocal sorter, learned
         if sorter is not None and not sorter.sorted_now(asset_id):
             try:
                 sorter.sort(asset_id, report)
@@ -777,6 +779,16 @@ def run_batch(
         for s in scorers:
             if s.runs_on(asset_id) and not s.has(asset_id):
                 s.score(asset_id, kinds.get(asset_id), report)
+        if learned is not None:
+            try:
+                learned.score(asset_id, report)
+            except ServiceFault:
+                # No learned tags for the rest of the batch; "Find new matches" catches up.
+                report.add("learned_unavailable")
+                learned.emb.ml.close()
+                learned = None
+            except (AssetFault, ValueError):
+                report.add("learned_unreadable")
 
     stop = WindowStop(conn, instance, cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets)
     if confirm:
@@ -800,6 +812,22 @@ def run_batch(
     finally:
         if sorter is not None:
             sorter.ml.close()
+        if learned is not None and learned.emb.ml is not None:
+            learned.emb.ml.close()
+
+
+def _learned(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichClient) -> Any:
+    """A scorer for the server's learned tags that are on, or None (none on, or
+    no ML service set). New items get their embeddings from Immich's ML service."""
+    from .learned import embed
+    from .learned.job import LearnedScorer
+    from .learned.store import active
+
+    if not active(conn, instance) or not embed.available(cfg, instance):
+        return None
+    ml = embed.ml_for(cfg, instance)
+    emb = embed.Embeddings(conn, instance, cfg.routing.clip_model, client, ml)
+    return LearnedScorer.for_active(conn, instance, emb)
 
 
 def _sorter(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichClient) -> Any:
@@ -838,7 +866,7 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     refused: str | None = None
     dry_run: int | None = None
     try:
-        fp = fingerprint(conn, cfg)
+        fp = fingerprint(conn, cfg, instance)
         dry = passed_dry_run(conn, cfg, instance, fp)
         if dry is None:
             refused = Refused.DRY_RUN_REQUIRED.value

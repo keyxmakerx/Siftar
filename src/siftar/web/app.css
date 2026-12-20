@@ -91,6 +91,8 @@ td.r,th.r{text-align:right}
 .job p{margin:0;color:var(--muted);font-size:13px}
 .job.one{grid-template-columns:minmax(0,1fr)}
 .job .act{display:flex;gap:8px;grid-row:span 3;flex-wrap:wrap;justify-content:flex-end}
+.job .wide{grid-column:1/-1;display:grid;gap:10px;margin-top:6px}
+.job .wide input[type=range]{width:100%;accent-color:var(--pr)}
 .counts{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
 .counts b{color:var(--ink);font-size:14px;margin-left:4px;font-variant-numeric:tabular-nums}
 .check{display:flex;gap:10px;align-items:flex-start;padding:5px 0}

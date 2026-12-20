@@ -37,6 +37,7 @@ from . import (
     account_routes,
     auth_routes,
     autotag_routes,
+    learned_routes,
     model_routes,
     notify_routes,
     server_routes,
@@ -302,11 +303,11 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 return _err("model_required", 422)
             params["model"] = nj.model
         if kind is JobKind.TAG:
-            from ..tagging.job import mapping_version
+            from ..tagging.job import tag_rules_version
 
             if not cfg.tagging.mapping.exists():
                 return _err("mapping_missing", 422)
-            version = mapping_version(cfg.tagging.mapping)
+            version = tag_rules_version(conn, cfg.tagging.mapping, nj.instance)
         if kind is JobKind.OCR:
             from ..describe.blocks import Kind
             from ..describe.job import is_on
@@ -386,6 +387,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         if r["kind"] == JobKind.MODEL_SWITCH.value:
             # Switching back is instant and database-only; the dry run is the preview.
             return model_routes.undo(conn, cfg, int(r["id"]), live=ub.live)
+        if r["kind"] == JobKind.LEARN.value and r["mode"] == JobMode.LIVE.value:
+            # Switching a learned tag's version back: database only, like a model switch.
+            return learned_routes.undo(conn, int(r["id"]), live=ub.live)
         from ..undo import UNDO_KINDS
 
         if r["kind"] not in UNDO_KINDS or (r["mode"] != JobMode.LIVE.value):
@@ -503,6 +507,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *autotag_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *text_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *notify_routes.routes(cfg, endpoint),
+        *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

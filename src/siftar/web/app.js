@@ -44,6 +44,7 @@
     x: "M18 6L6 18 M6 6l12 12",
     trash: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
     save: "M5 3h11l3 3v15H5z M8 3v5h8 M8 21v-7h8v7",
+    spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z",
     pencil: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   };
 
@@ -119,6 +120,7 @@
     model_switch: "Switch model version",
     ocr: "Read text in pictures",
     caption: "Describe pictures",
+    learn: "Learn your own tag",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -171,6 +173,16 @@
     assets_safety_skipped: "Dropped by child-safety filter",
     assets_scored: "Items scored",
     assets_sorted: "Items sorted by style",
+    examples_used: "Examples learned from",
+    others_used: "Other items compared",
+    examples_not_checked_yet: "Examples the library check hasn't seen yet",
+    embeddings_fetched: "Items read by Immich's picture model",
+    embeddings_reused: "Items already read before",
+    items_scored: "Items scored",
+    items_unreadable: "Items the picture model couldn't read",
+    items_with_score: "Items with a score",
+    learned_held_for_safety: "Your own tags held back until the child-safety models have run",
+    learned_unavailable: "Your own tags skipped (picture model not answering)",
     assets_unreadable: "Items the style check couldn't read",
     assets_two_styles: "Items with two styles",
     assets_skipped_other_style: "Items left out (other style)",
@@ -277,6 +289,7 @@
     "stack.delete": "stacks taken apart",
     "asset.restore": "taken out of the trash",
     "model.switch": "model version switched",
+    "learned.switch": "your own tag switched",
   };
 
   // Errors in fixed words only. Unknown codes get a generic line.
@@ -361,6 +374,21 @@
     mail_failed: "Siftar couldn't send the email. Check the mail settings on the server.",
     protection_needed: "Add a passkey or an authenticator app first.",
     too_many_passkeys: "That's the most passkeys Siftar keeps. Remove one first.",
+    // your own (learned) tags
+    name_invalid: "Use 1 to 64 letters, numbers, spaces or simple punctuation, with no slashes.",
+    name_safety: "Siftar never makes tags about children or young people, so it can't use that name.",
+    source_invalid: "Type the tag or album name exactly as it appears in Immich.",
+    source_safety: "Siftar never learns from tags or albums about children or young people.",
+    source_is_siftar: "That's one of Siftar's own tags. Pick a tag you made yourself.",
+    no_such_version: "That version isn't there.",
+    threshold_step: "Pick one of the steps on the slider.",
+    clip_changed: "Immich's picture model has changed since this version learned. Learn again first.",
+    ml_missing: "This server has no machine-learning address set. Add it in Settings > Immich servers.",
+    learned_same_version: "Nothing to change: that version is already in use.",
+    learned_name_taken: "You already have one of your own tags with that name on this server.",
+    learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
+    learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
+    learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
     // Immich servers (Settings > Immich servers)
     name_taken: "There's already a server with that name. Pick another name.",
     url_policy: "That address isn't allowed. Use https, or plain http only for an address on your home network (like http://immich-server:2283). Don't put a user name or password in it.",
@@ -615,6 +643,7 @@
     "Library",
     ["rules", "Rules", "sliders"],
     ["transfers", "Transfers", "swap"],
+    ["learned", "Your own tags", "spark"],
     "System",
     ["models", "Models", "chip"],
     ["settings", "Settings", "gear"],
@@ -2009,10 +2038,14 @@
         if (isUndone(b)) cell = pill("Undone", "ok");
         else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
         else {
-          const u = btn(b.kind === "model_switch" ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
+          const u = btn(["model_switch", "learn"].includes(b.kind) ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
           u.addEventListener("click", () => act(u, slot, async () => {
             if (b.kind === "model_switch") {
               if (await switchBack(j.id)) render(true);
+              return;
+            }
+            if (b.kind === "learn") {
+              if (await learnedBack(j.id)) render(true);
               return;
             }
             const yes = await confirmDialog({
@@ -2624,6 +2657,242 @@
     return out;
   };
 
+  // -------------------------------------------------------- your own tags
+  //
+  // Tags taught by example. The operator names one of their Immich tags or
+  // albums as examples and the tag Siftar should add. Siftar learns from
+  // Immich's own picture model and shows, as counts, how it did on items it
+  // didn't learn from. A version is switched on here; the tags themselves
+  // are written by an ordinary tag job (dry run first). Counts only.
+
+  const LT = { pick: {} };
+
+  const CHECK_WORDS = {
+    not_found: "Siftar couldn't find that in Immich. Check the spelling (it must match exactly, including capitals).",
+    ambiguous: "More than one album has that name. Rename one in Immich, or use a tag.",
+    too_few: "Siftar needs at least 20 photos as examples.",
+  };
+
+  const pctOf = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "–");
+
+  function learnedNewDialog(data) {
+    return new Promise((resolve) => {
+      const names = Object.keys(data.servers);
+      const inst = h("select.in", { id: "lt-inst" }, ...names.map((n) => h("option", { value: n, selected: n === instanceId() }, n)));
+      const name = h("input.in", { id: "lt-name", type: "text", maxlength: 64, autocomplete: "off", "aria-describedby": "lt-name-note" });
+      const kind = h("select.in", { id: "lt-kind" },
+        h("option", { value: "tag" }, "One of my Immich tags"),
+        h("option", { value: "album" }, "One of my Immich albums"));
+      const source = h("input.in", { id: "lt-src", type: "text", maxlength: 200, autocomplete: "off", spellcheck: "false", "aria-describedby": "lt-src-note" });
+      const srcNote = h("p.note", { id: "lt-src-note" });
+      const srcLabel = h("span", "Tag");
+      const sayKind = () => {
+        srcLabel.textContent = kind.value === "tag" ? "Tag" : "Album";
+        srcNote.textContent = kind.value === "tag"
+          ? "Type the tag exactly as Immich shows it, with its parents, like Hobbies/Kites."
+          : "Type the album's name exactly as Immich shows it.";
+      };
+      kind.addEventListener("change", sayKind);
+      sayKind();
+      const slot = h("div");
+      const d = h("dialog.wide", { "aria-labelledby": "lt-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Check examples", { icon: "search" });
+      go.addEventListener("click", () => act(go, slot, async () => {
+        const r = await api("learned", { instance: inst.value, name: name.value, kind: kind.value, source: source.value });
+        close(r.id);
+      }));
+      add(d, [
+        h("h2", { id: "lt-t" }, "Teach Siftar a tag"),
+        h("p.say", "Pick photos you have already tagged or put in an album. Siftar learns what they have in common and finds others like them."),
+        names.length > 1 ? h("label.f", { for: "lt-inst" }, "Immich server", inst) : null,
+        h("label.f", { for: "lt-name" }, "Name of the new tag", name),
+        h("p.note", { id: "lt-name-note" }, `Siftar adds it as ${data.parent}/${data.family}/<name>. It never changes your own tags or albums.`),
+        h("label.f", { for: "lt-kind" }, "Examples", kind),
+        h("label.f", { for: "lt-src" }, srcLabel, source),
+        srcNote,
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+      name.focus();
+    });
+  }
+
+  function learnedVersion(t, v, slot) {
+    const steps = v.curve.steps;
+    const at = LT.pick[t.id] ?? v.threshold;
+    let i = Math.max(0, steps.findIndex((s) => Math.abs(s.at - at) < 1e-9));
+    const sum = h("div");
+    const others = Math.max(0, t.library_items - v.examples);
+    const paint = () => {
+      const s = steps[i];
+      const ex = s.found + s.missed;
+      const oth = v.others;
+      // The others were a sample: scale its wrong picks to the whole library.
+      const guess = oth ? Math.round((s.wrong / oth) * Math.max(others, oth)) : 0;
+      const right = s.found ? s.found / (s.found + (s.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
+      sum.replaceChildren(
+        h("div.g4",
+          stat("Found", s.found, `of ${num(ex)} held-back examples`),
+          stat("Missed", s.missed, `${pctOf(s.missed, ex)} of them`),
+          stat("Wrongly picked", s.wrong, `of ${num(oth)} other items tested`),
+          h("div.card.stat", h("i", "When it says yes"), h("b", `${Math.round(100 * right)}%`), h("span.note", "it's right about this often, across your library"))),
+        h("p.note", `Tested on items it didn't learn from. At this strictness, about ${num(guess)} of your other ${num(others)} items may get the tag too.`));
+    };
+    const range = h("input", {
+      id: `lt-r-${t.id}`, type: "range", min: 0, max: steps.length - 1, step: 1, value: i,
+      "aria-valuetext": `Strictness ${steps[i].at}`,
+    });
+    const use = btn("Use this strictness", { kind: "o" });
+    const sync = () => { use.disabled = Math.abs(steps[i].at - v.threshold) < 1e-9; };
+    range.addEventListener("input", () => {
+      i = Number(range.value);
+      LT.pick[t.id] = steps[i].at;
+      range.setAttribute("aria-valuetext", `Strictness ${steps[i].at}`);
+      paint(); sync();
+    });
+    use.addEventListener("click", () => act(use, slot, async () => {
+      await api(`learned/${t.id}/threshold`, { at: steps[i].at });
+      delete LT.pick[t.id];
+      render(true);
+    }));
+    paint(); sync();
+    return [
+      sum,
+      v.curve.meets_target ? null : checkLine("warn", "Not very sure yet",
+        "Even at its strictest, it is wrong more than one time in ten. More examples usually help: add photos to the tag or album, then learn again."),
+      h("label.f", { for: range.id }, "Strictness: looser finds more, stricter makes fewer mistakes", range),
+      h("div.end", use),
+    ];
+  }
+
+  function learnedCard(t, data) {
+    const slot = h("div");
+    const on = t.active_version !== null;
+    const job = t.job;
+    const running = job && ["pending", "running"].includes(job.state);
+    const latest = t.versions[t.versions.length - 1];
+    const shown = (on ? t.versions.find((v) => v.version === t.active_version) : latest) || null;
+    const ml = data.servers[t.instance]?.ml;
+    const src = `${t.source.kind === "tag" ? "Tag" : "Album"} “${t.source.name}”`;
+    let state;
+    if (on) state = pill(`On, version ${t.active_version}`, "ok");
+    else if (t.check.state === "failed") state = pill("Examples not found", "err");
+    else if (["pending", "running"].includes(t.check.state)) state = pill("Checking examples");
+    else if (running) state = pill("Learning", "p");
+    else if (latest) state = pill("Learned, off");
+    else state = pill("Not learned yet");
+
+    const lines = [];
+    if (t.check.state === "passed") lines.push(h("p.say", `Examples: ${src}, ${num(t.check.items)} photos.`));
+    else if (t.check.state === "failed") lines.push(checkLine("err", `Examples: ${src}`, CHECK_WORDS[t.check.code] || "Siftar couldn't reach Immich to look. Check again in a moment."));
+    else lines.push(h("p.say", `Examples: ${src}. Siftar is looking for them in Immich…`));
+    if (data.servers[t.instance] && !data.servers[t.instance].safety_model) {
+      lines.push(checkLine("warn", "Needs a model with the child-safety labels",
+        "Siftar adds your own tags only to photos such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."));
+    }
+    if (!ml) lines.push(checkLine("warn", "Needs Immich's machine-learning address", "Add it in Settings > Immich servers, so Siftar can use Immich's picture model."));
+    if (running) {
+      const c = job.counts || {};
+      const read = (c.embeddings_fetched || 0) + (c.embeddings_reused || 0);
+      lines.push(h("p.say", statePill(job.state, job.reason), ` ${num(read)} items read, ${num(c.items_scored || 0)} scored.`));
+    } else if (job && job.state === "failed") {
+      lines.push(checkLine("err", "The last run didn't finish",
+        (job.counts || {}).examples !== undefined ? `Only ${num(job.counts.examples)} examples could be used. Siftar needs at least ${data.min_examples}. Run a library check if you added photos recently.` : "See the Jobs page for what happened."));
+    }
+
+    const acts = [];
+    const learn = btn(latest ? "Learn again" : "Learn", { icon: "spark", disabled: running || !ml || t.check.state !== "passed" });
+    learn.addEventListener("click", () => act(learn, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); }));
+    acts.push(learn);
+    if (t.check.state !== "passed" && !["pending", "running"].includes(t.check.state)) {
+      const again = btn("Check again", { kind: "g", icon: "refresh" });
+      again.addEventListener("click", () => act(again, slot, async () => { await api(`learned/${t.id}/check`, {}); render(true); }));
+      acts.push(again);
+    }
+    if (shown) {
+      if (on) {
+        const off = btn("Switch off…", { kind: "g" });
+        off.addEventListener("click", () => act(off, slot, async () => {
+          const yes = await confirmDialog({
+            title: `Switch off ${t.name}?`,
+            body: ["The next tag run removes this tag from the items Siftar put it on. Nothing else changes.", "You can switch it on again at any time."],
+            ok: "Switch off",
+          });
+          if (yes) { await api(`learned/${t.id}/switch`, { version: null }); render(true); }
+        }));
+        const find = btn("Find new matches", { kind: "g", icon: "search", disabled: running || !ml });
+        find.addEventListener("click", () => act(find, slot, async () => { await api(`learned/${t.id}/score`, {}); render(true); }));
+        acts.push(find, off);
+      } else {
+        const sw = btn("Switch on…", { icon: "play", disabled: running || !shown.current_clip });
+        sw.addEventListener("click", () => act(sw, slot, async () => {
+          const yes = await confirmDialog({
+            title: `Switch on ${t.name}, version ${shown.version}?`,
+            body: [`Next, a tag dry run shows how many items would get ${data.parent}/${data.family}/${t.name}. Nothing is written until you approve it.`,
+              "Tag new uploads waits until you have looked at that dry run."],
+            ok: "Switch on",
+          });
+          if (yes) { await api(`learned/${t.id}/switch`, { version: shown.version }); render(true); }
+        }));
+        acts.unshift(sw);
+      }
+    }
+    if (!on) {
+      const rm = btn("Remove…", { kind: "g", icon: "trash", disabled: running });
+      rm.addEventListener("click", () => act(rm, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Remove ${t.name}?`,
+          body: ["Siftar forgets what it learned for this tag. Your own tag or album is not touched.", "Tags it already wrote stay until a tag run or an undo takes them off."],
+          ok: "Remove", danger: true,
+        });
+        if (yes) { await api(`learned/${t.id}/remove`, {}); render(true); }
+      }));
+      acts.push(rm);
+    }
+
+    const parts = [h("h3", t.name, state), h("div.act", ...acts), ...lines];
+    const wide = h("div.wide");
+    if (shown && !running) {
+      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
+      if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
+      add(wide, learnedVersion(t, shown, slot));
+      if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
+    }
+    add(wide, [slot]);
+    parts.push(wide);
+    return h("section.card.job", ...parts);
+  }
+
+  SCREENS.learned = async () => {
+    const data = await api("learned");
+    const mine = data.learned.filter((t) => matches(t.name, t.source.name));
+    const out = [head("Your own tags", btn("Teach a new tag", {
+      icon: "plus", disabled: !Object.keys(data.servers).length,
+      onclick: async () => { const id = await learnedNewDialog(data); if (id) render(true); },
+    }))];
+    out.push(h("p.say", `Show Siftar examples from one of your own Immich tags or albums, and it finds similar photos and tags them ${data.parent}/${data.family}/<name>. Your own tags and albums are only read, never changed.`));
+    if (!data.learned.length) {
+      out.push(card(null, h("p.say", `Nothing yet. You need at least ${data.min_examples} example photos, and a library check of the server.`)));
+    }
+    for (const t of mine) out.push(learnedCard(t, data));
+    const anyOn = data.learned.some((t) => t.active_version !== null);
+    if (anyOn) {
+      const slot = h("div");
+      const dry = btn("Start a tag dry run", { icon: "flask" });
+      dry.addEventListener("click", () => act(dry, slot, async () => {
+        const j = await api("jobs", { kind: "tag", instance: instanceId() });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      out.push(card("Next: see what would change", h("p.say", "Your own tags are written by the usual tag job, with the same dry run, safety checks and undo as every other tag."), h("div.end", dry), slot));
+    }
+    out.push(h("p.note", "Siftar keeps the picture model's numbers for these photos in its own database only, to learn again quickly. The child-safety filter runs first on every item, and Siftar never makes a tag about children."));
+    return out;
+  };
+
   // --------------------------------------------------------------- models
 
   const STATUS_PILL = {
@@ -2648,6 +2917,20 @@
         ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
         : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
       "Photos keep the scores they already have from each version."],
+      ok: "Switch back",
+    });
+    if (!yes) return false;
+    await api(`jobs/${jobId}/undo`, { live: true });
+    return true;
+  }
+
+  // Preview, confirm, then put a learned tag's earlier version back.
+  async function learnedBack(jobId) {
+    const p = await api(`jobs/${jobId}/undo`, { live: false });
+    const yes = await confirmDialog({
+      title: "Switch your own tag back?",
+      body: [p.to ? `It goes back to version ${p.to}.` : "It is switched off again.",
+        "The next tag run needs a new dry run, as after any change."],
       ok: "Switch back",
     });
     if (!yes) return false;
