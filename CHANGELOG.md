@@ -7,6 +7,20 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-20
+
+The third public beta. Siftar can now learn your own tags from examples,
+ships ready-to-use models and picks the right ones for each picture, reads
+text in pictures, describes pictures and writes down speech in videos
+(all three off by default), tidies albums and duplicates, and can send you
+notifications. Read **Changed** below before you update: the worker mounts
+one new RAM disk, and the database moves to version 14.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.3/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.3` (CPU),
+`0.1.0-beta.3-vulkan` and `0.1.0-beta.3-rocm`.
+
 ### Added
 
 - **Your own tags, taught by example.** Pick one of your Immich tags or
@@ -95,8 +109,14 @@ notes on the GitHub releases page.
   still refused everywhere.
 
 - `compose.yaml`: the web service set its user twice; once is enough.
-- The database moves to version 11 (style routing). Back up `./data` first, as
-  for every update.
+- The database moves to version 14 (style routing, notifications, text
+  blocks, learned tags). Back up `./data` first, as for every update.
+- `compose.yaml`: the worker mounts a small `captioner-run` RAM disk, shared
+  only with the new `captioner` service (profile `captions`). Copy the new
+  `worker` volume line and the `volumes:` section from the example even if
+  you don't describe pictures. To sort by style, also add Immich's
+  machine-learning service to `siftar_internal`, as the comment at the top
+  of the example shows.
 
 ### Fixed
 
@@ -211,6 +231,7 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.2...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.3...HEAD
+[0.1.0-beta.3]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.1
