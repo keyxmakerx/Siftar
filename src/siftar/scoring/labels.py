@@ -87,6 +87,8 @@ def parse_class_names(raw: str) -> list[str]:
         raise ModelError(ErrorCode.MODEL_OUTPUT)
     try:
         data = json.loads(raw)
+    except RecursionError:
+        raise ModelError(ErrorCode.MODEL_OUTPUT) from None
     except ValueError:
         try:
             data = ast.literal_eval(raw)

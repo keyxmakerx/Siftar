@@ -143,6 +143,7 @@ def test_class_names_from_a_yolo_dict_or_a_json_list():
         "__import__('os').getcwd()",  # never evaluated
         "[1, 2]",
         "{'a': 'kite'}",
+        "[" * 100_000 + "]" * 100_000,  # too deep for the parser
     ],
 )
 def test_bad_class_names_are_refused(raw):
