@@ -10,6 +10,7 @@ through every safety rail.
 | Tagger | Routes and scores images and video frames, one model in memory at a time | Internal only |
 | Transfer | Streams originals between instances and verifies them | Internal only |
 | Captioner (optional) | Local vision-language model for descriptions | None |
+| Speech (optional, in the worker) | ffmpeg and whisper-cli, fed through pipes only, for speech in videos | None of their own (the worker reads Immich) |
 | Model fetcher | Downloads pinned model files to staging and verifies them; looks for new versions of followed models | Hugging Face only |
 
 Everything is Python 3.12, SQLite and the Immich public API, in one image

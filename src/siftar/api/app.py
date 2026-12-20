@@ -53,7 +53,9 @@ class _Body(BaseModel):
 
 
 class NewJob(_Body):
-    kind: Literal["inventory", "tag", "rules", "score", "route", "transfer", "ocr", "caption"]
+    kind: Literal[
+        "inventory", "tag", "rules", "score", "route", "transfer", "ocr", "caption", "speech"
+    ]
     instance: str  # for a transfer, the target
     model: str | None = None
     # transfers only
@@ -268,6 +270,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "transfer": JobKind.TRANSFER,
             "ocr": JobKind.OCR,
             "caption": JobKind.CAPTION,
+            "speech": JobKind.SPEECH,
         }[nj.kind]
         params: dict[str, str | int] = {}
         version = None
@@ -336,6 +339,20 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 params["model"] = caption_settings(conn, eff)[0]
             except ModelError:
                 return _err("caption_model_missing", 422)
+        if kind is JobKind.SPEECH:
+            from ..describe.blocks import Kind
+            from ..describe.job import is_on
+            from ..models.store import ModelError
+            from ..speech.job import settings as speech_settings
+            from ..speech.job import version as speech_version
+
+            if not is_on(conn, Kind.SPEECH):
+                return _err("speech_off", 409)
+            try:
+                version = speech_version(conn, eff)
+                params["model"] = speech_settings(conn, eff)[0]
+            except ModelError:
+                return _err("speech_model_missing", 422)
         if kind is JobKind.REORGANIZE:
             from ..rules.job import rules_version
 

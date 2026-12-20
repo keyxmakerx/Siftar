@@ -42,6 +42,8 @@ jobs:
         run: docker build -t siftar:ci .
       - name: Smoke test
         run: docker run --rm --read-only --cap-drop ALL siftar:ci check-config
+      - name: Speech tools start
+        run: docker run --rm --read-only --cap-drop ALL --entrypoint /opt/whisper/whisper-cli siftar:ci --help > /dev/null
 
   vulkan-image:
     runs-on: ubuntu-latest
@@ -52,3 +54,5 @@ jobs:
         run: docker build -f docker/vulkan.Dockerfile -t siftar:vulkan .
       - name: Probe runs without a GPU
         run: docker run --rm --read-only --cap-drop ALL siftar:vulkan accel probe
+      - name: Speech tools start
+        run: docker run --rm --read-only --cap-drop ALL --entrypoint /opt/whisper/whisper-cli siftar:vulkan --help > /dev/null

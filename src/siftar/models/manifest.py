@@ -85,6 +85,7 @@ class Style(enum.StrEnum):
 class Format(enum.StrEnum):
     ONNX = "onnx"
     GGUF = "gguf"
+    GGML = "ggml"  # whisper.cpp speech models only (see Manifest._check_files)
 
 
 class Output(enum.StrEnum):
@@ -118,6 +119,13 @@ FORBIDDEN_EXT = frozenset(
 )
 
 
+# whisper.cpp's ggml weights use ".bin". That extension stays forbidden for
+# every other role, format and task: a .bin file is accepted only as the model
+# file of a format "ggml", task "speech" manifest, and its first bytes must be
+# the ggml magic number (models/store.py).
+GGML_EXT = ".bin"
+
+
 class ManifestError(ValueError):
     pass
 
@@ -146,6 +154,8 @@ class ModelFile(_Strict):
         if p.is_absolute() or ".." in p.parts or "\\" in self.path or self.path.startswith("."):
             raise ManifestError("file path must be relative and stay inside the repo")
         ext = p.suffix.lower()
+        if ext == GGML_EXT and self.role is FileRole.MODEL:
+            return self  # only for a ggml speech model; checked in Manifest._check_files
         if ext in FORBIDDEN_EXT:
             raise ManifestError("pickle-capable or unsupported weight format")
         if ext not in _ALLOWED_EXT[self.role]:
@@ -231,9 +241,13 @@ class Manifest(_Strict):
         models = [f for f in self.files if f.role is FileRole.MODEL]
         if len(models) != 1:
             raise ManifestError("a manifest has exactly one model file")
-        want = ".onnx" if self.format is Format.ONNX else ".gguf"
+        want = {Format.ONNX: ".onnx", Format.GGUF: ".gguf", Format.GGML: GGML_EXT}[self.format]
         if PurePosixPath(models[0].path).suffix.lower() != want:
             raise ManifestError("model file does not match the declared format")
+        if (self.format is Format.GGML) != (self.task is Task.SPEECH):
+            raise ManifestError("ggml is for speech models, and speech models are ggml")
+        if self.format is Format.GGML and (len(self.files) != 1 or self.output is not Output.TEXT):
+            raise ManifestError("a speech model is one ggml file with text output")
         if self.format is Format.ONNX and any(f.role is FileRole.PROJECTOR for f in self.files):
             raise ManifestError("projector files are for GGUF models")
         detectors = [f for f in self.files if f.role is FileRole.DETECTOR]

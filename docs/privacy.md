@@ -51,6 +51,13 @@ it re-encoded previews over a unix socket in a RAM disk only the two share.
 The captioner's own output goes to `/dev/null`, and Siftar logs only its exit
 codes and restart counts.
 
+Speech in videos ([speech.md](speech.md)) works the same way too. The worker
+streams the video from Immich straight into ffmpeg's input; ffmpeg's sound
+output and whisper-cli's words come back through pipes into memory, and
+nothing touches the disk. Neither program gets the asset id, the server
+address or a key on its command line, and both run with an empty environment.
+Their messages go to `/dev/null`; only exit codes are logged.
+
 ## What the database holds
 
 Ids, scores, plans, the ledger and history. No table has a column for a file

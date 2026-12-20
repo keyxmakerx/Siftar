@@ -82,12 +82,18 @@ def sha256_file(path: Path) -> tuple[str, int]:
     return h.hexdigest(), n
 
 
+GGML_MAGIC = b"lmgg"
+
+
 def sniff_ok(path: Path, role: FileRole, fmt: Format) -> bool:
     """Cheap content checks that back up the extension rules."""
     with path.open("rb") as fh:
         head = fh.read(4096)
     if head[:1] == b"\x80" or head[:2] == b"PK":
         return False  # pickle protocol header, or a zip (torch checkpoints)
+    if fmt is Format.GGML:
+        # whisper.cpp ggml: the magic 0x67676d6c, stored little-endian.
+        return role is FileRole.MODEL and head[:4] == GGML_MAGIC
     if role in (FileRole.MODEL, FileRole.PROJECTOR) and path.suffix.lower() == ".gguf":
         return head[:4] == b"GGUF"
     if role in (FileRole.MODEL, FileRole.DETECTOR) and fmt is Format.ONNX:

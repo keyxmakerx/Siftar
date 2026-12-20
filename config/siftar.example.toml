@@ -125,6 +125,23 @@ run_dir = "/run/siftar-captioner"       # the RAM disk shared with the captioner
 start_timeout_s = 300
 threads = 4
 
+[speech]
+# Write down speech in videos with whisper.cpp, in the worker. Switch it on on
+# the web page (Models > Speech in videos) or with `siftar speech on`; off by
+# default. See docs/speech.md.
+model = "whisper-base"                  # from the catalogue
+language = "auto"                       # or a code such as "en", "de"
+window = "01:00-06:00"                  # live runs only in this window, local time
+# timezone = "Europe/Berlin"            # unset: the container's own
+dry_run_sample = 10                     # a dry run listens to this many videos
+dry_run_max_age_h = 720
+max_seconds = 600                       # of each video's sound
+max_bytes = 2147483648                  # of video read from Immich, per video
+max_chars = 2000                        # per video
+min_loudness = 200                      # quieter counts as silence (0..32767)
+timeout_s = 1800                        # for ffmpeg, and again for whisper-cli
+threads = 4
+
 [rules]
 file = "/etc/siftar/rules/rules.toml"   # your own rules (see rules.example.toml)
 allow_trash = false                     # let rules send items to Immich's trash

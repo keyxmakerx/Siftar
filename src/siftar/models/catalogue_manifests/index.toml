@@ -33,3 +33,10 @@ title = "Picture describer"
 summary = "Writes a short plain description of each picture, overnight, in the separate captioner service with no network."
 license = "Apache-2.0"
 upstream = "HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF by ggml-org"
+
+[[models]]
+name = "whisper-base"
+title = "Speech listener"
+summary = "Writes down what is said in videos (many languages) into a Siftar block of the description."
+license = "MIT"
+upstream = "OpenAI Whisper base, ggml conversion by ggerganov/whisper.cpp"

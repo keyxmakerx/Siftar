@@ -120,6 +120,7 @@
     model_switch: "Switch model version",
     ocr: "Read text in pictures",
     caption: "Describe pictures",
+    speech: "Write down speech in videos",
     learn: "Learn your own tag",
   };
   const kindName = (k) => KINDS[k] || words(k);
@@ -142,6 +143,7 @@
     trash_off: "Trash rules are turned off in Siftar's settings",
     night_window: "Waits for the night: describing pictures goes on in the night window",
     captioner_not_ready: "The captioner isn't running (start the captioner service)",
+    whisper_missing: "This Siftar image has no speech tools (whisper-cli and ffmpeg)",
     autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
@@ -150,8 +152,11 @@
   const reasonName = (r) => REASONS[r] || words(r);
 
   const COUNTS = {
-    assets_read: "Pictures read",
-    assets_with_text: "Pictures with text",
+    assets_read: "Items read",
+    assets_with_text: "Items with text",
+    videos_listened: "Videos listened to",
+    videos_silent: "Videos too quiet for speech",
+    videos_no_sound: "Videos with no sound we could read",
     lines_read: "Lines of text read",
     blocks_added: "Text blocks added",
     blocks_replaced: "Text blocks updated",
@@ -303,6 +308,8 @@
     ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     captions_off: "Describing pictures is switched off. Switch it on in Models > Describe pictures first.",
     caption_model_missing: "The picture describer isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
+    speech_off: "Writing down speech is switched off. Switch it on in Models > Speech in videos first.",
+    speech_model_missing: "The speech listener isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     not_in_catalogue: "That model isn't in Siftar's catalogue.",
     ml_url_policy: "That machine-learning address isn't allowed. Plain http works only on private addresses; anything else needs https.",
     mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
@@ -1737,7 +1744,7 @@
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename)
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
-          : (j.kind === "ocr" || j.kind === "caption") ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
+          : (j.kind === "ocr" || j.kind === "caption" || j.kind === "speech") ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
           : !(c.tags_added || c.tags_removed);
       const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
         : tripped ? "A safety check stopped this dry run."
@@ -1816,6 +1823,11 @@
     } else if (j.kind === "transfer") {
       if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
       else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+    } else if (j.kind === "speech") {
+      out.push(h("div.g4", stat("Videos listened to", c.videos_listened),
+        stat(j.mode === "live" ? "Speech added" : "Speech to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
+        stat("Silent or no sound", (c.videos_silent || 0) + (c.videos_no_sound || 0)),
+        stat("Left as you had them", (c.blocks_changed_by_you || 0) + (c.blocks_removed_by_you || 0) + (c.assets_left_to_you || 0))));
     } else if (j.kind === "caption") {
       out.push(h("div.g4", stat("Pictures described", c.assets_read),
         stat(j.mode === "live" ? "Descriptions added" : "Descriptions to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
@@ -1878,6 +1890,10 @@
       }
       return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
     }
+    if (j.kind === "speech") {
+      const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);
+      return `This dry run listened to ${num(c.assets_read)} videos as a sample. If you write this, Siftar listens to every video on ${j.instance} during the night window and puts what is said at the end of each one's description, in a block marked "Siftar: speech". In this sample that is ${items(n)}. What you wrote in a description is never changed, and nothing of what is said is kept by Siftar.`;
+    }
     if (j.kind === "caption") {
       const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);
       return `This dry run described ${num(c.assets_read)} pictures as a sample. If you write this, Siftar describes every picture on ${j.instance} during the night window and puts the description at the end of each one's description, in a block marked "Siftar: description". In this sample that is ${items(n)}. What you wrote in a description is never changed, and nothing of the descriptions is kept by Siftar.`;
@@ -1906,14 +1922,16 @@
         return checkLine("ok", "Child-safety filter", `Always on. ${num(x.value)} items dropped.`);
       case "same_text":
         return checkLine(x.state, "Runaway-text check", x.state === "tripped"
-          ? `The same text would go on more than ${Math.round(x.threshold * 100)}% of pictures, so this stopped.`
-          : `Stops if the same text would go on more than ${Math.round(x.threshold * 100)}% of pictures.`);
+          ? `The same text would go on more than ${Math.round(x.threshold * 100)}% of items, so this stopped.`
+          : `Stops if the same text would go on more than ${Math.round(x.threshold * 100)}% of items.`);
       case "your_text_kept":
         return checkLine("ok", "Your descriptions kept", `Siftar only adds its own marked block. ${num(x.value)} descriptions where you changed Siftar's text are left alone.`);
+      case "night_window_speech":
+        return checkLine("ok", "Night window", `Written runs happen only between ${x.window}, and pause when the night ends. ${num(x.silent)} videos with no speech to hear left alone. ${num(x.pictures_skipped)} pictures skipped: videos only.`);
       case "night_window":
         return checkLine("ok", "Night window", `Written runs happen only between ${x.window}, and pause when the night ends. ${num(x.videos_skipped)} videos skipped: pictures only.`);
       case "sample":
-        return checkLine("ok", "A sample", `A dry run reads ${num(x.value)} pictures, not all of them, because reading takes real work. Writing reads them all.`);
+        return checkLine("ok", "A sample", `A dry run reads ${num(x.value)} ${x.what || "pictures"}, not all of them, because reading takes real work. Writing reads them all.`);
       case "own_tags_only":
         return checkLine("ok", "Only Siftar's own tags", "Tags and albums you made yourself are never changed.");
       case "failed_items":
@@ -3125,6 +3143,55 @@
     crashed: "The model stopped several times, so it isn't used until the next run.",
   };
 
+  function speechCard(t, ms) {
+    const slot = h("div");
+    const ready = !!t.version;
+    const sw = switchBox("speech-on", t.on, "Write down speech in videos", async (on) => {
+      slot.replaceChildren();
+      try {
+        await api("text/speech", { on });
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    }, !ready && !t.on);
+    const nightly = switchBox("speech-nightly", t.nightly, "Every night", async (on) => {
+      slot.replaceChildren();
+      try {
+        await api("text/speech", { nightly: on });
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    }, !t.on);
+    const parts = [h("div.counts.n",
+      h("span", "Videos with Siftar speech", nb(t.blocks || 0)),
+      h("span", "Left as you changed them", nb(t.released || 0))),
+      h("div.end", sw), h("div.end", nightly)];
+    if (!ready) {
+      const has = ms.some((m) => m.name === t.model);
+      parts.push(h("p.note", has
+        ? `The speech listener (${t.model}) isn't switched on yet. Switch it on in the list below.`
+        : `Add the "Speech listener" from the catalogue above first (about 150 MB).`));
+    } else if (t.on) {
+      const b = btn("Dry run", { kind: "o", icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const j = await api("jobs", { kind: "speech", instance: instanceId() });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      parts.push(h("div.end", b));
+    }
+    parts.push(slot);
+    if (!t.tools) parts.push(h("p.note", "This Siftar image has no speech tools. Use the standard Siftar image for the worker."));
+    const zone = t.timezone ? ` (${t.timezone})` : "";
+    parts.push(h("p.note", t.in_window
+      ? `It is night now (${t.window}${zone}): written runs go ahead.`
+      : `Written runs wait for the night window, ${t.window}${zone}. Dry runs work any time.`));
+    const mins = Math.round((t.max_seconds || 600) / 60);
+    parts.push(h("p.note", `Siftar listens to the first ${mins} minutes of each video${t.language === "auto" ? ", in whatever language is spoken" : ""}. Videos with no sound, or too quiet to hold speech, are left alone. Siftar adds a block marked "Siftar: speech" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that video alone from then on. Undo takes the blocks back out. Speech that mentions a child stops the whole video: it gets no text and no Siftar tags. Pictures are skipped. Siftar never keeps what is said, and this page never shows it: counts only.`));
+    return card("Speech in videos", ...parts);
+  }
+
   function captionCard(t, ms) {
     const slot = h("div");
     const ready = !!t.version;
@@ -3239,6 +3306,7 @@
       const text = await api("text");
       out.push(textCard(text.ocr, ms));
       if (text.caption) out.push(captionCard(text.caption, ms));
+      if (text.speech) out.push(speechCard(text.speech, ms));
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
     }

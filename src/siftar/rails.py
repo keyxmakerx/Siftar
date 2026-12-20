@@ -35,6 +35,7 @@ class PauseReason(enum.StrEnum):
     TRASH_OFF = "trash_off"  # a rule wants the trash, but rules.allow_trash is off
     NIGHT_WINDOW = "night_window"  # captions: outside the night window; goes on next night
     CAPTIONER_NOT_READY = "captioner_not_ready"  # captions: the captioner service is not running
+    WHISPER_MISSING = "whisper_missing"  # speech: no whisper-cli or ffmpeg in this image
 
 
 class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error
