@@ -15,8 +15,11 @@ leave the database.
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+from collections.abc import Callable
 from collections.abc import Mapping as MappingT
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
@@ -43,6 +46,7 @@ from ..rails import (
     WriteLimits,
     shift_ratio,
 )
+from ..safelog import Report
 from . import registry, scores
 from .plan import Plan, family_of, plan_tags
 from .safety import indicates_minor
@@ -57,6 +61,33 @@ class DryRunRequired(SiftarError):
 def mapping_version(path: Path) -> str:
     """A hash of the mapping file, so a live run can match its dry run."""
     return "map-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def models_version(versions: MappingT[str, str]) -> str:
+    """A hash of the model versions a plan uses. Tag dry runs record it, so
+    tagging new uploads can tell when the models changed since its dry run."""
+    body = json.dumps(dict(sorted(versions.items())), sort_keys=True).encode()
+    return "mdl-" + hashlib.sha256(body).hexdigest()[:16]
+
+
+# Shift check for a scoped job: only judged once this many of Siftar's own
+# tags are on the items seen, so one edited photo can't trip it alone.
+SCOPED_SHIFT_MIN_TAGS = 20
+
+
+@dataclass
+class Scope:
+    """Limits a live tag job to a few items: the batches of tag new uploads.
+
+    ``prepare`` runs for each item before it is planned (it scores the item).
+    ``stop`` replaces the per-job runaway-tag check with one that remembers
+    earlier batches. The shift check is counted over the items that already
+    have Siftar tags, and trips before the item that tips it is written.
+    """
+
+    ids: list[str]
+    prepare: Callable[[str, Report], None] | None = None
+    stop: SameTagStop | None = None
 
 
 def check_mapping(m: Mapping) -> dict[str, int]:
@@ -159,6 +190,7 @@ def run_tag_job(
     categories: MappingT[str, MappingT[str, str]] | None = None,
     job_id: int | None = None,
     force_shift: bool = False,
+    scope: Scope | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
@@ -218,10 +250,14 @@ def run_tag_job(
         conn, client, instance, job_id=job_id, live=live, budget=budget, report=runner.report
     )
     versions = model_versions(conn, mapping)
+    if not live:
+        _note_models(conn, job_id, versions)
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories)
-    stop = SameTagStop(cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets)
+    stop = (scope.stop if scope is not None else None) or SameTagStop(
+        cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets
+    )
     exempt = set(cfg.rails.same_tag_exempt)
     parent = cfg.siftar.parent_tag
 
@@ -229,18 +265,45 @@ def run_tag_job(
     if live and fresh:
         try:
             runner.guard(lambda: registry.sync(conn, client, instance, parent))
-            if not force_shift and _shift(planner, writer) > cfg.rails.shift_ratio:
+            if (
+                scope is None
+                and not force_shift
+                and _shift(planner, writer) > cfg.rails.shift_ratio
+            ):
                 raise RailTripped(PauseReason.SHIFT)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
 
+    size = cfg.siftar.batch_size
+    scoped = sorted(set(scope.ids)) if scope is not None else []
+    before: dict[str, set[str]] = {}
+    after: dict[str, set[str]] = {}
+
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
-        ids = scores.page(conn, instance, versions, cursor, cfg.siftar.batch_size)
-        nxt = ids[-1] if len(ids) == cfg.siftar.batch_size else None
+        if scope is not None:
+            ids = [a for a in scoped if a > (cursor or "")][:size]
+        else:
+            ids = scores.page(conn, instance, versions, cursor, size)
+        nxt = ids[-1] if len(ids) == size else None
         return ids, nxt
 
+    def check_shift(asset_id: str, p: Plan) -> None:
+        had = writer.written(asset_id)
+        if not had or force_shift:
+            return
+        names = registry.reverse(conn, instance)
+        before[asset_id] = {names.get(t, t) for t in had}
+        after[asset_id] = set(p.tags)
+        existing = sum(len(v) for v in before.values())
+        if existing >= SCOPED_SHIFT_MIN_TAGS and shift_ratio(before, after) > cfg.rails.shift_ratio:
+            raise RailTripped(PauseReason.SHIFT)
+
     def work(asset_id: str, batch: int) -> None:
+        if scope is not None and scope.prepare is not None:
+            scope.prepare(asset_id, runner.report)
         p = planner.plan(asset_id)
+        if scope is not None and live:
+            check_shift(asset_id, p)
         if p.safety_skip:
             runner.report.add("assets_safety_skipped")
         runner.report.add("tags_dropped_by_limit", p.dropped_by_limit)
@@ -249,3 +312,14 @@ def run_tag_job(
         writer.apply(asset_id, p.tags, batch)
 
     return job_id, runner.run(fetch, work)
+
+
+def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:
+    """Record which model versions a dry run used (see models_version)."""
+    row = conn.execute("SELECT params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    params = json.loads(row["params"] or "{}") if row else {}
+    params["models"] = models_version(versions)
+    with tx(conn):
+        conn.execute(
+            "UPDATE jobs SET params = ? WHERE id = ?", (json.dumps(params, sort_keys=True), job_id)
+        )

@@ -135,6 +135,10 @@
     parked_items: "Items set aside after retries",
     destructive_cap: "Reached the limit for removals in one run",
     trash_off: "Trash rules are turned off in Siftar's settings",
+    autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
+    autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
+    autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
+    autotag_identity_changed: "Tag new uploads waits: the Immich server looks different",
   };
   const reasonName = (r) => REASONS[r] || words(r);
 
@@ -1261,6 +1265,7 @@
   // --------------------------------------------------------- job card parts
 
   function jobTitle(j) {
+    if (j.auto) return `Tag new uploads #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1275,7 +1280,8 @@
       return b;
     };
     if (j.state === "paused" && j.reason !== "operator") {
-      const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason);
+      const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason)
+        || (j.auto && j.reason === "same_tag");
       acts.appendChild(run(needsOk ? "Confirm and continue" : "Continue", { icon: "play" }, async () => {
         if (needsOk) {
           const yes = await confirmDialog({
@@ -1327,7 +1333,7 @@
     const inst = instanceId();
     const running = list.filter((j) => j.state === "running");
     const waits = st.waiting || [];
-    const waitN = waits.reduce((n, w) => n + (w.jobs || 0) + (w.items ? 1 : 0), 0);
+    const waitN = waits.reduce((n, w) => n + (w.jobs || 0) + (w.items || w.servers ? 1 : 0), 0);
     const out = [head("Overview")];
 
     if (!st.instances.length) {
@@ -1361,13 +1367,16 @@
 
     for (const r of running) out.push(jobCard(r, () => render(false)));
 
+    const here = st.instances.find((i) => i.id === inst);
+    if (here && here.autotag) out.push(autotagCard(here));
+
     const waitCard = card("Waiting for you");
     if (!waits.length) add(waitCard, [h("p.note", "Nothing waits for you.")]);
     for (const w of waits) {
-      const detail = w.jobs ? `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}` : `${num(w.items)} items`;
+      const detail = w.servers ? `On ${w.instance}` : w.jobs ? `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}` : `${num(w.items)} items`;
       add(waitCard, [h("div.wait", h("span.dot.warn"),
         h("div.t", h("b", reasonName(w.reason)), h("span", detail)),
-        linkBtn("Review", "#/jobs", "g"))]);
+        linkBtn("Review", w.servers ? "#/overview" : "#/jobs", "g"))]);
     }
 
     const backend = (models.models || []).map((m) => m.backend).find(Boolean);
@@ -1387,6 +1396,129 @@
       stat("Jobs you can undo", t.undoable_jobs)));
     return out;
   };
+
+  // ------------------------------------------------------ tag new uploads
+  // One server's switch and its counts. The same card sits on Overview and,
+  // smaller, in Settings. Switching on needs a finished dry run of the
+  // current models and mapping; the confirm repeats its counts.
+
+  const AT_STATE = {
+    off: ["Off", null],
+    watching: ["Watching", "ok"],
+    working: ["Tagging", "p"],
+    waiting_for_you: ["Waiting for you", "warn"],
+    paused: ["Paused", "warn"],
+    daily_cap: ["Daily limit reached", "warn"],
+  };
+
+  const AT_REFUSED = {
+    mapping_missing: "Siftar can't read your tag mapping file yet.",
+    no_models: "No model used by your tag mapping is switched on yet. Switch one on in Models.",
+    dry_run_required: "First run a dry run of Tag photos on this server, so you can see what the current models and mapping would do.",
+    needs_backfill: "First tag the whole library once (a dry run, then Write for real), so Siftar knows where to start watching.",
+  };
+
+  const AT_WAITING = {
+    models_changed: "The models or the tag mapping changed since you switched this on. New items are still counted, but nothing is tagged until you run a new dry run and approve it.",
+    batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
+    batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
+    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. If you changed it on purpose, confirm it with Test and save in Settings > Immich servers (or siftar pin on the server); checks then start again on their own.",
+  };
+
+  async function autotagOn(inst, at, again) {
+    const dry = at.dry_run ? await api(`jobs/${at.dry_run}`).catch(() => null) : null;
+    const c = (dry && dry.counts) || {};
+    const yes = await confirmDialog({
+      title: again ? `Start tagging new uploads on ${inst} again?` : `Tag new uploads on ${inst}?`,
+      body: [
+        `Siftar checks ${inst} for new photos and videos every ${num(at.poll_minutes)} minutes and tags them for real, ${num(at.batch_size)} at a time, up to ${num(at.daily_cap)} a day.`,
+        dry ? `It uses the models and mapping of dry run #${dry.id} (${when(dry.updated_at)}): ${num(c.assets_changed || 0)} items would change, ${num(c.tags_added || 0)} tags added, ${num(c.tags_removed || 0)} removed.` : null,
+        "Every safety check stays on, and each batch can be undone from History.",
+      ].filter(Boolean),
+      ok: again ? "Approve and go on" : "Switch on",
+    });
+    if (!yes) return false;
+    await api(`autotag/${inst}`, { on: true });
+    return true;
+  }
+
+  function autotagLines(at) {
+    const lines = [];
+    if (at.last_check) lines.push(`Last check ${when(at.last_check)}.`);
+    else if (at.on) lines.push("Not checked yet. The first check runs within a minute.");
+    if (at.error && at.on) lines.push("The last check couldn't reach Immich. Siftar tries again on its own.");
+    return lines.join(" ");
+  }
+
+  function autotagCard(i, compact) {
+    const at = i.autotag;
+    const slot = h("div");
+    const [label, kind] = AT_STATE[at.state] || [words(at.state), null];
+    const toggle = switchBox(`at-${i.id}`, at.on, compact ? `On ${i.id}` : "Tag new uploads on this server", (want) => act(toggle.querySelector("input"), slot, async () => {
+      try {
+        if (want) {
+          if (!(await autotagOn(i.id, at, false))) { render(false); return; }
+        } else {
+          await api(`autotag/${i.id}`, { on: false });
+        }
+      } finally {
+        await refresh();
+      }
+    }), !at.on && !at.can_switch_on);
+    const parts = [h("div.head", toggle, pill(label, kind))];
+    if (compact) return h("div", ...parts, slot);
+
+    parts.push(h("p.say", at.on
+      ? `Siftar checks for new photos and videos every ${num(at.poll_minutes)} minutes and tags them, ${num(at.batch_size)} at a time. ${autotagLines(at)}`
+      : "Off. When it's on, Siftar checks for new photos and videos every few minutes and tags them for real, with every safety check on."));
+    if (at.on || at.found_total) {
+      parts.push(h("div.counts.n",
+        h("span", "New last check", nb(at.found_last)),
+        h("span", "Found so far", nb(at.found_total)),
+        h("span", "Waiting", nb(at.waiting + at.in_batch)),
+        h("span", `Tagged today (of ${num(at.daily_cap)})`, nb(at.items_today))));
+    }
+    if (at.waiting_over_limit) {
+      const t = at.limit_frees_at ? new Date(at.limit_frees_at) : null;
+      const at_ = t && !Number.isNaN(t.getTime()) ? t.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+      parts.push(checkLine("warn", `${num(at.waiting_over_limit)} waiting (daily limit)`,
+        `Up to ${num(at.daily_cap)} items are tagged in any 24 hours.${at_ ? ` The next batch can start ${at_}.` : ""}`));
+    }
+    if (at.on && at.waiting_reason) {
+      const acts = h("div.act");
+      if (at.waiting_reason === "models_changed") {
+        if (!at.can_switch_on) {
+          const b = btn("Start dry run", { icon: "flask" });
+          b.addEventListener("click", () => act(b, slot, async () => {
+            const r = await api("jobs", { kind: "tag", instance: i.id });
+            location.hash = `#/plan/${r.job}`;
+          }));
+          acts.appendChild(b);
+        } else {
+          const b = btn("Approve…", { icon: "check" });
+          b.addEventListener("click", () => act(b, slot, async () => {
+            if (await autotagOn(i.id, at, true)) await refresh();
+          }));
+          acts.appendChild(b);
+        }
+      } else if (at.waiting_reason === "batch_failed") {
+        const b = btn("Try again", { icon: "play" });
+        b.addEventListener("click", () => act(b, slot, async () => {
+          await api(`autotag/${i.id}`, { on: true });
+          await refresh();
+        }));
+        acts.appendChild(b);
+      } else if (at.batch) {
+        acts.appendChild(linkBtn("Open batch", "#/jobs", "o"));
+      }
+      parts.push(h("div.wait", h("span.dot.warn"),
+        h("div.t", h("b", "Waiting for you"), h("span", AT_WAITING[at.waiting_reason] || words(at.waiting_reason))), acts));
+    }
+    if (!at.on && !at.can_switch_on && at.refused) {
+      parts.push(checkLine("warn", "Not ready to switch on", AT_REFUSED[at.refused] || words(at.refused)));
+    }
+    return h("section.card", h("h2", "Tag new uploads"), ...parts, slot);
+  }
 
   function backendName(b) {
     return { cpu: "Processor (CPU)", vulkan: "Graphics chip (Vulkan)", rocm: "Graphics chip (ROCm)" }[b] || words(b);
@@ -1677,6 +1809,46 @@
   let historyFilter = "all";
   const isUndone = (b) => b.undoable > 0 && b.undone >= b.undoable;
 
+  function dayName(day) {
+    const d = new Date(`${day}T12:00:00Z`);
+    return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  }
+
+  // Undo a day of tag new uploads: a dry run of every batch first (newest
+  // first), then one confirm with the summed counts, then the real undo.
+  async function undoDay(b, slot) {
+    const ok = await confirmDialog({
+      title: `Undo tag new uploads on ${b.instance}, ${dayName(b.day)}?`,
+      body: [`First Siftar works out what undoing these ${num(b.jobs.length)} batches would change, as a dry run. You then confirm it.`],
+      ok: "Start undo dry run",
+    });
+    if (!ok) return false;
+    const r = await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: false });
+    slot.replaceChildren(h("p.note", "Working out the undo…"));
+    let runs = [];
+    for (let tries = 0; tries < 600; tries++) {
+      runs = await Promise.all(r.jobs.map((id) => api(`jobs/${id}`)));
+      if (runs.every((j) => j.state !== "pending" && j.state !== "running")) break;
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    slot.replaceChildren();
+    if (runs.some((j) => j.state !== "done")) {
+      slot.replaceChildren(h("p.note", "The undo dry run didn't finish. Look at it in Jobs."));
+      return false;
+    }
+    const c = {};
+    for (const j of runs) for (const [k, v] of Object.entries(j.counts || {})) if (typeof v === "number") c[k] = (c[k] || 0) + v;
+    const yes = await confirmDialog({
+      title: `Undo ${num(b.jobs.length)} batches for real?`,
+      body: [`Siftar ${undoParts(c)} on ${b.instance}, newest batch first. Anything you changed yourself since is left alone${c.undo_conflicts ? ` (${num(c.undo_conflicts)} changes)` : ""}.`],
+      ok: "Undo for real",
+      danger: true,
+    });
+    if (!yes) return false;
+    await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: true });
+    return true;
+  }
+
   SCREENS.history = async () => {
     const [hist, list] = await Promise.all([api("history"), jobs()]);
     const byId = new Map(list.map((j) => [j.id, j]));
@@ -1701,6 +1873,23 @@
         const j = byId.get(b.job);
         const changes = Object.entries(b.changes).map(([a, n]) => `${num(n)} ${ACTIONS[a] || words(a)}`).join(", ");
         let cell;
+        if (b.auto) {
+          if (b.kind === "undo") cell = null;
+          else if (isUndone(b)) cell = pill("Undone", "ok");
+          else {
+            const u = btn("Undo this day", { kind: "g", icon: "undo" });
+            u.addEventListener("click", () => act(u, slot, async () => {
+              if (await undoDay(b, slot)) render(true);
+            }));
+            cell = u;
+          }
+          add(tbody, [h("tr",
+            h("td", when(b.at)),
+            h("td", `${b.kind === "undo" ? "Undo of tag new uploads" : "Tag new uploads"} on ${b.instance}, ${dayName(b.day)}: ${num(b.jobs.length)} ${b.jobs.length === 1 ? "batch" : "batches"}`),
+            h("td.n", changes),
+            h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
+          continue;
+        }
         if (isUndone(b)) cell = pill("Undone", "ok");
         else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
         else {
@@ -2271,7 +2460,10 @@
             ? `${num(p.assets_to_rescore)} photos were scored by the old version. They are scored again with the new one the next time scoring runs. Nothing changes in Immich until you tag.`
             : "Nothing changes in Immich until you tag.",
           p.from ? `Version ${p.from} stays on disk, so you can switch back at any time.` : "You can switch it off again at any time.",
-        ],
+          (S.status.instances || []).some((i) => i.autotag && i.autotag.on)
+            ? "Tag new uploads waits after a switch: it starts again once you run a new dry run and approve it."
+            : null,
+        ].filter(Boolean),
         ok: "Switch now",
       });
       if (!yes) return;
@@ -2493,7 +2685,14 @@
         h("div.act", ...acts),
         h("p", x.url),
         h("p", x.roles.map(roleName).join(", ") || "Nothing allowed yet"),
-        h("p.note", x.server_version ? `Immich ${x.server_version}. The key's account is checked before every batch.` : "Immich version and account not checked yet. Press Test.")));
+        h("p.note", x.server_version ? `Immich ${x.server_version}. The key's account is checked before every batch.` : "Immich version and account not checked yet. Press Test."),
+        autotagRow(x.id)));
+  }
+
+  // The server's Tag new uploads switch, from the status the shell keeps.
+  function autotagRow(id) {
+    const i = ((S.status && S.status.instances) || []).find((s) => s.id === id);
+    return i && i.autotag ? h("div.at-row", h("b", "Tag new uploads"), autotagCard(i, true)) : null;
   }
 
   function healthPill(x) {

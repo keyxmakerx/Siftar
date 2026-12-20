@@ -21,6 +21,7 @@ from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_
 from ..models import store as mstore
 from ..models.store import ModelError, ModelStore
 from ..rails import KillSwitch
+from ..safelog import Report
 from ..tagging import scores
 from . import video
 from .imaging import decode
@@ -49,6 +50,75 @@ def _todo(
     return [(r["asset_id"], r["type"]) for r in rows]
 
 
+class AssetScorer:
+    """Scores one asset with a model's active version and stores the scores.
+
+    Used by the score job, and by the tag job's auto batches (tag new uploads),
+    which score their own few items before tagging them.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        cfg: Config,
+        instance: str,
+        client: ImmichClient,
+        model: str,
+        *,
+        scorer_factory: Callable[..., Scorer] = Scorer,
+    ) -> None:
+        version = mstore.active_version(conn, model)
+        if version is None:
+            raise ModelError(ErrorCode.INVARIANT)
+        store = ModelStore(cfg.models.dir)
+        m = store.get_manifest(model, version)
+        self.conn = conn
+        self.cfg = cfg
+        self.instance = instance
+        self.client = client
+        self.model = model
+        self.version = version
+        self.scorer = scorer_factory(
+            store, m, backend=pick_backend(conn, cfg, model), threads=cfg.accel.cpu_threads
+        )
+        self.frame_px = min(1024, max(256, self.scorer.spec.size * 2))
+        self.has_ffmpeg = video.ffmpeg_paths() is not None
+
+    def has(self, asset_id: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
+            " AND model_version = ?",
+            (self.instance, asset_id, self.model, self.version),
+        ).fetchone()
+        return row is not None
+
+    def _from_preview(self, asset_id: str) -> dict[str, float]:
+        img = decode(self.client.preview(asset_id), target=self.frame_px)
+        return self.scorer.score(img)
+
+    def score(self, asset_id: str, kind: str | None, report: Report) -> None:
+        if kind == "video" and self.has_ffmpeg:
+            sc, n = video.score_video(
+                lambda dest, mx: self.client.video_to(asset_id, dest, max_bytes=mx),
+                self.scorer.score,
+                self.cfg.video,
+                size=self.frame_px,
+                timeout=self.cfg.timeouts.video_extract_s,
+            )
+            report.add("videos_scored")
+            report.add("video_frames", n)
+        elif kind == "video":
+            # No ffmpeg in this image: use Immich's own preview frame.
+            sc = self._from_preview(asset_id)
+            report.add("videos_preview_only")
+        else:
+            sc = self._from_preview(asset_id)
+        with tx(self.conn):
+            scores.put(self.conn, self.instance, asset_id, self.model, self.version, sc)
+        report.add("assets_scored")
+        report.add("scores_stored", len(sc))
+
+
 def run_score_job(
     conn: sqlite3.Connection,
     cfg: Config,
@@ -61,14 +131,8 @@ def run_score_job(
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
-    version = mstore.active_version(conn, model)
-    if version is None:
-        raise ModelError(ErrorCode.INVARIANT)
-    store = ModelStore(cfg.models.dir)
-    m = store.get_manifest(model, version)
-    scorer = scorer_factory(
-        store, m, backend=pick_backend(conn, cfg, model), threads=cfg.accel.cpu_threads
-    )
+    one = AssetScorer(conn, cfg, instance, client, model, scorer_factory=scorer_factory)
+    version = one.version
     with tx(conn):
         ensure_row(conn, instance)
     if job_id is None:
@@ -89,12 +153,10 @@ def run_score_job(
         probe=client.ping,
         **kwargs,
     )
-    if scorer.info.fell_back:
+    if one.scorer.info.fell_back:
         runner.report.add("backend_fell_back")
     size = cfg.siftar.batch_size
     kinds: dict[str, str] = {}
-    frame_px = min(1024, max(256, scorer.spec.size * 2))
-    has_ffmpeg = video.ffmpeg_paths() is not None
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
         rows = _todo(conn, instance, model, version, cursor or "", size, cfg.video.enabled)
@@ -103,30 +165,7 @@ def run_score_job(
         ids = [r[0] for r in rows]
         return ids, (ids[-1] if len(ids) == size else None)
 
-    def from_preview(asset_id: str) -> dict[str, float]:
-        img = decode(client.preview(asset_id), target=frame_px)
-        return scorer.score(img)
-
     def work(asset_id: str, batch: int) -> None:
-        if kinds.get(asset_id) == "video" and has_ffmpeg:
-            sc, n = video.score_video(
-                lambda dest, mx: client.video_to(asset_id, dest, max_bytes=mx),
-                scorer.score,
-                cfg.video,
-                size=frame_px,
-                timeout=cfg.timeouts.video_extract_s,
-            )
-            runner.report.add("videos_scored")
-            runner.report.add("video_frames", n)
-        elif kinds.get(asset_id) == "video":
-            # No ffmpeg in this image: use Immich's own preview frame.
-            sc = from_preview(asset_id)
-            runner.report.add("videos_preview_only")
-        else:
-            sc = from_preview(asset_id)
-        with tx(conn):
-            scores.put(conn, instance, asset_id, model, version, sc)
-        runner.report.add("assets_scored")
-        runner.report.add("scores_stored", len(sc))
+        one.score(asset_id, kinds.get(asset_id), runner.report)
 
     return job_id, runner.run(fetch, work)

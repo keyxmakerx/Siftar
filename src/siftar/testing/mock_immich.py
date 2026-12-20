@@ -11,6 +11,7 @@ It plugs into httpx as a transport, so the real client code runs unchanged.
 from __future__ import annotations
 
 import base64
+import datetime as _dt
 import hashlib
 import json
 import re
@@ -62,6 +63,10 @@ USER_TAG = {
     "value": f"{CANARY}/tag",
     "parentId": None,
 }
+
+
+def _when(iso: str) -> _dt.datetime:
+    return _dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
 
 
 @dataclass
@@ -136,6 +141,26 @@ class MockImmich:
     @property
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
+
+    def add_uploads(self, n: int, *, kind: str = "IMAGE", updated_at: str) -> list[str]:
+        """New items, as if just uploaded (test helper). Their previews are generated."""
+        out = []
+        for _ in range(n):
+            a = _asset(len(self.assets), kind)
+            a["updatedAt"] = updated_at
+            a["tags"] = []
+            self.assets.append(a)
+            self._by_id[a["id"]] = a
+            out.append(a["id"])
+        return out
+
+    def touch(self, asset_id: str, updated_at: str, *, new_file: bool = False) -> None:
+        """Change an item's updatedAt; with new_file, also its file (and checksum)."""
+        a = self._by_id[asset_id]
+        a["updatedAt"] = updated_at
+        if new_file:
+            self._fill(a)
+            a["checksum"] = base64.b64encode(hashlib.sha1(updated_at.encode()).digest()).decode()  # noqa: S324
 
     def asset_ids(self) -> list[str]:
         return [a["id"] for a in self.assets]
@@ -520,6 +545,10 @@ class MockImmich:
         else:
             start = (int(body.get("page") or 1) - 1) * size
         pool = [a for a in self.assets if body.get("withDeleted") or not a["isTrashed"]]
+        if body.get("updatedAfter"):
+            # Immich keeps items updated at or after the given time.
+            since = _when(body["updatedAfter"])
+            pool = [a for a in pool if _when(a["updatedAt"]) >= since]
         for album in body.get("albumIds") or []:
             held = self.albums.get(album, {}).get("assets", set())
             pool = [a for a in pool if a["id"] in held]

@@ -82,6 +82,43 @@ job. Families listed in `same_tag_exempt` are not counted for that stop.
 job changed the same tag on the same photo, that change is left alone and
 counted as a conflict. Undo is a dry run unless you pass `--live`.
 
+## Tag new uploads
+
+Each Immich server has a **Tag new uploads** switch, off by default (web
+page: Overview and Settings; command line: `siftar autotag on|off|status
+<server>`). When it is on, the worker asks Immich every `poll_minutes`
+(5) what changed since its last check, and tags new photos and videos for
+real in small batches (`batch_size`, 50), up to `max_items_per_day` (2,000)
+per server in any 24 hours; the rest wait, counted. Settings are in the `[autotag]` section.
+
+- **Before it can be switched on**, the whole library must have been tagged
+  once on that server (a dry run, then a live run), and a tag dry run of the
+  current mapping and model versions must have finished within
+  `dry_run_max_age_h`. Watching starts from where that full run started, so
+  nothing added in between is missed.
+- **What is picked up:** items new to Siftar, items whose file changed (by
+  Immich's checksum), and items a library check found but nothing scored.
+  Not items whose details changed: Siftar's own tag writes change those too.
+- **A change of models or mapping** makes it wait. New items are still
+  counted, but nothing is tagged until you run a new dry run and approve it
+  (switching on again does that).
+- **Every batch is an ordinary live tag job,** with the same rails as any
+  other: kill switch, write rate, breaker, identity check, shift check (on
+  items that already had Siftar tags) and the child-safety filter. The
+  same-tag stop remembers the last `same_tag_min_assets` items across
+  batches, as short keyed hashes (the key is random per install). A batch that a check stops waits for you on the
+  Jobs page. **Pause everything** stops the checks too; a batch it paused
+  goes on by itself when you resume.
+- **If the server's version or key owner changes,** checks stop and it
+  waits for you. Once the server matches what was pinned again (after a
+  planned upgrade or key change, confirm it with **Test and save** in
+  Settings > Immich servers, or `siftar pin <server>`), checks start again
+  on their own.
+- **Undo:** each batch can be undone like any job. History groups a day's
+  batches into one row, with **Undo this day** (dry run first).
+- Polling is the only source. Siftar keeps the last check time, the cursor
+  (an Immich time), counts and item ids; nothing else.
+
 ## Content that is never tagged
 
 Labels that suggest a minor are checked against a fixed list in

@@ -138,6 +138,7 @@ details summary{cursor:pointer;color:var(--pr);font-weight:600;font-size:13px}
 ol.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:0;padding:14px 16px 14px 36px;background:var(--gray);border-radius:16px;font-family:ui-monospace,monospace;font-size:15px}
 h2.sub{margin:0;font-size:15px;font-weight:600}
 .srv .job p{word-break:break-all}
+.at-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px}
 .note.warn{color:var(--warn)}
 .error.warn{color:var(--warn)}
 dialog.wide{max-width:520px;width:calc(100% - 32px)}

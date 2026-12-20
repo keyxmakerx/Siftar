@@ -419,6 +419,29 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
     return _job_out(job_id, result)
 
 
+def cmd_autotag(cfg: Config, args: argparse.Namespace) -> int:
+    from . import autotag
+
+    conn = _open(cfg)
+    cfg.instance(args.instance)  # KeyError for an unknown server
+    if args.autotag_command == "on":
+        try:
+            autotag.switch_on(conn, cfg, args.instance)
+        except autotag.CannotSwitchOn as exc:
+            _out({"refused": exc.reason.value})
+            return 2
+    elif args.autotag_command == "off":
+        autotag.switch_off(conn, args.instance)
+    if args.autotag_command != "status":
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO audit(at, actor, action) VALUES (?, 'cli', ?)",
+                (utcnow(), f"autotag.{args.autotag_command}"),
+            )
+    _out(autotag.view(conn, cfg, args.instance))
+    return 0
+
+
 def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -620,6 +643,14 @@ def build_parser() -> argparse.ArgumentParser:
     sapi = sub.add_parser("api", help="serve the control API and web page")
     sapi.add_argument("--host", default=None)
     sapi.add_argument("--port", type=int, default=None)
+    sat = sub.add_parser("autotag", help="tag new uploads on a server (off by default)")
+    atsub = sat.add_subparsers(dest="autotag_command", required=True)
+    for verb, text in (
+        ("status", "counts and state"),
+        ("on", "switch on, or approve again (needs a recent tag dry run)"),
+        ("off", "switch off; items found so far wait"),
+    ):
+        atsub.add_parser(verb, help=text).add_argument("instance")
     sw = sub.add_parser("worker", help="run jobs queued by the web page")
     sw.add_argument("--once", action="store_true", help="run one pending job, then exit")
     sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
@@ -663,6 +694,7 @@ _COMMANDS = {
     "transfer": cmd_transfer,
     "api": cmd_api,
     "worker": cmd_worker,
+    "autotag": cmd_autotag,
 }
 
 

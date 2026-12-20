@@ -68,11 +68,11 @@ passes or `siftar auth unlock` is run on the server.
 
 | Path | What |
 |---|---|
-| `GET /api/status` | Paused or not, write caps, instances, job counts by state, what waits for you, totals |
+| `GET /api/status` | Paused or not, write caps, instances (each with its tag new uploads state and counts), job counts by state, what waits for you, totals |
 | `GET /api/jobs?page=N` | Jobs, newest first, with their counts |
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A dry run's counts, its safety checks, and whether it can be written |
-| `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone |
+| `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -91,6 +91,8 @@ the API itself, and always start as dry runs.
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
 | `POST /api/jobs/{id}/stop` | Stop a queued or paused job |
 | `POST /api/pause`, `POST /api/resume` | Pause everything, and resume |
+| `POST /api/autotag/{server}` `{"on": true}` | Switch tag new uploads on (or approve again after a change), or off. 409 `dry_run_required`, `needs_backfill`, `no_models` or `mapping_missing` when it can't go on yet |
+| `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |

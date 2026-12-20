@@ -12,14 +12,14 @@ page, which shows the rules you wrote yourself.
 
 | Screen | What you can do |
 |---|---|
-| Overview | See what is running, what waits for you, health and totals |
+| Overview | See what is running, what waits for you, health and totals; switch **Tag new uploads** on or off and see its last check and counts |
 | Jobs | Start a new job (always a dry run), continue, confirm or stop a paused one |
 | Dry runs | Open a dry run's result: counts, safety checks, **Write for real** |
-| History and undo | See every batch of changes; undo a whole job (dry run first, then for real) |
+| History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
-| Settings | Immich servers (add, test, edit, remove, undo), safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), safety limits, theme |
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.

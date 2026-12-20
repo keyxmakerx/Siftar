@@ -26,6 +26,12 @@ notes on the GitHub releases page.
   can open them, and never come back to the page. Servers in `siftar.toml`
   keep working and can be moved to the page.
 - A health dot per server, from the worker's calls in the last few minutes.
+- **Tag new uploads:** a per-server switch, off by default. The worker checks
+  Immich every few minutes for new photos and videos and tags them in small
+  live batches, each an ordinary job with undo. It needs a recent tag dry run
+  of the current models and mapping, waits for a new one when they change,
+  and keeps every safety check on. History groups a day's batches, with
+  **Undo this day**. `siftar autotag on|off|status`.
 
 ### Changed
 
