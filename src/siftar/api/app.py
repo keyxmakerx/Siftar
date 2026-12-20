@@ -32,7 +32,8 @@ from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobState, create_job, job_row
 from ..rails import PAUSE_KV
-from . import auth_routes, model_routes, views
+from ..server_settings import effective
+from . import auth_routes, model_routes, server_routes, views
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 
@@ -204,7 +205,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     # -- reads -----------------------------------------------------------------
 
     def get_status(conn, request, body):  # noqa: ANN001, ANN202
-        return JSONResponse(views.status(conn, cfg))
+        return JSONResponse(views.status(conn, effective(cfg, conn)))
 
     def get_jobs(conn, request, body):  # noqa: ANN001, ANN202
         return JSONResponse(views.jobs(conn, page=_page(request)))
@@ -246,7 +247,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
 
     def post_job(conn, request, body):  # noqa: ANN001, ANN202
         nj = NewJob.model_validate(body)
-        cfg.instance(nj.instance)  # KeyError -> 404 for an unknown instance
+        eff = effective(cfg, conn)  # servers saved on the web page count too
+        eff.instance(nj.instance)  # KeyError -> 404 for an unknown instance
         kind = {
             "inventory": JobKind.INVENTORY,
             "tag": JobKind.TAG,
@@ -267,9 +269,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 into=nj.into,
                 mode=nj.mode or "copy",
             )
-            cfg.instance(spec.source)  # KeyError -> 404
+            eff.instance(spec.source)  # KeyError -> 404
             try:
-                check_roles(cfg, spec)
+                check_roles(eff, spec)
             except RolesMismatch:
                 return _err("roles", 422)
             params = spec.params()
@@ -403,7 +405,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         instance = body.pop("instance", None)
         if not isinstance(instance, str):
             return _err("invalid", 422)
-        cfg.instance(instance)  # KeyError -> 404
+        effective(cfg, conn).instance(instance)  # KeyError -> 404
         try:
             save_id = edit.save(conn, cfg, body)
         except edit.EditRefused as exc:
@@ -453,6 +455,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
         *model_routes.routes(cfg, endpoint),
         *auth_routes.routes(cfg, public, endpoint),
+        *server_routes.routes(cfg, endpoint),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

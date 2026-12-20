@@ -54,6 +54,9 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
     if parked:
         waiting.append({"reason": "parked_items", "items": parked})
+    from ..server_settings import health
+
+    hl = health(conn, cfg)
     pinned = {
         r["id"]: r["key_owner"] is not None
         for r in conn.execute("SELECT id, key_owner FROM instances")
@@ -84,6 +87,9 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
                 "url": i.url,  # the operator's own setting, for the "Open Immich" button
                 "roles": [r.value for r in i.roles],
                 "pinned": pinned.get(i.name, False),
+                "source": "web" if i.from_web else "file",
+                # ok, failing or unknown: from the worker's calls in the health window
+                "health": hl.get(i.name, {}).get("state", "unknown"),
             }
             for i in cfg.instances
         ],

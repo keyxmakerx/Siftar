@@ -43,6 +43,19 @@ def _open(cfg: Config):  # noqa: ANN202
     return conn
 
 
+def _with_saved_servers(cfg: Config) -> Config:
+    """Add the Immich servers saved on the web page, when the database exists."""
+    if not cfg.db_path.exists():
+        return cfg
+    from .server_settings import effective
+
+    conn = connect(cfg.db_path)
+    try:
+        return effective(cfg, conn)
+    finally:
+        conn.close()
+
+
 def cmd_check_config(cfg: Config, args: argparse.Namespace) -> int:
     _out(
         {
@@ -658,6 +671,9 @@ def main(argv: list[str] | None = None) -> int:
     safelog.configure(stream=sys.stderr)
     try:
         cfg = load(args.config)
+        if args.command not in ("api", "worker", "migrate"):
+            # The API and the worker read the saved servers afresh for each job.
+            cfg = _with_saved_servers(cfg)
         return _COMMANDS[args.command](cfg, args)
     except ValidationError as exc:
         # Name the fields that are wrong (schema keys only, never their values).

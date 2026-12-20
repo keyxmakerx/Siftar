@@ -41,6 +41,11 @@ services:
       - ./rules:/etc/siftar/rules:ro                        # your own rules
       - ./secrets:/run/secrets/siftar:ro
       - ./models:/models:ro
+      # The worker's private key for Immich API keys saved on the web page.
+      # Only the worker mounts it; back it up with ./data.
+      - ./keyring:/keyring
+    environment:
+      SIFTAR_KEYRING_DIR: /keyring
     networks: [siftar_internal]
     restart: unless-stopped
 

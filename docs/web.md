@@ -19,10 +19,36 @@ page, which shows the rules you wrote yourself.
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
-| Settings | Servers, safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo), safety limits, theme |
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.
+
+## Immich servers
+
+**Settings → Immich servers** lists every server, whether it was added on the
+page or set in `siftar.toml`. The switcher in the top bar picks the server the
+other pages work on; its dot shows whether the worker reached that server in
+the last few minutes (green), couldn't (amber) or hasn't tried lately (grey).
+
+- **Add server / Edit:** name, address, API key and what Siftar may do there.
+  **Test connection** asks the worker to call the server; **Save** is only
+  possible after a passed test of exactly what is saved, from the last 15
+  minutes. A new address needs the key typed again, because a saved key is
+  tied to its server's name and address.
+- **API keys** are sent once and sealed straight away to a key pair that only
+  the worker holds (X25519, HKDF-SHA256, AES-256-GCM). The web service can
+  store a key but can't open it, and no answer ever contains one. Keys never
+  reach logs, audit rows or the change history in readable form.
+- A key that belongs to a **different Immich account** than the one Siftar
+  remembers needs the server's name typed before it is saved.
+- **Remove** needs the name typed, and is refused while jobs still use the
+  server. Nothing in Immich changes.
+- **Recent changes** lists every add, edit and remove, each with **Undo**
+  while the server is still as that change left it.
+- If the worker's `keyring` folder is lost, saved keys can't be opened: the
+  servers show "Needs its key again" and their jobs wait, paused, until the
+  key is typed in again.
 
 ## Signing in
 

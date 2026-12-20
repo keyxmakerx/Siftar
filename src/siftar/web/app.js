@@ -283,7 +283,49 @@
     passkey_exists: "That passkey is already added.",
     protection_needed: "Add a passkey or an authenticator app first.",
     too_many_passkeys: "That's the most passkeys Siftar keeps. Remove one first.",
+    // Immich servers (Settings > Immich servers)
+    name_taken: "There's already a server with that name. Pick another name.",
+    url_policy: "That address isn't allowed. Use https, or plain http only for an address on your home network (like http://immich-server:2283). Don't put a user name or password in it.",
+    url_required: "Enter the server's address.",
+    key_required: "Enter the API key. A new address, or a server moved from the settings file, needs its key typed again.",
+    keyring_missing: "Siftar's worker isn't ready to keep keys safe yet. Check that it is running and that its keyring folder belongs to user 1000, then try again.",
+    check_not_passed: "The connection test didn't pass, so nothing was saved.",
+    check_used: "That test was already used. Test again, then save.",
+    check_too_old: "That test is more than 15 minutes old. Test again, then save.",
+    check_other_server: "That test was for a different server. Test again, then save.",
+    new_account: "That key belongs to a different Immich account. Type the server's name to confirm.",
+    roles_required: "Pick at least one thing Siftar may do on this server.",
+    in_use: "Jobs still use this server. Let them finish or stop them first.",
+    set_in_file: "This server is set in Siftar's settings file. Remove it there.",
+    confirm_name: "The name you typed doesn't match. Nothing was removed.",
+    server_changed_since: "This server has changed since then, so that change can't be undone. Undo the newer change first.",
+    server_undone: "That change was already undone.",
+    server_undo_of_undo: "An undo can't be undone. Make the change again instead.",
   };
+
+  // Why a connection test failed, in plain words.
+  const CHECK_FAILS = {
+    http_auth: "Immich didn't accept that API key.",
+    connect: "Siftar couldn't reach that address. Check it, and that Siftar's worker is on the same network as Immich.",
+    timeout: "That address didn't answer in time.",
+    bad_response: "Something answered at that address, but it doesn't look like Immich.",
+    http_404: "Something answered at that address, but it doesn't look like Immich.",
+    http_4xx: "Immich refused the request. Check the API key's permissions.",
+    http_5xx: "Immich answered with an error. Try again in a minute.",
+    http_429: "Immich is busy. Try again in a minute.",
+    secret_missing: "Siftar couldn't open the saved key. Type the key again.",
+    url_policy: "That address isn't allowed. Use https, or plain http only on your home network.",
+    not_found: "That server isn't set up any more.",
+  };
+
+  // What Siftar may do on a server, in plain words.
+  const ROLES = [
+    ["tag", "Tag photos", "Add Siftar's tags to items"],
+    ["reorganize", "Sort with rules", "Albums, archive, favourites and the other rule actions"],
+    ["source", "Copy from here", "A transfer's source"],
+    ["target", "Copy to here", "A transfer's target"],
+  ];
+  const roleName = (r) => (ROLES.find((x) => x[0] === r) || [r, words(r)])[1];
 
   class ApiError extends Error {
     constructor(code, status) {
@@ -503,11 +545,7 @@
         else if (!["jobs", "dry-runs", "history", "rules"].includes(page())) location.hash = "#/jobs";
       },
     });
-    instEl = h("select", {
-      "aria-label": "Immich server",
-      onchange: (e) => { localStorage.setItem(INST, e.target.value); paintShell(); render(true); },
-    });
-    const instWrap = h("label.inst", { id: "inst" }, h("span.dot", { id: "inst-dot" }), instEl);
+    instEl = h("div.inst", { id: "inst" });
     sideEl = h("nav.side", { "aria-label": "Sections" });
     for (const item of NAV) {
       if (typeof item === "string") add(sideEl, [h("small", item)]);
@@ -527,7 +565,7 @@
         h("a.logo", { href: "#/overview" }, icon("sieve"), "Siftar"),
         h("label.search", icon("search"), search),
         h("div.end",
-          instWrap,
+          instEl,
           h("button.icon-btn", { id: "theme-btn", type: "button", onclick: () => {
             const dark = document.documentElement.classList.contains("dark");
             localStorage.setItem(THEME, dark ? "light" : "dark");
@@ -546,13 +584,8 @@
     const st = S.status;
     if (!st) return;
     const cur = instanceId();
-    instEl.replaceChildren(...st.instances.map((i) =>
-      h("option", { value: i.id, selected: i.id === cur }, i.id)));
-    document.getElementById("inst").hidden = st.instances.length === 0;
+    paintSwitcher(st.instances, cur);
     const inst = st.instances.find((i) => i.id === cur);
-    const dotEl = document.getElementById("inst-dot");
-    dotEl.className = inst && inst.pinned ? "dot" : "dot muted";
-    dotEl.title = inst && inst.pinned ? "Connected and checked" : "Not checked yet";
     const ib = document.getElementById("immich-btn");
     ib.hidden = !(inst && inst.url);
     if (inst && inst.url) ib.href = inst.url;
@@ -586,6 +619,82 @@
       stripEl.replaceChildren();
     }
   }
+
+  // ------------------------------------------------------- server switcher
+  //
+  // A menu button, not a native <select>: the browser draws a select's list
+  // itself, so it can't line up with the pill or follow the theme.
+
+  const HEALTH = {
+    ok: ["dot", "Reachable"],
+    failing: ["dot warn", "Can't reach it right now"],
+    unknown: ["dot muted", "Not checked lately"],
+  };
+  const healthOf = (i) => HEALTH[i.health] || HEALTH.unknown;
+
+  function healthDot(i) {
+    const [cls, label] = healthOf(i);
+    return h("span", { class: cls, role: "img", "aria-label": label, title: label });
+  }
+
+  function paintSwitcher(list, cur) {
+    const open = instEl.querySelector(".menu:not([hidden])") !== null;
+    if (!list.length) {
+      instEl.replaceChildren(h("a.btn.o", { href: "#/settings/servers" }, icon("plus"), h("span.lbl", "Add Immich server")));
+      return;
+    }
+    const current = list.find((i) => i.id === cur) || list[0];
+    const items = list.map((i) => h("button.mopt", {
+      type: "button", role: "menuitemradio", "aria-checked": i.id === current.id ? "true" : "false",
+      "data-id": i.id,
+      onclick: () => choose(i.id),
+    }, healthDot(i), h("span.nm", i.id), h("span.hl", healthOf(i)[1]), i.id === current.id ? icon("check") : h("span.ck")));
+    const menu = h("div.menu", { role: "menu", "aria-label": "Immich servers", hidden: !open },
+      h("div.mh", "Immich server"), ...items,
+      h("div.sep"),
+      h("a.mopt", { href: "#/settings/servers", role: "menuitem", onclick: () => closeMenu() }, icon("gear"), h("span.nm", "Manage servers")));
+    const pillBtn = h("button.pillbtn", {
+      type: "button", "aria-haspopup": "menu", "aria-expanded": open ? "true" : "false",
+      "aria-label": `Immich server: ${current.id}. ${healthOf(current)[1]}.`,
+      onclick: () => (menu.hidden ? openMenu() : closeMenu()),
+      onkeydown: (e) => { if (e.key === "ArrowDown") { e.preventDefault(); openMenu(); } },
+    }, healthDot(current), h("span.nm", current.id), icon("down"));
+    menu.addEventListener("keydown", (e) => {
+      const opts = [...menu.querySelectorAll(".mopt")];
+      const at = opts.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); opts[(at + 1) % opts.length].focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); opts[(at - 1 + opts.length) % opts.length].focus(); }
+      else if (e.key === "Home") { e.preventDefault(); opts[0].focus(); }
+      else if (e.key === "End") { e.preventDefault(); opts[opts.length - 1].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); closeMenu(); pillBtn.focus(); }
+      else if (e.key === "Tab") closeMenu();
+    });
+    instEl.replaceChildren(pillBtn, menu);
+
+    function openMenu() {
+      menu.hidden = false;
+      pillBtn.setAttribute("aria-expanded", "true");
+      (menu.querySelector('[aria-checked="true"]') || menu.querySelector(".mopt")).focus();
+    }
+    function choose(id) {
+      localStorage.setItem(INST, id);
+      closeMenu();
+      pillBtn.focus();
+      paintShell();
+      render(true);
+    }
+  }
+
+  function closeMenu() {
+    const menu = instEl && instEl.querySelector(".menu");
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    instEl.querySelector(".pillbtn")?.setAttribute("aria-expanded", "false");
+  }
+
+  document.addEventListener("click", (e) => {
+    if (instEl && !instEl.contains(e.target)) closeMenu();
+  });
 
   async function refresh() {
     S.status = await api("status");
@@ -1096,7 +1205,8 @@
 
     if (!st.instances.length) {
       out.push(card("No Immich server set up yet",
-        h("p.say", "Add one to Siftar's settings file, then reload this page. The README shows how.")));
+        h("p.say", "Add the Immich server Siftar should work on. You'll need its address and an API key."),
+        h("div.head", linkBtn("Add Immich server", "#/settings/servers"))));
       return out;
     }
 
@@ -1136,8 +1246,8 @@
     const backend = (models.models || []).map((m) => m.backend).find(Boolean);
     const health = card("Health",
       ...st.instances.map((i) => h("div.check",
-        h(i.pinned ? "span.dot" : "span.dot.muted"),
-        h("div", h("b", i.id), h("div.note", i.pinned ? "Connected and checked" : "Not checked yet. Run a job to check it.")))),
+        healthDot(i),
+        h("div", h("b", i.id), h("div.note", healthOf(i)[1])))),
       checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (siftar bench) on the server."),
       checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Siftar is paused." : "On"));
     out.push(h("div.g2", waitCard, health));
@@ -1979,8 +2089,9 @@
     ];
     if (!ready) {
       out.push(card("Set up two servers first",
-        h("p.say", "Siftar needs one server marked as a source and another marked as a target in its settings file."),
-        h("p.note", "Add roles = [\"source\"] to the server you copy from and roles = [\"target\"] to the one you copy to, then reload this page.")));
+        h("p.say", "Siftar needs one server it may copy from and another it may copy to."),
+        h("p.note", "In Settings > Immich servers, tick \"Copy from here\" on one server and \"Copy to here\" on the other."),
+        h("div.head", linkBtn("Open server settings", "#/settings/servers", "g"))));
     }
     out.push(...jobList(list, "No transfers yet."));
     out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
@@ -2144,11 +2255,15 @@
   };
 
   // ------------------------------------------------------------- settings
+  //
+  // Settings is split into sections, each with its own route
+  // (#/settings, #/settings/servers, #/settings/security, ...). A section is
+  // [key, label, async render(query)] and returns an array of nodes. "general"
+  // is the default and lives at plain #/settings.
 
-  SCREENS.settings = async () => {
-    const st = S.status;
+  function themeChips() {
     const theme = localStorage.getItem(THEME) || "system";
-    const themes = h("div.chips", { role: "group", "aria-label": "Theme" },
+    return h("div.chips", { role: "group", "aria-label": "Theme" },
       ...[["system", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, label]) =>
         h(theme === k ? "button.chip.cur" : "button.chip", {
           type: "button", "aria-pressed": theme === k ? "true" : "false",
@@ -2158,23 +2273,280 @@
             render(false);
           },
         }, label)));
+  }
+
+  async function generalSection() {
+    const st = S.status;
     return [
-      head("Settings"),
-      card("Immich servers", st.instances.length
-        ? h("div.scroll", h("table",
-          h("thead", h("tr", h("th", "Name"), h("th", "Used for"), h("th", "Checked"))),
-          h("tbody", ...st.instances.map((i) => h("tr",
-            h("td", h("b", i.id)),
-            h("td", i.roles.map(words).join(", ")),
-            h("td", i.pinned ? pill("Yes", "ok") : pill("Not yet")))))))
-        : h("p.note", "None yet.")),
+      card("Look", themeChips()),
       card("Safety",
         checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
         checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
         checkLine("ok", "Dry run first", "Every job starts as a dry run.")),
-      card("Look", themes),
-      h("p.note", "Servers, limits and schedules are set in Siftar's settings file. Keys are never shown here."),
+      h("p.note", "Limits and schedules are set in Siftar's settings file."),
     ];
+  }
+
+  // --------------------------------------------- settings: Immich servers
+  //
+  // Add, test, edit and remove Immich servers. An API key is typed once and
+  // sent once, to be sealed for Siftar's worker; it never comes back to this
+  // page. Saving needs a passed connection test of exactly what is saved.
+
+  const CHANGE_WORDS = { add: "Added", edit: "Changed", remove: "Removed", undo: "Undo" };
+
+  async function serversSection(query) {
+    const [data, st] = [await api("servers"), S.status];
+    const first = query.get("first") === "1" || !data.servers.length;
+    const out = [];
+    const slot = h("div");
+
+    if (first) {
+      out.push(card(data.servers.length ? "Add another Immich server" : "Add your first Immich server",
+        h("p.say", "Siftar works on your Immich library through Immich's own API. Give it the server's address and an API key, test the connection, then save."),
+        h("p.note", "To make an API key: in Immich, open Account settings > API keys > New API key. Copy the key once it is shown; Immich doesn't show it again.")));
+    } else {
+      out.push(h("p.say", `${data.servers.length === 1 ? "One Immich server" : `${num(data.servers.length)} Immich servers`} set up. Keys are kept sealed for Siftar's worker and are never shown here.`));
+    }
+    if (data.keyring !== "ready") {
+      out.push(card(null, checkLine("warn", "Waiting for Siftar's worker",
+        "The worker keeps API keys safe, and it isn't ready yet. Check that Siftar's worker is running and that its keyring folder belongs to user 1000 (see the install guide), then reload this page.")));
+    } else if (data.servers.some((x) => x.key === "needs_new")) {
+      out.push(card(null, checkLine("warn", "Some servers need their API key again",
+        "Siftar's key folder was replaced, so keys saved before can't be opened. Jobs on those servers wait until you type the key again. Nothing in Immich changed.")));
+    }
+
+    const add = btn("Add server", { icon: "plus", disabled: data.keyring !== "ready",
+      onclick: async () => { if (await serverDialog(null)) render(true); } });
+    out.push(h("div.head", h("h2.sub", "Servers"), h("div.end", add)));
+
+    if (!data.servers.length) {
+      out.push(card(null, h("p.note", "No servers yet.")));
+    }
+    for (const x of data.servers) out.push(serverCard(x, data, slot));
+    out.push(slot);
+
+    if (data.changes.length) out.push(changesCard(data.changes));
+    out.push(h("p.note", "Plain http is only allowed for addresses on your home network. Anything else needs https with a valid certificate. Siftar's worker makes every connection; this page never talks to Immich."));
+    if (st && first && data.servers.length) {
+      out.push(h("div.head", linkBtn("Go to the overview", "#/overview", "g")));
+    }
+    return out;
+  }
+
+  function serverCard(x, data, slot) {
+    const pills = [healthPill(x)];
+    if (x.source === "file") pills.push(pill("Set in settings file"));
+    if (x.key === "needs_new") pills.push(pill("Needs its key again", "warn"));
+    const acts = [];
+    acts.push(btn("Test", { kind: "g", icon: "refresh", onclick: (e) => act(e.currentTarget, slot, async () => {
+      const res = await runCheck({ name: x.id });
+      slot.replaceChildren(checkResult(res, x.id));
+    }) }));
+    acts.push(btn(x.source === "file" ? "Move to this page" : "Edit", { kind: "g",
+      disabled: data.keyring !== "ready",
+      onclick: async () => { if (await serverDialog(x)) render(true); } }));
+    if (x.source === "web") {
+      acts.push(btn("Remove", { kind: "x", icon: "trash", onclick: (e) => act(e.currentTarget, slot, async () => {
+        const ok = await confirmDialog({
+          title: `Remove ${x.id}?`,
+          body: [x.in_use ? `${num(x.in_use)} jobs still use ${x.id}. Let them finish or stop them first.`
+            : `Siftar stops using ${x.id}. Nothing in Immich changes, and Siftar's history for it is kept. You can undo this below.`],
+          ok: "Remove", danger: true, typeToConfirm: x.in_use ? null : x.id,
+        });
+        if (!ok || x.in_use) return;
+        await api(`servers/${encodeURIComponent(x.id)}/remove`, { confirm_name: x.id });
+        await refresh();
+        render(true);
+      }) }));
+    }
+    return h("section.card.srv",
+      h("div.job",
+        h("h3", x.id, ...pills),
+        h("div.act", ...acts),
+        h("p", x.url),
+        h("p", x.roles.map(roleName).join(", ") || "Nothing allowed yet"),
+        h("p.note", x.server_version ? `Immich ${x.server_version}. The key's account is checked before every batch.` : "Immich version and account not checked yet. Press Test.")));
+  }
+
+  function healthPill(x) {
+    return x.health && x.health.state === "ok" ? pill("Reachable", "ok")
+      : x.health && x.health.state === "failing" ? pill("Can't reach it", "warn")
+        : pill("Not checked lately");
+  }
+
+  function changesCard(changes) {
+    const slot = h("div");
+    return card("Recent changes",
+      h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "Server"), h("th", "Change"), h("th.r", ""))),
+        h("tbody", ...changes.map((c) => h("tr",
+          h("td", when(c.at)),
+          h("td", h("b", c.instance)),
+          h("td", CHANGE_WORDS[c.kind] || words(c.kind)),
+          h("td.r", c.undone ? pill("Undone")
+            : c.can_undo ? btn("Undo", { kind: "g", icon: "undo", onclick: (e) => act(e.currentTarget, slot, async () => {
+              const ok = await confirmDialog({
+                title: `Undo this change to ${c.instance}?`,
+                body: [c.kind === "add" ? `Siftar stops using ${c.instance} again.`
+                  : c.kind === "remove" ? `${c.instance} comes back with its saved key.`
+                    : `${c.instance} goes back to its address, key and settings from before.`],
+                ok: "Undo",
+              });
+              if (!ok) return;
+              await api(`servers/changes/${c.id}/undo`, {});
+              await refresh();
+              render(true);
+            }) }) : null)))))),
+      slot);
+  }
+
+  // Ask the worker to test a server, and wait for its answer (about 30 s at most).
+  async function runCheck(body, onWait) {
+    const { check } = await api("servers/check", body);
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, i < 5 ? 600 : 1000));
+      const res = await api(`servers/checks/${check}`);
+      if (res.state === "ok" || res.state === "failed") return res;
+      if (i === 8 && onWait) onWait();
+    }
+    return { id: check, state: "waiting" };
+  }
+
+  function checkResult(res, name) {
+    if (res.state === "waiting") {
+      return h("div.error.warn", { role: "status" }, icon("alert"),
+        h("span", "Siftar's worker hasn't answered yet. Check that it's running, then test again."));
+    }
+    if (res.state === "failed") {
+      return h("div.error", { role: "alert" }, icon("alert"),
+        h("span", CHECK_FAILS[res.code] || "The test didn't pass."));
+    }
+    const ic = icon("check");
+    ic.classList.add("ok");
+    const extra = [];
+    if (res.same && !res.same.account) extra.push(h("div.note.warn", `This key belongs to a different Immich account than before. Saving needs the name ${name} typed.`));
+    else if (res.same && !res.same.version) extra.push(h("div.note", "Immich was updated since Siftar last checked. Saving accepts the new version."));
+    return h("div.check", { role: "status" }, ic,
+      h("div", h("b", `Connected to Immich ${res.server_version}`), ...extra));
+  }
+
+  // The add / edit dialog. Resolves true when something was saved.
+  function serverDialog(x) {
+    const adding = !x;
+    const moving = x && x.source === "file";
+    return new Promise((resolve) => {
+      const d = h("dialog.wide", { "aria-labelledby": "srv-t" });
+      const done = (v) => { d.close(); d.remove(); resolve(v); };
+      const name = h("input.in", { id: "srv-name", type: "text", autocomplete: "off", spellcheck: "false",
+        maxlength: 32, placeholder: "archive", value: x ? x.id : "", disabled: !adding,
+        "aria-describedby": "srv-name-n" });
+      const url = h("input.in", { id: "srv-url", type: "url", autocomplete: "off", spellcheck: "false",
+        placeholder: "http://immich-server:2283", value: x ? x.url : "", "aria-describedby": "srv-url-n" });
+      const key = h("input.in", { id: "srv-key", type: "password", autocomplete: "off", spellcheck: "false",
+        placeholder: adding || moving ? "" : "Leave empty to keep the saved key", "aria-describedby": "srv-key-n" });
+      const boxes = ROLES.map(([r, label, hint]) => {
+        const cb = h("input", { type: "checkbox", value: r, checked: x ? x.roles.includes(r) : r === "tag" || r === "reorganize" });
+        return h("label.cb", cb, h("span", h("b", label), h("span.note", hint)));
+      });
+      const confirm = h("input.in", { id: "srv-confirm", type: "text", autocomplete: "off", spellcheck: "false" });
+      const confirmRow = h("label.f", { for: "srv-confirm", hidden: true }, `Type ${x ? x.id : "the name"} to confirm the new account`, confirm);
+      const result = h("div", { "aria-live": "polite" });
+      const errSlot = h("div");
+      const test = btn("Test connection", { kind: "g", icon: "refresh" });
+      const save = btn("Save", { icon: "save", disabled: true });
+      let passed = null; // the check that passed, for exactly these fields
+
+      const fields = () => {
+        const roles = boxes.map((b) => b.querySelector("input")).filter((c) => c.checked).map((c) => c.value);
+        return { name: name.value.trim(), url: url.value.trim().replace(/\/+$/, ""), key: key.value.trim(), roles };
+      };
+      const stale = () => {
+        // Any change to the address, key or name means testing again.
+        passed = null;
+        save.disabled = true;
+        confirmRow.hidden = true;
+        result.replaceChildren();
+      };
+      for (const el of [name, url, key]) el.addEventListener("input", stale);
+      confirm.addEventListener("input", () => {
+        save.disabled = !passed || confirm.value.trim() !== fields().name;
+      });
+
+      test.addEventListener("click", () => act(test, errSlot, async () => {
+        stale();
+        const f = fields();
+        if ((adding || moving) && !f.key) throw new ApiError("key_required", 0);
+        if (adding && !f.url) throw new ApiError("url_required", 0);
+        const body = { name: f.name, adding };
+        if (adding || f.url !== x.url) body.url = f.url;
+        if (f.key) body.api_key = f.key;
+        if (!adding && !moving && !f.key && f.url === x.url) delete body.url;
+        save.disabled = true;
+        result.replaceChildren(h("p.note", "Testing. Siftar's worker is calling the server…"));
+        const res = await runCheck(body, () => result.replaceChildren(h("p.note", "Still testing. This can take up to 30 seconds…")));
+        result.replaceChildren(checkResult(res, f.name));
+        if (res.state !== "ok") return;
+        passed = res.id;
+        // The key has been sealed for the worker; this page lets go of it.
+        if (f.key) { key.value = ""; key.placeholder = "Key tested and kept for saving"; }
+        const newAccount = res.same && !res.same.account;
+        confirmRow.hidden = !newAccount;
+        save.disabled = newAccount;
+        (newAccount ? confirm : save).focus();
+      }));
+
+      save.addEventListener("click", () => act(save, errSlot, async () => {
+        const f = fields();
+        const body = { name: f.name, check: passed, roles: f.roles };
+        if (!confirmRow.hidden) body.confirm_name = confirm.value.trim();
+        await api("servers", body);
+        await refresh();
+        done(true);
+      }));
+
+      add(d, [
+        h("h2", { id: "srv-t" }, adding ? "Add an Immich server" : moving ? `Move ${x.id} to this page` : `Edit ${x.id}`),
+        moving ? h("p.say", "This server is set in Siftar's settings file. Type its API key here to keep it on this page instead; then you can delete its key file and its block in the settings file.") : null,
+        h("label.f", { for: "srv-name" }, "Name", name),
+        h("p.note", { id: "srv-name-n" }, adding ? "A short name for Siftar's pages and history, like archive. Lowercase letters, numbers and dashes." : "The name can't change, because Siftar's history uses it."),
+        h("label.f", { for: "srv-url" }, "Address", url),
+        h("p.note", { id: "srv-url-n" }, "The address Siftar's worker uses to reach Immich."),
+        h("label.f", { for: "srv-key" }, "API key", key),
+        h("p.note", { id: "srv-key-n" }, "Sent once, sealed so only Siftar's worker can read it, and never shown again."),
+        h("fieldset.roles", h("legend", "Siftar may"), ...boxes),
+        confirmRow,
+        result, errSlot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => done(false) }), test, save),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(false); });
+      document.body.appendChild(d);
+      d.showModal();
+      (adding ? name : moving ? key : url).focus();
+    });
+  }
+
+  const SETTINGS_SECTIONS = [
+    ["general", "General", generalSection],
+    ["servers", "Immich servers", (q) => serversSection(q)],
+  ];
+
+  // "#/settings/servers?first=1" -> ["servers", URLSearchParams("first=1")]
+  function settingsRoute(arg) {
+    const [key, query] = String(arg || "").split("?");
+    return [key || "general", new URLSearchParams(query || "")];
+  }
+
+  SCREENS.settings = async (arg) => {
+    const [key, query] = settingsRoute(arg);
+    const sec = SETTINGS_SECTIONS.find((s) => s[0] === key) || SETTINGS_SECTIONS[0];
+    const tabs = h("nav.tabs", { "aria-label": "Settings sections" },
+      ...SETTINGS_SECTIONS.map(([k, label]) => h("a", {
+        href: k === "general" ? "#/settings" : `#/settings/${k}`,
+        class: k === sec[0] ? "cur" : null,
+        "aria-current": k === sec[0] ? "page" : null,
+      }, label)));
+    return [head("Settings"), tabs, ...await sec[2](query)];
   };
 
   // ---------------------------------------------------------------- start
