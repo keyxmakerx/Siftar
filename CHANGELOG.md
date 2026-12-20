@@ -9,6 +9,16 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Your own tags, taught by example.** Pick one of your Immich tags or
+  albums as examples (20 or more) and name the tag; Siftar learns from
+  Immich's own CLIP embeddings, shows how it did on items it didn't learn
+  from (found, missed, wrongly picked, as counts) with a strictness slider,
+  and once you switch a version on, the usual tag dry run adds
+  `Siftar/Custom/<name>` to similar items. Versions, switch back in History,
+  and the same rails and undo as model tags. Names that suggest a minor are
+  refused; learned tags wait for the child-safety models on every item.
+  Embeddings are kept in Siftar's database only. See
+  [docs/tagging.md](docs/tagging.md).
 - **Ready-to-use models.** Models > Add from catalogue (or `siftar models
   catalogue add <name>`) adds a starter model: a photo tagger
   (`vit-photo-tagger`) and a drawing and 3D tagger (`wd-vit-tagger`), both
