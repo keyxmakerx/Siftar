@@ -33,7 +33,7 @@ from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobState, create_job, job_row
 from ..rails import PAUSE_KV
 from ..server_settings import effective
-from . import account_routes, auth_routes, model_routes, server_routes, views
+from . import account_routes, auth_routes, autotag_routes, model_routes, server_routes, views
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 
@@ -457,6 +457,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *auth_routes.routes(cfg, public, endpoint),
         *server_routes.routes(cfg, endpoint),
         *account_routes.routes(cfg, endpoint),
+        *autotag_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

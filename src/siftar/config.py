@@ -244,6 +244,16 @@ class TaggingConfig(_Strict):
     dry_run_max_age_h: float = Field(72, gt=0)
 
 
+class AutotagConfig(_Strict):
+    # Tag new uploads. Each server is switched on from the web page (off by
+    # default); these settings shape how it runs once it is on.
+    poll_minutes: int = Field(5, ge=1, le=24 * 60)  # how often Immich is asked what is new
+    batch_size: int = Field(50, ge=1, le=500)  # items in one live tag batch
+    max_items_per_day: int = Field(2000, ge=1)  # across all batches on one server
+    # Each check re-reads this far back, in case a clock is a little off.
+    overlap_minutes: int = Field(10, ge=0, le=24 * 60)
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -280,6 +290,7 @@ class Config(_Strict):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     accel: AccelConfig = Field(default_factory=AccelConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
+    autotag: AutotagConfig = Field(default_factory=AutotagConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)

@@ -3,7 +3,9 @@
 The API never runs a job itself. It writes a ``pending`` row; the worker
 claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
-since its dry run is not run: it pauses with ``rules_changed``.
+since its dry run is not run: it pauses with ``rules_changed``. So does a
+batch of tag new uploads whose model versions changed since it was queued.
+When idle, the worker also tends model updates and tag new uploads.
 """
 
 from __future__ import annotations
@@ -72,9 +74,16 @@ def run_one(
     kw = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
+        auto = live and kind is JobKind.TAG and bool(params.get("auto"))
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
+        if auto:
+            from .autotag import batch_stale
+
+            if batch_stale(conn, cfg, row):
+                set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+                return job_id
         try:
             client_cm = client_factory(cfg, instance)
         except SecretMissing:
@@ -82,7 +91,19 @@ def run_one(
             set_state(conn, job_id, JobState.PAUSED, PauseReason.WAITING_FOR_KEY)
             return job_id
         with client_cm as client:
-            if kind is JobKind.INVENTORY:
+            if auto:
+                from .autotag import run_batch
+
+                run_batch(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    job_id,
+                    confirm=bool(params.get("confirm")),
+                    **kw,
+                )
+            elif kind is JobKind.INVENTORY:
                 from .inventory import run_inventory
 
                 run_inventory(conn, cfg, instance, client, job_id=job_id, **kw)
@@ -202,6 +223,18 @@ def tend_servers(
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_autotag(
+    conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
+) -> None:
+    """Tag new uploads: check switched-on servers that are due, queue batches."""
+    from .autotag import AUTOTAG_FAILED, tend
+
+    try:
+        tend(conn, cfg, client_factory)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(AUTOTAG_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
@@ -216,4 +249,5 @@ def loop(
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()
                 tend_models(conn, cfg)
+            tend_autotag(conn, cfg)
             time.sleep(poll_s)

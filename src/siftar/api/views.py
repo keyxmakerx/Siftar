@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from .. import autotag
 from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
@@ -24,6 +25,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
         # rules that send items to the trash: writing needs the server's name typed
         "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
+        # a batch of tag new uploads (see autotag.py)
+        "auto": r["kind"] == JobKind.TAG.value and bool(params.get("auto")),
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],
@@ -51,6 +54,10 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
             " GROUP BY pause_reason ORDER BY pause_reason"
         )
     ]
+    for i in cfg.instances:
+        at = autotag.load(conn, i.name)
+        if at.get("on") and at.get("waiting"):
+            waiting.append({"reason": f"autotag_{at['waiting']}", "instance": i.name, "servers": 1})
     parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
     if parked:
         waiting.append({"reason": "parked_items", "items": parked})
@@ -90,6 +97,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
                 "source": "web" if i.from_web else "file",
                 # ok, failing or unknown: from the worker's calls in the health window
                 "health": hl.get(i.name, {}).get("state", "unknown"),
+                "autotag": autotag.view(conn, cfg, i.name),  # tag new uploads
             }
             for i in cfg.instances
         ],
@@ -177,14 +185,31 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
 
 
 def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:
+    """Changes by job and batch. Tag new uploads makes many small batches, so
+    those are grouped by server and day (UTC), with the day's jobs listed."""
     sql = (
-        "SELECT l.job_id, l.batch, j.kind, MIN(l.at) AS at, l.action, COUNT(*) AS n,"
+        "SELECT l.job_id, l.batch, j.kind, j.instance, j.params, j.mode, j.created_at,"
+        " MIN(l.at) AS at, l.action, COUNT(*) AS n,"
         " SUM(l.undone_by IS NOT NULL) AS undone FROM ledger l JOIN jobs j ON j.id = l.job_id"
         " GROUP BY l.job_id, l.batch, l.action ORDER BY l.job_id DESC, l.batch DESC"
     )
-    groups: dict[tuple[int, int], dict[str, Any]] = {}
+    autos = {
+        r["id"]
+        for r in conn.execute(
+            "SELECT id, params FROM jobs WHERE kind = ? AND mode = ? AND params LIKE '%\"auto\"%'",
+            (JobKind.TAG.value, JobMode.LIVE.value),
+        )
+        if json.loads(r["params"] or "{}").get("auto")
+    }
+    groups: dict[tuple[object, ...], dict[str, Any]] = {}
     for row in conn.execute(sql):
-        key = (row["job_id"], row["batch"])
+        params = json.loads(row["params"] or "{}")
+        auto = row["job_id"] in autos or (
+            # an undo of tag new uploads batches is grouped the same way
+            row["kind"] == JobKind.UNDO.value and params.get("target") in autos
+        )
+        day = row["created_at"][:10]
+        key = (row["kind"], row["instance"], day) if auto else (row["job_id"], row["batch"])
         g = groups.setdefault(
             key,
             {
@@ -198,7 +223,13 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
                 "undoable": 0,
             },
         )
-        g["changes"][row["action"]] = row["n"]
+        if auto:
+            g.update(auto=True, day=day, instance=row["instance"])
+            g.setdefault("jobs", [])
+            if row["job_id"] not in g["jobs"]:
+                g["jobs"].append(row["job_id"])
+            g["at"] = min(g["at"], row["at"])
+        g["changes"][row["action"]] = g["changes"].get(row["action"], 0) + row["n"]
         g["undone"] += row["undone"]
         g["total"] += row["n"]
         if not row["action"].endswith(".create"):  # made tags and albums are kept on undo

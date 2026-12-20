@@ -296,4 +296,28 @@ MIGRATIONS: list[str] = [
         used_at     TEXT
     )
     """,
+    # 10: tag new uploads (see autotag.py): items found by the watcher, waiting
+    # for a batch. Rows hold ids only and go once their batch is done. The
+    # checksum is Immich's hash of the original file, to tell an edited file
+    # from a touched one.
+    """
+    CREATE TABLE autotag_queue (
+        instance   TEXT NOT NULL REFERENCES instances(id),
+        asset_id   TEXT NOT NULL,
+        found_at   TEXT NOT NULL,
+        job_id     INTEGER REFERENCES jobs(id),    -- the batch it is in (NULL: waiting)
+        PRIMARY KEY (instance, asset_id)
+    );
+    CREATE INDEX autotag_queue_job ON autotag_queue(job_id);
+
+    -- The runaway-tag check's memory across batches: the last few items the
+    -- watcher tagged, each as a list of hashed tag keys (never tag names).
+    CREATE TABLE autotag_window (
+        instance   TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        tag_keys   TEXT NOT NULL,                   -- space-separated hashes
+        PRIMARY KEY (instance, seq)
+    );
+    ALTER TABLE assets ADD COLUMN checksum TEXT
+    """,
 ]
