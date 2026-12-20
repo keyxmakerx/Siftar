@@ -249,6 +249,17 @@ def _sample_others(
     return sorted(rng.sample(pool, min(n, len(pool))))
 
 
+def _library(conn: sqlite3.Connection, instance: str, types: tuple[str, ...]) -> int:
+    marks = ",".join("?" * len(types))
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM assets WHERE instance = ? AND type IN ({marks})"  # noqa: S608
+            " AND status != 'parked'",
+            (instance, *types),
+        ).fetchone()[0]
+    )
+
+
 def _known(conn: sqlite3.Connection, instance: str, ids: list[str]) -> list[str]:
     out = []
     for i in range(0, len(ids), 500):
@@ -414,12 +425,15 @@ def _run(
             _fail_counts(conn, job_id, {**runner.report.counts(), "examples": n_pos})
             raise TooFewExamples()
         x = np.vstack([vecs[a] for a in ids])
-        result = probe.learn(x, y, seed=lid)
+        lib_others = max(0, _library(conn, instance, types) - len(examples))
+        result = probe.learn(x, y, seed=lid, library_others=lib_others)
         v = lstore.next_version(conn, lid)
+        # Raw held-out counts; the page scales the wrong picks to the library.
         curve = {
             "steps": result.steps,
             "meets_target": result.meets_target,
             "target": probe.TARGET_PRECISION,
+            "library_others": lib_others,
         }
         with tx(conn):
             conn.execute(

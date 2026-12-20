@@ -2679,13 +2679,15 @@
       const s = steps[i];
       const ex = s.found + s.missed;
       const oth = v.others;
-      const guess = oth ? Math.round((s.wrong / oth) * others) : 0;
+      // The others were a sample: scale its wrong picks to the whole library.
+      const guess = oth ? Math.round((s.wrong / oth) * Math.max(others, oth)) : 0;
+      const right = s.found ? s.found / (s.found + (s.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
       sum.replaceChildren(
         h("div.g4",
           stat("Found", s.found, `of ${num(ex)} held-back examples`),
           stat("Missed", s.missed, `${pctOf(s.missed, ex)} of them`),
-          stat("Wrongly picked", s.wrong, `of ${num(oth)} other items`),
-          h("div.card.stat", h("i", "When it says yes"), h("b", pctOf(s.found, s.found + s.wrong)), h("span.note", "it's right this often"))),
+          stat("Wrongly picked", s.wrong, `of ${num(oth)} other items tested`),
+          h("div.card.stat", h("i", "When it says yes"), h("b", `${Math.round(100 * right)}%`), h("span.note", "it's right about this often, across your library"))),
         h("p.note", `Tested on items it didn't learn from. At this strictness, about ${num(guess)} of your other ${num(others)} items may get the tag too.`));
     };
     const range = h("input", {
@@ -2736,6 +2738,10 @@
     if (t.check.state === "passed") lines.push(h("p.say", `Examples: ${src}, ${num(t.check.items)} photos.`));
     else if (t.check.state === "failed") lines.push(checkLine("err", `Examples: ${src}`, CHECK_WORDS[t.check.code] || "Siftar couldn't reach Immich to look. Check again in a moment."));
     else lines.push(h("p.say", `Examples: ${src}. Siftar is looking for them in Immich…`));
+    if (data.servers[t.instance] && !data.servers[t.instance].safety_model) {
+      lines.push(checkLine("warn", "Needs a model with the child-safety labels",
+        "Siftar adds your own tags only to photos such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."));
+    }
     if (!ml) lines.push(checkLine("warn", "Needs Immich's machine-learning address", "Add it in Settings > Immich servers, so Siftar can use Immich's picture model."));
     if (running) {
       const c = job.counts || {};

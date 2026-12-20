@@ -674,3 +674,41 @@ def test_web_page_has_the_screen_and_its_words():
     assert "SCREENS.learned" in js and '"learned", "Your own tags"' in js
     for code in [r.value for r in lstore.Refused] + ["clip_changed", "ml_missing"]:
         assert f"{code}:" in js, code
+
+
+def test_no_safety_model_at_all_holds_every_learned_tag(env, monkeypatch):
+    from siftar.tagging import job as tjob
+
+    env.score_model()
+    env.ready()
+    # No model in use knows any child-safety label: fail closed.
+    monkeypatch.setattr(tjob, "safety_models", lambda cfg, versions: frozenset())
+    _, dry = env.tag(False)
+    assert dry.report["learned_held_for_safety"] >= 25
+    _, res = env.tag(True)
+    assert res.state is JobState.DONE and env.custom() == set()
+
+
+def test_precision_is_judged_on_the_whole_library_for_a_rare_tag():
+    # 1 wrong pick in 150 sampled others looks fine, but the library has
+    # 50,000 others: about 333 wrong tags against 30 right ones.
+    step = {"at": 0.5, "found": 30, "missed": 0, "wrong": 1}
+    assert probe.precision(step) > 0.9
+    assert probe.precision(step, 150, 50_000) < 0.1
+    steps = [step, {"at": 0.9, "found": 25, "missed": 5, "wrong": 0}]
+    assert probe.default_threshold(steps) == (0.5, True)
+    assert probe.default_threshold(steps, 150, 50_000) == (0.9, True)
+    # A rare class end to end: the default moves stricter as the library grows.
+    rng = np.random.default_rng(5)
+    c = rng.normal(size=16)
+    x = np.vstack([rng.normal(size=(30, 16)) + 0.9 * c, rng.normal(size=(150, 16))])
+    y = np.r_[np.ones(30), np.zeros(150)]
+    small = probe.learn(x, y, library_others=150)
+    big = probe.learn(x, y, library_others=50_000)
+    assert big.threshold >= small.threshold
+    assert big.steps == small.steps  # the stored counts stay the raw held-out ones
+
+
+def test_view_says_when_no_safety_model_is_set(env, http):
+    view = http.get("/api/learned", headers=AUTH).json()
+    assert view["servers"]["main"]["safety_model"] is False

@@ -76,6 +76,19 @@ def _library(conn: Any, instance: str, types: tuple[str, ...]) -> int:
     )
 
 
+def _has_safety_model(conn: Any, cfg: Config) -> bool:
+    """True if a model in the mapping carries child-safety labels. Without one,
+    learned tags are held everywhere (the tag plan fails closed)."""
+    from ..tagging.job import model_versions, safety_models
+    from ..tagging.vocab import load_mapping
+
+    try:
+        versions = model_versions(conn, load_mapping(cfg.tagging.mapping))
+    except (OSError, ValueError):
+        return False
+    return bool(safety_models(cfg, versions))
+
+
 def view(conn: Any, cfg: Config) -> dict[str, Any]:
     types = ("image", "video") if cfg.video.enabled else ("image",)
     key = embed.clip_key(cfg.routing.clip_model)
@@ -91,8 +104,10 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
                 ).fetchone()["clip"]
                 == key
             )
+    safe = _has_safety_model(conn, cfg)
     servers = {
-        name: {"ml": embed.available(cfg, name)} for name in sorted(i.name for i in cfg.instances)
+        name: {"ml": embed.available(cfg, name), "safety_model": safe}
+        for name in sorted(i.name for i in cfg.instances)
     }
     return {
         "learned": items,

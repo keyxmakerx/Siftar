@@ -66,7 +66,10 @@ On the web page, **Your own tags > Teach a new tag**:
    **found**, examples **missed**, and other items **wrongly picked**. The
    page also estimates how many of your other items would get the tag. The
    **strictness** slider shows those counts at each step; the starting point
-   is the loosest step that is right at least 9 times in 10. If no step gets
+   is the loosest step that is right at least 9 times in 10. The other items
+   tested are a sample, so their wrong picks are scaled up to all your other
+   items before that is judged: a rare tag on a large library needs a
+   stricter step. If no step gets
    there, the page says so: more examples usually help.
 4. **Switch on** a version, then run a tag dry run as usual and apply it.
 
@@ -85,7 +88,8 @@ On the web page, **Your own tags > Teach a new tag**:
 - **Child safety first.** A name, for the tag or for the examples, that
   suggests a minor is refused. A learned tag is planned only on items that
   every model carrying child-safety labels has already scored, so the
-  filter always runs first, and an item it skips gets nothing.
+  filter always runs first, and an item it skips gets nothing. With no such
+  model in use, no learned tag is written at all.
 - **What is kept.** The names you typed (like your rules, in Siftar's
   database only, never in logs, reports or audit rows), each version's
   classifier and held-out counts, and the CLIP embeddings of the items it

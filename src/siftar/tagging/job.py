@@ -210,7 +210,9 @@ class _Planner:
             from ..learned import is_learned
 
             own = {o.model for o in outs if not is_learned(o.model)}
-            if not own or not self.safety <= own:
+            # Fails closed: no model with child-safety labels at all means no
+            # learned tag anywhere, as does one that hasn't scored this item.
+            if not self.safety or not own or not self.safety <= own:
                 # Not yet seen by the models that carry the child-safety labels:
                 # no learned tag until they have, so the filter always runs first.
                 held = sum(1 for o in outs if is_learned(o.model))

@@ -140,18 +140,28 @@ def curve(scores: np.ndarray, y: np.ndarray) -> list[dict[str, Any]]:
     return out
 
 
-def precision(step: dict[str, Any]) -> float:
-    picked = step["found"] + step["wrong"]
+def precision(step: dict[str, Any], others: int = 0, library_others: int = 0) -> float:
+    """How often a yes is right. With ``others`` (how many other items were
+    sampled) and ``library_others`` (how many other items the library has),
+    the wrong picks are scaled up to the whole library: a sample of a few
+    hundred others makes a rare tag look far better than it will be."""
+    wrong = float(step["wrong"])
+    if others > 0 and library_others > others:
+        wrong = wrong / others * library_others
+    picked = step["found"] + wrong
     return step["found"] / picked if picked else 0.0
 
 
-def default_threshold(steps: list[dict[str, Any]]) -> tuple[float, bool]:
-    """(threshold, meets target). The lowest step at the target precision;
-    if none reaches it, the step with the best precision (the page warns)."""
+def default_threshold(
+    steps: list[dict[str, Any]], others: int = 0, library_others: int = 0
+) -> tuple[float, bool]:
+    """(threshold, meets target). The lowest step at the target precision,
+    judged on the whole library; if none reaches it, the most precise step
+    (the page warns)."""
     for st in steps:
-        if st["found"] and precision(st) >= TARGET_PRECISION:
+        if st["found"] and precision(st, others, library_others) >= TARGET_PRECISION:
             return float(st["at"]), True
-    best = max(steps, key=lambda st: (precision(st), st["found"]))
+    best = max(steps, key=lambda st: (precision(st, others, library_others), st["found"]))
     return float(best["at"]), False
 
 
@@ -163,8 +173,10 @@ class Learned:
     meets_target: bool
 
 
-def learn(x: np.ndarray, y: np.ndarray, seed: int = 0) -> Learned:
+def learn(x: np.ndarray, y: np.ndarray, seed: int = 0, library_others: int = 0) -> Learned:
+    """``library_others``: how many items in the library are not examples."""
     held = held_out_scores(x, y, seed)
     steps = curve(held, y)
-    thr, ok = default_threshold(steps)
+    others = int(len(y) - np.sum(np.asarray(y) > 0))
+    thr, ok = default_threshold(steps, others, library_others)
     return Learned(fit(x, y), steps, thr, ok)
