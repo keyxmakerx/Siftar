@@ -2734,7 +2734,7 @@
         h("label.f", { for: "lt-src" }, srcLabel, source),
         srcNote,
         h("label.f", { for: "lt-words" }, "Describe it in words (optional)", words),
-        h("p.note", { id: "lt-words-note" }, "Like “a red kite flying over a beach”. Siftar starts from these words, then learns from your examples, so it needs fewer to do well."),
+        h("p.note", { id: "lt-words-note" }, `Like “a red kite flying over a beach”. The words only help Siftar’s first guess. It still needs at least ${data.min_examples} examples before you can switch the tag on.`),
         slot,
         h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
       ]);
@@ -2843,7 +2843,7 @@
     const lines = [];
     lines.push(t.phrase
       ? h("p.say", `Words: “${t.phrase}”.`)
-      : h("p.note", "No words yet. Describing the tag in words helps when you have few examples."));
+      : h("p.note", `No words yet. Words only help Siftar’s first guess; it still needs at least ${data.min_examples} examples.`));
     if (t.check.state === "passed") lines.push(h("p.say", `Examples: ${src}, ${num(t.check.items)} photos.`));
     else if (t.check.state === "failed") lines.push(checkLine("err", `Examples: ${src}`, CHECK_WORDS[t.check.code] || "Siftar couldn't reach Immich to look. Check again in a moment."));
     else lines.push(h("p.say", `Examples: ${src}. Siftar is looking for them in Immich…`));

@@ -109,7 +109,7 @@ A learned tag can also have a few words that describe it, like
 `a red kite flying over a beach` (**Describe it in words** when you make it,
 or **Add words…** / **Change words…** later; up to 120 characters).
 
-- **Words are a starting point, not a replacement for examples.** When it
+- **Words only help the first guess.** When it
   learns, Siftar asks the same machine-learning service for the words' CLIP
   text embedding, works out on the items it is learning from how well the
   words alone pick out your examples, and starts the classifier there. With
