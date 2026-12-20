@@ -28,7 +28,7 @@ mkdir siftar && cd siftar
 base=https://raw.githubusercontent.com/keyxmakerx/Siftar/main
 curl -fsSLO "$base/compose.yaml"
 curl -fsSLO "$base/compose.gpu.yaml"
-mkdir -p config rules data models/requests secrets
+mkdir -p config rules data keyring models/requests secrets
 curl -fsSL "$base/config/siftar.example.toml"  -o config/siftar.toml
 curl -fsSL "$base/config/mapping.example.toml" -o config/mapping.toml
 curl -fsSL "$base/config/rules.example.toml"   -o rules/rules.toml
@@ -41,7 +41,8 @@ You now have:
 | `config/siftar.toml` | `/etc/siftar/siftar.toml` | Main settings: Immich servers, safety limits |
 | `config/mapping.toml` | `/etc/siftar/mapping.toml` | Your mapping from model labels to tags |
 | `rules/rules.toml` | `/etc/siftar/rules/rules.toml` | Your rules: albums, archive, favourite, rating, stacks. The web page's Rules screen saves here |
-| `secrets/` | `/run/secrets/siftar` | One file per Immich API key |
+| `secrets/` | `/run/secrets/siftar` (worker only) | Immich API keys, if you keep them in files instead of on the web page |
+| `keyring/` | `/keyring` (worker only) | The worker's private key, which opens the Immich API keys you save on the web page |
 | `data/` | `/data` | Siftar's database, its backups, earlier copies of your rules file, and the `PAUSE` file |
 | `models/` | `/models` | Model files, checked by their fingerprints |
 
@@ -53,7 +54,7 @@ the `.gitignore` in Siftar's own repository leaves them out for you.
 | Service | Does | Can reach |
 |---|---|---|
 | `siftar` | The worker: runs the jobs you start on the web page | Immich only, on the `siftar_internal` network, which has no route to the internet |
-| `web` | The web page and control API on port 8780. Besides Siftar's database, it writes only to `rules/` and `models/requests/` | Nothing: it never talks to Immich |
+| `web` | The web page and control API on port 8780. Besides Siftar's database, it writes only to `rules/` and `models/requests/`. It can't see `keyring/` | Nothing: it never talks to Immich |
 | `fetcher` | Downloads model files, and once a day looks for newer versions of your models (it never switches one on by itself) | Hugging Face only; it has no database, no keys and no library access |
 
 All three run as user `1000` with a read-only file system, no Linux
@@ -69,23 +70,20 @@ password on its setup screen (step 4).
 
 Make an Immich API key: in Immich, open **Account Settings → API Keys →
 New API Key**, give it a name such as "Siftar", tick only the permissions
-below for the features you want, and save the key it shows you:
+below for the features you want, and copy the key it shows you. You'll paste
+it into Siftar's web page in step 4.
+
+Finally hand the folders to user `1000`, and keep `keyring/` private:
 
 ```sh
-umask 077
-printf '%s' 'paste-the-key-here' > secrets/main.key
-```
-
-Finally hand the folders to user `1000`:
-
-```sh
-sudo chown -R 1000:1000 rules data models secrets
+sudo chown -R 1000:1000 rules data keyring models secrets
+chmod 700 keyring
 ```
 
 ### Which permissions each feature needs
 
 Tick only what you will use. You can make a new key with more permissions
-later and swap the file; Siftar reads key files again before each batch.
+later and paste it in with **Edit** on the web page.
 
 | Feature | Immich permissions |
 |---|---|
@@ -102,20 +100,7 @@ later and swap the file; Siftar reads key files again before each batch.
 Never tick `all`. Siftar can't reach Immich's locked folder, whatever the key
 allows: Immich asks for your PIN for that, and an API key has none.
 
-## 3. Point Siftar at Immich
-
-Open `config/siftar.toml` and edit the `[[instances]]` block:
-
-```toml
-[[instances]]
-name = "main"                        # a short name, shown in the web page
-url = "http://immich-server:2283"    # Immich's address, as Siftar will see it
-key_file = "main.key"                # the file you made in secrets/
-roles = ["tag", "reorganize"]        # tag, reorganize, source, target
-```
-
-Plain `http://` is accepted only for private addresses. Anything else needs
-`https://` with a valid certificate.
+## 3. Let Siftar reach Immich
 
 Siftar's worker sits on a network with no route to the internet. To let it
 reach Immich, add that network to the Immich server in **Immich's**
@@ -226,14 +211,41 @@ sign in.
 
   Then open the page on the server itself, as above, before anyone else can.
 
-Check the connection to Immich and remember who owns the key:
+### Add your Immich server
 
-```sh
-docker compose run --rm siftar pin --instance main
+Open **Settings → Immich servers** and press **Add server**:
+
+1. **Name:** a short name such as `main`, shown on Siftar's pages.
+2. **Address:** Immich's address as the worker sees it, such as
+   `http://immich-server:2283`. Plain `http://` is accepted only for addresses
+   on your own network; anything else needs `https://` with a valid
+   certificate.
+3. **API key:** the key from step 2.
+4. Tick what Siftar may do there, press **Test connection**, then **Save**.
+
+The test runs in Siftar's worker, because the web page has no way to reach
+Immich. The key is sent once, sealed straight away so that only the worker
+can open it, and never shown again. Siftar remembers which Immich account
+owns the key and stops if that changes. Every change to a server can be
+undone from the same page.
+
+<details>
+<summary>Or keep servers in the settings file</summary>
+
+Servers can also be set in `config/siftar.toml`, with the API key in a file
+in `secrets/` (`umask 077; printf '%s' 'the-key' > secrets/main.key`):
+
+```toml
+[[instances]]
+name = "main"
+url = "http://immich-server:2283"
+key_file = "main.key"
+roles = ["tag", "reorganize"]        # tag, reorganize, source, target
 ```
 
-It prints the key's permissions, so you can see that they match the table
-above.
+They show on the web page as "Set in settings file". **Move to this page**
+takes one over: type its key there, then delete the key file and the block.
+</details>
 
 ## 5. Add a model
 
@@ -294,8 +306,11 @@ on one version, replace `latest` in `compose.yaml` with a version number from
 the [releases page](https://github.com/keyxmakerx/Siftar/releases). Read the
 release notes before you move to a new version.
 
-To back up Siftar, copy the `data`, `config` and `secrets` folders while it is
-stopped. Models can always be fetched again.
+To back up Siftar, copy the `data`, `keyring`, `config` and `secrets` folders
+while it is stopped. Models can always be fetched again. Keep `keyring` with
+`data`: without it, the Immich API keys saved on the web page can't be
+opened. Nothing else is lost; each server then shows "Needs its key again"
+and its jobs wait until you paste the key in once more.
 
 ## GPU
 
