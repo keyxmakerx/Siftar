@@ -54,6 +54,7 @@ class ErrorCode(enum.StrEnum):
     TOO_LARGE = "too_large"
     CONFIRM_REQUIRED = "confirm_required"  # a destructive write needs its typed confirmation
     DATABASE = "database"
+    TOO_FEW_EXAMPLES = "too_few_examples"  # a learned tag needs more examples
     UNKNOWN = "unknown"
 
 

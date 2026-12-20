@@ -192,6 +192,15 @@ class _DupList(_Lenient):
     items: list[_DupGroup]
 
 
+class _NamedAlbum(_Lenient):
+    id: str
+    albumName: str = ""  # noqa: N815
+
+
+class _NamedAlbumList(_Lenient):
+    items: list[_NamedAlbum]
+
+
 class TagRef(_Lenient):
     """A tag: its id and full path. Only tags under Siftar's parent are kept."""
 
@@ -532,6 +541,19 @@ class ImmichClient:
         return {
             t.value: t.id for t in items if t.value == parent or t.value.startswith(parent + "/")
         }
+
+    def tag_ids_named(self, value: str) -> list[str]:
+        """Ids of the tags whose full path is exactly ``value`` (a learned tag's
+        examples). Other tags' names are compared and dropped, never kept."""
+        raw = self._request("GET", "/tags", asset_scoped=False)
+        items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
+        return sorted(t.id for t in items if t.value == value)
+
+    def album_ids_named(self, name: str) -> list[str]:
+        """Ids of the albums called exactly ``name``. Other names are dropped unread."""
+        raw = self._request("GET", "/albums", asset_scoped=False)
+        items = self._parse(_NamedAlbumList, {"items": raw}, asset_scoped=False).items
+        return sorted(a.id for a in items if a.albumName == name)
 
     def upsert_tags(self, paths: list[str]) -> dict[str, str]:
         """Create tags by full path (parents too). Returns path -> id for the paths asked."""

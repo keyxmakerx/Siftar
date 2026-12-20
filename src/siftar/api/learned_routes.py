@@ -1,0 +1,223 @@
+"""API routes for learned tags (tags taught by example).
+
+The operator names the tag and the example tag or album; the worker checks
+the examples (``check.state`` goes ``pending`` -> ``passed`` or ``failed``
+with a code). Learning and finding matches are worker jobs that write nothing
+to Immich. Turning a version on changes the tag plan, so the next live tag
+run needs a new dry run; switching back goes through
+``POST /api/jobs/{id}/undo`` like a model switch. Refusals are 409 with a
+code from ``learned.store.Refused``. Names are the operator's own settings:
+returned here to the signed-in page, never logged or audited.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from ..config import Config
+from ..db import tx
+from ..instances import ensure_row
+from ..learned import embed
+from ..learned import job as ljob
+from ..learned import store as lstore
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewBody(_Body):
+    instance: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
+    kind: str = Field(pattern=r"^(tag|album)$")
+    source: str = Field(min_length=1, max_length=lstore.SOURCE_MAX)
+
+
+class SourceBody(_Body):
+    kind: str = Field(pattern=r"^(tag|album)$")
+    source: str = Field(min_length=1, max_length=lstore.SOURCE_MAX)
+
+
+class SwitchBody(_Body):
+    version: int | None = Field(None, ge=1)
+
+
+class ThresholdBody(_Body):
+    at: float = Field(gt=0, lt=1)
+
+
+def refused(exc: lstore.LearnedRefused) -> JSONResponse:
+    return JSONResponse({"error": exc.reason.value}, status_code=409)
+
+
+def undo(conn: Any, job_id: int, *, live: bool) -> JSONResponse:
+    try:
+        out = lstore.undo_switch(conn, job_id, live=live, actor="api")
+    except lstore.LearnedRefused as exc:
+        return refused(exc)
+    return JSONResponse(
+        {**out, "mode": "live" if live else "dry_run"}, status_code=201 if live else 200
+    )
+
+
+def _library(conn: Any, instance: str, types: tuple[str, ...]) -> int:
+    marks = ",".join("?" * len(types))
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM assets WHERE instance = ? AND type IN ({marks})"  # noqa: S608
+            " AND status != 'parked'",
+            (instance, *types),
+        ).fetchone()[0]
+    )
+
+
+def _has_safety_model(conn: Any, cfg: Config) -> bool:
+    """True if a model in the mapping carries child-safety labels. Without one,
+    learned tags are held everywhere (the tag plan fails closed)."""
+    from ..tagging.job import model_versions, safety_models
+    from ..tagging.vocab import load_mapping
+
+    try:
+        versions = model_versions(conn, load_mapping(cfg.tagging.mapping))
+    except (OSError, ValueError):
+        return False
+    return bool(safety_models(cfg, versions))
+
+
+def view(conn: Any, cfg: Config) -> dict[str, Any]:
+    types = ("image", "video") if cfg.video.enabled else ("image",)
+    key = embed.clip_key(cfg.routing.clip_model)
+    items = lstore.listing(conn)
+    for it in items:
+        lib = _library(conn, it["instance"], types)
+        it["library_items"] = lib
+        for v in it["versions"]:
+            v["current_clip"] = (
+                conn.execute(
+                    "SELECT clip FROM learned_versions WHERE learned_id = ? AND version = ?",
+                    (it["id"], v["version"]),
+                ).fetchone()["clip"]
+                == key
+            )
+    safe = _has_safety_model(conn, cfg)
+    servers = {
+        name: {"ml": embed.available(cfg, name), "safety_model": safe}
+        for name in sorted(i.name for i in cfg.instances)
+    }
+    return {
+        "learned": items,
+        "servers": servers,
+        "family": "Custom",
+        "parent": cfg.siftar.parent_tag,
+        "min_examples": ljob.MIN_EXAMPLES,
+        "target_precision": 0.9,
+    }
+
+
+def routes(
+    cfg: Config,
+    endpoint: Callable[[Callable[..., Any]], Any],
+    servers: Callable[[Any], Config] | None = None,
+) -> list[Route]:
+    def eff(conn: Any) -> Config:
+        return servers(conn) if servers is not None else cfg
+
+    def _id(request: Any) -> int:
+        try:
+            return int(request.path_params["id"])
+        except (KeyError, ValueError):
+            raise KeyError("id") from None
+
+    def get_all(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(view(conn, eff(conn)))
+
+    def post_new(conn, request, body):  # noqa: ANN001, ANN202
+        nb = NewBody.model_validate(body)
+        c = eff(conn)
+        c.instance(nb.instance)  # KeyError -> 404
+        with tx(conn):
+            ensure_row(conn, nb.instance)
+        try:
+            lid = lstore.create(conn, nb.instance, nb.name, nb.kind, nb.source, c.siftar.parent_tag)
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"id": lid, "check": "pending"}, status_code=201)
+
+    def post_source(conn, request, body):  # noqa: ANN001, ANN202
+        sb = SourceBody.model_validate(body)
+        try:
+            lstore.change_source(
+                conn, _id(request), sb.kind, sb.source, eff(conn).siftar.parent_tag
+            )
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"id": _id(request), "check": "pending"}, status_code=202)
+
+    def post_check(conn, request, body):  # noqa: ANN001, ANN202
+        lstore.recheck(conn, _id(request))
+        return JSONResponse({"id": _id(request), "check": "pending"}, status_code=202)
+
+    def _queue(conn: Any, request: Any, step: str) -> JSONResponse:
+        lid = _id(request)
+        t = lstore.row(conn, lid)
+        if not embed.available(eff(conn), t["instance"]):
+            return JSONResponse({"error": "ml_missing"}, status_code=409)
+        try:
+            jid = ljob.queue(conn, lid, step)
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
+
+    def post_learn(conn, request, body):  # noqa: ANN001, ANN202
+        return _queue(conn, request, "train")
+
+    def post_score(conn, request, body):  # noqa: ANN001, ANN202
+        return _queue(conn, request, "score")
+
+    def post_switch(conn, request, body):  # noqa: ANN001, ANN202
+        sb = SwitchBody.model_validate(body)
+        lid = _id(request)
+        try:
+            if sb.version is not None:
+                v = lstore.version_row(conn, lid, sb.version)
+                if v["clip"] != embed.clip_key(eff(conn).routing.clip_model):
+                    return JSONResponse({"error": "clip_changed"}, status_code=409)
+            jid = lstore.switch(conn, lid, sb.version, actor="api")
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"job": jid, "version": sb.version}, status_code=201)
+
+    def post_threshold(conn, request, body):  # noqa: ANN001, ANN202
+        tb = ThresholdBody.model_validate(body)
+        lid = _id(request)
+        try:
+            was_on = lstore.row(conn, lid)["active_version"] is not None
+            v = lstore.nudge(conn, lid, round(tb.at, 2), actor="api")
+            jid = lstore.switch(conn, lid, v, actor="api") if was_on else None
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"version": v, "job": jid}, status_code=201)
+
+    def post_remove(conn, request, body):  # noqa: ANN001, ANN202
+        try:
+            lstore.remove(conn, _id(request), actor="api")
+        except lstore.LearnedRefused as exc:
+            return refused(exc)
+        return JSONResponse({"removed": _id(request)})
+
+    return [
+        Route("/api/learned", endpoint(get_all)),
+        Route("/api/learned", endpoint(post_new), methods=["POST"]),
+        Route("/api/learned/{id}/source", endpoint(post_source), methods=["POST"]),
+        Route("/api/learned/{id}/check", endpoint(post_check), methods=["POST"]),
+        Route("/api/learned/{id}/learn", endpoint(post_learn), methods=["POST"]),
+        Route("/api/learned/{id}/score", endpoint(post_score), methods=["POST"]),
+        Route("/api/learned/{id}/switch", endpoint(post_switch), methods=["POST"]),
+        Route("/api/learned/{id}/threshold", endpoint(post_threshold), methods=["POST"]),
+        Route("/api/learned/{id}/remove", endpoint(post_remove), methods=["POST"]),
+    ]

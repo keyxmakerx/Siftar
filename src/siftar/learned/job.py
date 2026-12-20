@@ -1,0 +1,513 @@
+"""Learned tag jobs: check the examples, learn, and score items. Read-only.
+
+None of these write to Immich. Checking the examples finds the tag or album
+the operator named (by exact name, compared and dropped; only the id is
+kept) and counts its items. A learn job embeds the examples and a seeded
+random sample of other items, learns a probe, stores it as a new version
+with its held-out counts, then scores every item with it. A score job only
+scores items that the version has not scored yet (new uploads, say). The
+tag itself is written later, by the ordinary tag job, once the operator has
+turned a version on and a dry run has passed.
+
+Reports hold counts only. The tag's name and the examples' name never leave
+the database.
+"""
+
+from __future__ import annotations
+
+import enum
+import json
+import random
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .. import safelog
+from ..config import Config
+from ..db import tx, utcnow
+from ..failures import AssetFault, ErrorCode, SiftarError
+from ..immich.client import AssetType, ImmichClient
+from ..instances import ensure_row, verify
+from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
+from ..rails import KillSwitch
+from ..routing.clip import MlClient
+from ..safelog import Event, Level, Ref, Report
+from ..tagging import scores
+from . import LABEL, model_name, probe
+from . import store as lstore
+from .embed import Embeddings, ml_for, tidy
+
+MIN_EXAMPLES = 20
+MAX_EXAMPLES = 5000
+OTHERS_PER_EXAMPLE = 5
+MIN_OTHERS = 200
+MAX_OTHERS = 5000
+
+LEARNED_CHECKED = Event("learned.checked")
+LEARNED_CHECK_FAILED = Event("learned.check_failed", Level.WARNING)
+LEARNED_TRAINED = Event("learned.trained")
+
+
+class TooFewExamples(SiftarError):
+    code = ErrorCode.TOO_FEW_EXAMPLES
+
+
+def _types(cfg: Config) -> tuple[str, ...]:
+    return ("image", "video") if cfg.video.enabled else ("image",)
+
+
+# -- checking the examples ---------------------------------------------------------
+
+
+def _source_ids(client: ImmichClient, kind: str, name: str) -> list[str]:
+    if kind == lstore.SourceKind.TAG.value:
+        return client.tag_ids_named(name)
+    return client.album_ids_named(name)
+
+
+def _example_ids(
+    client: ImmichClient, kind: str, source_id: str, types: tuple[str, ...]
+) -> list[str]:
+    kw: dict[str, Any] = (
+        {"tag_ids": [source_id]} if kind == lstore.SourceKind.TAG.value else {"album_id": source_id}
+    )
+    want = {AssetType.IMAGE.value if t == "image" else AssetType.VIDEO.value for t in types}
+    out: list[str] = []
+    for page, _ in client.iter_assets(page_size=500, **kw):
+        out += [a.id for a in page if a.asset_type.value in want]
+    return sorted(set(out))
+
+
+def run_checks(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    client_factory: Callable[[Config, str], ImmichClient],
+    *,
+    limit: int = 5,
+) -> int:
+    """Worker side: find the examples of learned tags waiting for a check."""
+    rows = conn.execute(
+        "SELECT * FROM learned_tags WHERE check_state = 'pending' ORDER BY id LIMIT ?", (limit,)
+    ).fetchall()
+    done = 0
+    for r in rows:
+        cur = conn.execute(
+            "UPDATE learned_tags SET check_state = 'running'"
+            " WHERE id = ? AND check_state = 'pending'",
+            (r["id"],),
+        )
+        if cur.rowcount != 1:
+            continue
+        _check_one(conn, cfg, r, client_factory)
+        done += 1
+    return done
+
+
+def _check_one(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    r: sqlite3.Row,
+    client_factory: Callable[[Config, str], ImmichClient],
+) -> None:
+    ref = Ref(f"learned-{int(r['id'])}")
+    state, sid, count = "failed", None, None
+    code: enum.Enum | None = None
+    try:
+        with client_factory(cfg, r["instance"]) as client:
+            found = _source_ids(client, r["source_kind"], r["source_name"])
+            if not found:
+                code = lstore.CheckCode.NOT_FOUND
+            elif len(found) > 1:
+                code = lstore.CheckCode.AMBIGUOUS
+            else:
+                sid = found[0]
+                count = len(_example_ids(client, r["source_kind"], sid, _types(cfg)))
+                if count < MIN_EXAMPLES:
+                    code = lstore.CheckCode.TOO_FEW
+                else:
+                    state = "passed"
+    except SiftarError as exc:
+        code = exc.code
+    except (KeyError, OSError, ValueError):
+        code = ErrorCode.UNKNOWN
+    with tx(conn):
+        conn.execute(
+            "UPDATE learned_tags SET check_state = ?, check_code = ?, source_id = ?,"
+            " check_count = ?, updated_at = ? WHERE id = ? AND check_state = 'running'",
+            (state, code.value if code else None, sid, count, utcnow(), r["id"]),
+        )
+    if state == "passed":
+        safelog.emit(LEARNED_CHECKED, learned=ref, items=count or 0)
+    else:
+        safelog.emit(LEARNED_CHECK_FAILED, learned=ref, code=code or ErrorCode.UNKNOWN)
+
+
+# -- scoring ------------------------------------------------------------------------
+
+
+class LearnedScorer:
+    """Scores items with learned tags' probes (one weights version each)."""
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        instance: str,
+        emb: Embeddings,
+        versions: list[tuple[int, int]],
+    ) -> None:
+        """``versions``: (learned id, weights version) pairs."""
+        self.conn = conn
+        self.instance = instance
+        self.emb = emb
+        self.probes: list[tuple[str, str, probe.Probe]] = []
+        for lid, w in versions:
+            r = lstore.version_row(conn, lid, w)
+            self.probes.append((model_name(lid), f"w{w}", probe.Probe.from_bytes(r["probe"])))
+
+    @classmethod
+    def for_active(cls, conn: sqlite3.Connection, instance: str, emb: Embeddings) -> LearnedScorer:
+        return cls(conn, instance, emb, [(a.id, a.weights) for a in lstore.active(conn, instance)])
+
+    def __bool__(self) -> bool:
+        return bool(self.probes)
+
+    def missing(self, asset_id: str) -> list[tuple[str, str, probe.Probe]]:
+        out = []
+        for m, v, p in self.probes:
+            row = self.conn.execute(
+                "SELECT 1 FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
+                " AND model_version = ?",
+                (self.instance, asset_id, m, v),
+            ).fetchone()
+            if row is None:
+                out.append((m, v, p))
+        return out
+
+    def score(self, asset_id: str, report: Report) -> None:
+        todo = self.missing(asset_id)
+        if not todo:
+            return
+        vec, fetched = self.emb.get(asset_id)
+        report.add("embeddings_fetched" if fetched else "embeddings_reused")
+        with tx(self.conn):
+            for m, v, p in todo:
+                s = float(p.scores(vec)[0])
+                scores.put(self.conn, self.instance, asset_id, m, v, {LABEL: s})
+        report.add("items_scored")
+
+
+# -- the learn job ------------------------------------------------------------------
+
+
+def queue(conn: sqlite3.Connection, learned_id: int, step: str) -> int:
+    """Queue a learn (step "train") or score (step "score") job for the worker."""
+    t = lstore.row(conn, learned_id)
+    if step not in ("train", "score"):
+        raise ValueError("step")
+    if t["check_state"] != "passed" or not t["source_id"]:
+        raise lstore.LearnedRefused(lstore.Refused.NOT_CHECKED)
+    if step == "score" and t["active_version"] is None and lstore._latest(conn, learned_id) is None:
+        raise lstore.LearnedRefused(lstore.Refused.NO_VERSION)
+    if lstore._busy(conn, learned_id):
+        raise lstore.LearnedRefused(lstore.Refused.BUSY)
+    with tx(conn):
+        ensure_row(conn, t["instance"])
+    jid = create_job(
+        conn,
+        JobKind.LEARN,
+        JobMode.DRY_RUN,
+        instance=t["instance"],
+        params={"learned": learned_id, "step": step},
+    )
+    with tx(conn):
+        lstore._audit(conn, f"learned.{step}", jid)
+    return jid
+
+
+def _sample_others(
+    conn: sqlite3.Connection,
+    instance: str,
+    types: tuple[str, ...],
+    exclude: set[str],
+    n: int,
+    seed: int,
+) -> list[str]:
+    marks = ",".join("?" * len(types))
+    pool = [
+        r["asset_id"]
+        for r in conn.execute(
+            f"SELECT asset_id FROM assets WHERE instance = ? AND type IN ({marks})"  # noqa: S608
+            " AND status != 'parked' ORDER BY asset_id",
+            (instance, *types),
+        )
+        if r["asset_id"] not in exclude
+    ]
+    rng = random.Random(seed)  # noqa: S311 - a stable sample, not a secret
+    return sorted(rng.sample(pool, min(n, len(pool))))
+
+
+def _library(conn: sqlite3.Connection, instance: str, types: tuple[str, ...]) -> int:
+    marks = ",".join("?" * len(types))
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM assets WHERE instance = ? AND type IN ({marks})"  # noqa: S608
+            " AND status != 'parked'",
+            (instance, *types),
+        ).fetchone()[0]
+    )
+
+
+def _known(conn: sqlite3.Connection, instance: str, ids: list[str]) -> list[str]:
+    out = []
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        out += [
+            r["asset_id"]
+            for r in conn.execute(
+                f"SELECT asset_id FROM assets WHERE instance = ? AND asset_id IN ({marks})"  # noqa: S608
+                " AND status != 'parked'",
+                (instance, *chunk),
+            )
+        ]
+    return sorted(out)
+
+
+def _score_todo(
+    conn: sqlite3.Connection,
+    instance: str,
+    model: str,
+    version: str,
+    types: tuple[str, ...],
+    after: str,
+    size: int,
+) -> list[str]:
+    marks = ",".join("?" * len(types))
+    rows = conn.execute(
+        "SELECT a.asset_id FROM assets a WHERE a.instance = ?"  # noqa: S608
+        f" AND a.type IN ({marks}) AND a.asset_id > ? AND a.status != 'parked'"
+        " AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.instance = a.instance"
+        "   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?)"
+        " ORDER BY a.asset_id LIMIT ?",
+        (instance, *types, after, model, version, size),
+    )
+    return [r["asset_id"] for r in rows]
+
+
+def _trained_by(conn: sqlite3.Connection, learned_id: int, job_id: int) -> int | None:
+    r = conn.execute(
+        "SELECT version FROM learned_versions WHERE learned_id = ? AND job_id = ?"
+        " AND version = weights",
+        (learned_id, job_id),
+    ).fetchone()
+    return None if r is None else int(r["version"])
+
+
+def _fail_counts(conn: sqlite3.Connection, job_id: int, counts: dict[str, int]) -> None:
+    with tx(conn):
+        conn.execute(
+            "UPDATE jobs SET counters = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(counts, sort_keys=True), utcnow(), job_id),
+        )
+
+
+def run_learn_job(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    instance: str,
+    client: ImmichClient,
+    job_id: int,
+    *,
+    ml: MlClient | None = None,
+    sleep=None,  # noqa: ANN001 - injectable for tests
+    clock=None,  # noqa: ANN001
+) -> tuple[int, JobResult]:
+    row = job_row(conn, job_id)
+    params = json.loads(row["params"] or "{}")
+    lid = int(params["learned"])
+    step = str(params.get("step", "train"))
+    t = lstore.row(conn, lid)
+    if t["instance"] != instance:
+        raise SiftarError(ErrorCode.INVARIANT)
+    own = ml is None
+    ml = ml or ml_for(cfg, instance)
+    try:
+        return _run(conn, cfg, instance, client, job_id, lid, step, ml, sleep=sleep, clock=clock)
+    finally:
+        if own:
+            ml.close()
+
+
+def _run(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    instance: str,
+    client: ImmichClient,
+    job_id: int,
+    lid: int,
+    step: str,
+    ml: MlClient,
+    *,
+    sleep,  # noqa: ANN001
+    clock,  # noqa: ANN001
+) -> tuple[int, JobResult]:
+    types = _types(cfg)
+    tidy(conn, instance, cfg.routing.clip_model)
+    emb = Embeddings(conn, instance, cfg.routing.clip_model, client, ml)
+    kwargs = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
+
+    def probe_up() -> None:
+        client.ping()
+        ml.ping()
+
+    runner = JobRunner(
+        conn,
+        job_id,
+        kill=KillSwitch(Path(cfg.siftar.data_dir), conn),
+        breaker=ml.breaker,
+        limits=RunnerLimits(retry_schedule_s=tuple(cfg.retry.schedule_s)),
+        before_batch=lambda: verify(conn, instance, client),
+        probe=probe_up,
+        **kwargs,
+    )
+    size = cfg.siftar.batch_size
+
+    # Which weights the scoring part uses: the version this job trains, or
+    # (step "score") the version that is on, else the newest.
+    weights: int | None = None
+    items: list[str] = []
+    examples: set[str] = set()
+    if step == "train":
+        weights = _trained_by(conn, lid, job_id)
+        if weights is None:
+            t = lstore.row(conn, lid)
+            listed = runner.guard(
+                lambda: _example_ids(client, t["source_kind"], t["source_id"], types)
+            )
+            known = _known(conn, instance, listed)
+            if len(known) > MAX_EXAMPLES:
+                rng = random.Random(lid)  # noqa: S311 - a stable sample, not a secret
+                known = sorted(rng.sample(known, MAX_EXAMPLES))
+            examples = set(known)
+            if len(known) < MIN_EXAMPLES:
+                _fail_counts(
+                    conn,
+                    job_id,
+                    {"examples": len(known), "examples_not_checked_yet": len(listed) - len(known)},
+                )
+                raise TooFewExamples()
+            n_others = min(MAX_OTHERS, max(MIN_OTHERS, OTHERS_PER_EXAMPLE * len(known)))
+            seed = lid * 1000 + lstore.next_version(conn, lid)
+            others = _sample_others(conn, instance, types, examples, n_others, seed)
+            items = sorted(examples) + others
+            runner.report.add("examples_listed", len(listed))
+            runner.report.add("examples_not_checked_yet", len(listed) - len(known))
+    else:
+        t = lstore.row(conn, lid)
+        v = t["active_version"] or lstore._latest(conn, lid)
+        if v is None:
+            raise lstore.LearnedRefused(lstore.Refused.NO_VERSION)
+        weights = int(lstore.version_row(conn, lid, int(v))["weights"])
+
+    phase = {"train": weights is None}
+
+    def train() -> int:
+        vecs = emb.many(items)
+        ids = [a for a in items if a in vecs]
+        y = np.array([1.0 if a in examples else 0.0 for a in ids])
+        n_pos, n_neg = int(y.sum()), int(len(y) - y.sum())
+        runner.report.add("examples_used", n_pos)
+        runner.report.add("others_used", n_neg)
+        if n_pos < MIN_EXAMPLES or n_neg < MIN_EXAMPLES:
+            _fail_counts(conn, job_id, {**runner.report.counts(), "examples": n_pos})
+            raise TooFewExamples()
+        x = np.vstack([vecs[a] for a in ids])
+        lib_others = max(0, _library(conn, instance, types) - len(examples))
+        result = probe.learn(x, y, seed=lid, library_others=lib_others)
+        v = lstore.next_version(conn, lid)
+        # Raw held-out counts; the page scales the wrong picks to the library.
+        curve = {
+            "steps": result.steps,
+            "meets_target": result.meets_target,
+            "target": probe.TARGET_PRECISION,
+            "library_others": lib_others,
+        }
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO learned_versions(learned_id, version, weights, job_id, clip, probe,"
+                " threshold, curve, examples, others, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    lid,
+                    v,
+                    v,
+                    job_id,
+                    emb.key,
+                    result.probe.to_bytes(),
+                    result.threshold,
+                    json.dumps(curve, sort_keys=True),
+                    n_pos,
+                    n_neg,
+                    utcnow(),
+                ),
+            )
+        runner.report.add("versions_made")
+        runner.report.add("meets_target" if result.meets_target else "below_target")
+        safelog.emit(
+            LEARNED_TRAINED,
+            learned=Ref(f"learned-{lid}"),
+            job=Ref(f"job-{job_id}"),
+            examples=n_pos,
+            others=n_neg,
+        )
+        return v
+
+    scorer: list[LearnedScorer] = []
+
+    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        nonlocal weights
+        if cursor and cursor.startswith("s:"):
+            phase["train"] = False
+        if phase["train"]:
+            i = int(cursor[2:]) if cursor and cursor.startswith("t:") else 0
+            chunk = items[i : i + size]
+            if i + size < len(items):
+                return chunk, f"t:{i + size}"
+            if chunk:
+                return chunk, "s:"
+            phase["train"] = False
+        if weights is None:
+            weights = train()
+        if not scorer:
+            scorer.append(LearnedScorer(conn, instance, emb, [(lid, weights)]))
+        after = cursor[2:] if cursor and cursor.startswith("s:") else ""
+        ids = _score_todo(conn, instance, model_name(lid), f"w{weights}", types, after, size)
+        return ids, (f"s:{ids[-1]}" if len(ids) == size else None)
+
+    def work(asset_id: str, batch: int) -> None:
+        try:
+            if phase["train"]:
+                _, fetched = emb.get(asset_id)
+                runner.report.add("embeddings_fetched" if fetched else "embeddings_reused")
+            else:
+                scorer[0].score(asset_id, runner.report)
+        except (AssetFault, ValueError):
+            # Unreadable for the ML service: left out, never marked failed for other jobs.
+            runner.report.add("items_unreadable")
+
+    result = runner.run(fetch, work)
+    if result.state.value == "done" and weights is not None:
+        matched = conn.execute(
+            "SELECT COUNT(*) FROM scores WHERE instance = ? AND model = ? AND model_version = ?",
+            (instance, model_name(lid), f"w{weights}"),
+        ).fetchone()[0]
+        counts = {
+            **result.report.counts(),
+            "items_with_score": int(matched),
+            "version": int(weights),
+        }
+        _fail_counts(conn, job_id, counts)
+    return job_id, result

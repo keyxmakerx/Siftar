@@ -41,7 +41,67 @@ in one of the model's categories to `<Family>/<Label In Title Case>`.
 Tags you add in Immich yourself, under the Siftar parent or anywhere else,
 are yours. Siftar never removes a tag it did not add. To have Siftar add a
 new tag automatically, add a rule to your mapping that links a model label to
-it, then run a dry run and apply.
+it, then run a dry run and apply. Or teach Siftar the tag by example (next
+section).
+
+## Your own tags: teach by example
+
+When no model has a label for what you want, show Siftar examples instead.
+On the web page, **Your own tags > Teach a new tag**:
+
+1. **Name it** and **pick the examples**: one of your own Immich tags (type
+   it as Immich shows it, with its parents, like `Hobbies/Kites`) or one of
+   your albums (its exact name). Siftar adds `<parent>/Custom/<name>`, so
+   `Siftar/Custom/Kites`. **Check examples** asks the worker to find them in
+   Immich; it reports how many items it found. Siftar needs at least 20.
+   Your tag or album is only read, never changed.
+2. **Learn.** Siftar asks your Immich server's machine-learning service for
+   each item's CLIP embedding (the same model Immich uses for smart search),
+   for the examples and for a random sample of your other items (five times
+   as many, 200 to 5,000). It learns a small classifier (a logistic probe)
+   that tells the two apart, and scores every item with it. It writes
+   nothing to Immich.
+3. **Look at how it did.** Siftar holds items back in turn (four rounds, each
+   item held back once) and counts, on items it didn't learn from: examples
+   **found**, examples **missed**, and other items **wrongly picked**. The
+   page also estimates how many of your other items would get the tag. The
+   **strictness** slider shows those counts at each step; the starting point
+   is the loosest step that is right at least 9 times in 10. The other items
+   tested are a sample, so their wrong picks are scaled up to all your other
+   items before that is judged: a rare tag on a large library needs a
+   stricter step. If no step gets
+   there, the page says so: more examples usually help.
+4. **Switch on** a version, then run a tag dry run as usual and apply it.
+
+- **Versions.** Learning again makes a new version (v2, v3...), and so does
+  a new strictness. Each switch is in History, where **Switch back** undoes
+  it. Changing the version on means the next live tag run needs a new dry
+  run, and Tag new uploads waits until you approve one, as after a model
+  change. **Find new matches** scores items added since it learned; Tag new
+  uploads scores its own new items.
+- **It is an ordinary tag.** One tag plan holds model tags and your own
+  tags. The same dry run, limits, shift check, runaway-tag stop (the
+  `Custom` family is never exempt from it) and undo apply. Switching one
+  off means the next tag run takes it off the items Siftar put it on.
+  `[families.Custom]` in your mapping can switch the family off or set its
+  per-item limit (`max`); each version's strictness is its threshold.
+- **Child safety first.** A name, for the tag or for the examples, that
+  suggests a minor is refused. A learned tag is planned only on items that
+  every model carrying child-safety labels has already scored, so the
+  filter always runs first, and an item it skips gets nothing. With no such
+  model in use, no learned tag is written at all. An item held for safety
+  because of text read in it (see [text.md](text.md)) gets no learned tag
+  either.
+- **What is kept.** The names you typed (like your rules, in Siftar's
+  database only, never in logs, reports or audit rows), each version's
+  classifier and held-out counts, and the CLIP embeddings of the items it
+  read, so learning again is quick. Embeddings stay in Siftar's own
+  database, are never logged or exported, and go when the CLIP model
+  changes, when an item is gone from Immich (the next library check no
+  longer sees it), or when the server has no learned tags left. Removing a
+  learned tag forgets its versions and scores.
+- **What it needs.** The machine-learning address on the server (Settings >
+  Immich servers, or `ml_url`), as for style sorting, and a library check.
 
 ## Styles: the right models for each picture
 
@@ -56,7 +116,8 @@ those styles, so a drawing tagger isn't run on holiday photos.
   per style (`routing/prompts.toml`). The top style is kept, plus a second one
   when it is close (`second_min`). If no style is clear (`min_confidence`), the
   item is "not clear" and every model runs on it. The embedding is used and
-  dropped; Siftar keeps only the style names.
+  dropped; Siftar keeps only the style names (your own tags keep embeddings,
+  see above).
 - **What it needs.** The machine-learning address on the server (web page:
   Settings > Immich servers; settings file: `ml_url`), and Siftar's worker
   able to reach it (put Immich's machine-learning service on the
