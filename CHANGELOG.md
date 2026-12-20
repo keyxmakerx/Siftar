@@ -7,6 +7,18 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-20
+
+The second public beta. Sign-in now happens on the web page, Immich servers
+are set up there too, and Siftar can tag new uploads on its own. If you run
+beta 1, read **Changed** below before you update: the admin key is gone and
+you make your account on a setup screen.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.2/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.2` (CPU),
+`0.1.0-beta.2-vulkan` and `0.1.0-beta.2-rocm`.
+
 ### Added
 
 - **Ready-to-use models.** Models > Add from catalogue (or `siftar models
@@ -34,6 +46,11 @@ notes on the GitHub releases page.
   second check for every sign-in: a passkey, an authenticator app (with 10
   one-time recovery codes), or both. A password alone never signs you in. Ten wrong tries in 15 minutes pause password sign-in;
   passkeys still work.
+- **Settings → Security:** change the password, turn the authenticator app
+  off or make new recovery codes, add, rename or remove passkeys, sign out
+  other browsers, and set the email for password resets. Each change asks for
+  the password again, and the last passkey or app can't be removed, so there
+  is always a second check.
 - `siftar auth status`, `siftar auth unlock` and `siftar auth reset --yes`
   (forgets the account and shows the setup screen again).
 - `[api] public_url`, for running the page behind an https reverse proxy.
@@ -117,5 +134,6 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.1...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.2...HEAD
+[0.1.0-beta.2]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.1
