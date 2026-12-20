@@ -15,13 +15,21 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 TagSegment = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,63}$")]
 
 DEFAULT_CONFIG_PATH = Path("/etc/siftar/siftar.toml")
 CONFIG_ENV = "SIFTAR_CONFIG"
+KEYRING_ENV = "SIFTAR_KEYRING_DIR"
 
 
 class Role(enum.StrEnum):
@@ -35,12 +43,29 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+KeyFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
+
+
 class InstanceConfig(_Strict):
     name: Slug
     url: str
-    key_file: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")]
+    # Either a key file in secrets_dir (servers set in this file), or a key the
+    # web page sealed for the worker (servers added on the web page, kept in
+    # the database; see server_settings.py). Exactly one is set.
+    key_file: KeyFile | None = None
+    key_sealed: str | None = Field(None, repr=False)
     roles: list[Role] = Field(default_factory=lambda: [Role.TAG])
     ml_url: str | None = None
+
+    @model_validator(mode="after")
+    def _one_key(self) -> InstanceConfig:
+        if (self.key_file is None) == (self.key_sealed is None):
+            raise ValueError("instance needs a key_file")
+        return self
+
+    @property
+    def from_web(self) -> bool:
+        return self.key_sealed is not None
 
     @field_validator("url", "ml_url")
     @classmethod
@@ -182,6 +207,10 @@ class TransferConfig(_Strict):
 class SiftarConfig(_Strict):
     data_dir: Path = Path("/data")
     secrets_dir: Path = Path("/run/secrets/siftar")
+    # Where the worker keeps the private key that opens Immich API keys saved
+    # on the web page. Mount it into the worker only. Default: $SIFTAR_KEYRING_DIR,
+    # else <data_dir>/keyring.
+    keyring_dir: Path | None = None
     parent_tag: TagSegment = "Siftar"
     batch_size: int = Field(100, ge=1, le=1000)
     log_level: Literal["debug", "info", "warning", "error"] = "info"
@@ -219,6 +248,13 @@ class Config(_Strict):
     @property
     def db_path(self) -> Path:
         return self.siftar.data_dir / "siftar.db"
+
+    @property
+    def keyring_path(self) -> Path:
+        if self.siftar.keyring_dir is not None:
+            return self.siftar.keyring_dir
+        env = os.environ.get(KEYRING_ENV)
+        return Path(env) if env else self.siftar.data_dir / "keyring"
 
 
 _PRIVATE_SUFFIXES = (".local", ".internal", ".lan", ".home.arpa", ".ts.net")

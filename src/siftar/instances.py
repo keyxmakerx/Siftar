@@ -17,9 +17,10 @@ from .db import tx, utcnow
 from .failures import ErrorCode, FaultClass, SiftarError
 from .health import BreakerConfig, CircuitBreaker
 from .immich.client import Identity, ImmichClient
+from .keyring import Keyring, KeyringError, binding
 from .rails import PauseReason, RailTripped
 from .safelog import Event, Level, Ref
-from .secrets import SecretStore
+from .secrets import SecretMissing, SecretStore
 
 INSTANCE_PINNED = Event("instance.pinned")
 IDENTITY_CHANGED = Event("instance.identity_changed", Level.ERROR)
@@ -37,9 +38,9 @@ def make_client(
     breaker: CircuitBreaker | None = None,
     transport: httpx.BaseTransport | None = None,
     secrets: SecretStore | None = None,
+    keyring: Keyring | None = None,
 ) -> ImmichClient:
-    store = secrets or SecretStore(cfg.siftar.secrets_dir)
-    key = store.read(inst.key_file)
+    key = read_key(cfg, inst, secrets=secrets, keyring=keyring)
     br = breaker or CircuitBreaker(
         inst.name,
         BreakerConfig(
@@ -49,6 +50,28 @@ def make_client(
         ),
     )
     return ImmichClient(inst.url, key, br, timeout_s=cfg.timeouts.http_s, transport=transport)
+
+
+def read_key(
+    cfg: Config,
+    inst: InstanceConfig,
+    *,
+    secrets: SecretStore | None = None,
+    keyring: Keyring | None = None,
+) -> str:
+    """The instance's API key: from its key file, or opened from the keyring.
+
+    Raises SecretMissing either way, so a missing key pauses rather than crashes.
+    """
+    if inst.key_sealed is not None:
+        try:
+            return (keyring or Keyring(cfg.keyring_path)).open(
+                inst.key_sealed, bind=binding(inst.name, inst.url)
+            )
+        except KeyringError:
+            raise SecretMissing() from None
+    store = secrets or SecretStore(cfg.siftar.secrets_dir)
+    return store.read(inst.key_file or "")
 
 
 def ensure_row(conn: sqlite3.Connection, name: str) -> None:

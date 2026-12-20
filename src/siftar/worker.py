@@ -20,8 +20,10 @@ from .failures import SiftarError
 from .immich.client import ImmichClient
 from .instances import make_client
 from .jobs import JobKind, JobMode, JobState, set_state
+from .keyring import Keyring
 from .rails import PauseReason
 from .safelog import Event, Level, Ref
+from .secrets import SecretMissing
 
 WORKER_CLAIMED = Event("worker.claimed")
 WORKER_FAILED = Event("worker.failed", Level.ERROR)
@@ -58,6 +60,10 @@ def run_one(
     row = claim(conn)
     if row is None:
         return None
+    # Servers added on the web page since the worker started count too.
+    from .server_settings import effective
+
+    cfg = effective(cfg, conn)
     job_id = int(row["id"])
     kind = JobKind(row["kind"])
     live = row["mode"] == JobMode.LIVE.value
@@ -69,7 +75,13 @@ def run_one(
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
-        with client_factory(cfg, instance) as client:
+        try:
+            client_cm = client_factory(cfg, instance)
+        except SecretMissing:
+            # No key (yet): the job waits for one instead of failing.
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.WAITING_FOR_KEY)
+            return job_id
+        with client_cm as client:
             if kind is JobKind.INVENTORY:
                 from .inventory import run_inventory
 
@@ -174,11 +186,32 @@ def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(TEND_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_servers(
+    conn: sqlite3.Connection, cfg: Config, keyring: Keyring, *, ping: bool = False
+) -> None:
+    """Publish the keyring's public half, run queued server tests, and (now and
+    then) check each server can be reached, for the page's health dot."""
+    from .server_settings import ping_all, run_checks
+
+    try:
+        if keyring.publish(conn):
+            run_checks(conn, cfg, keyring=keyring)
+        if ping:
+            ping_all(conn, cfg, keyring=keyring)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
-    last_tend = -tend_every_s
+    last_tend = last_ping = -tend_every_s
+    keyring = Keyring(cfg.keyring_path)
     while True:
+        due = time.monotonic() - last_ping >= tend_every_s
+        if due:
+            last_ping = time.monotonic()
+        tend_servers(conn, cfg, keyring, ping=due)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()

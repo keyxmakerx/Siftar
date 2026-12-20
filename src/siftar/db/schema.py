@@ -238,4 +238,51 @@ MIGRATIONS: list[str] = [
         at          TEXT NOT NULL
     )
     """,
+    # 8: Immich servers added on the web page (see server_settings.py). API keys
+    # are sealed to the worker's keyring: the web page can't read them back.
+    """
+    CREATE TABLE servers (
+        id          TEXT PRIMARY KEY REFERENCES instances(id),
+        url         TEXT NOT NULL,                  -- the operator's own setting
+        ml_url      TEXT,
+        roles       TEXT NOT NULL,                  -- JSON list of role names
+        key_sealed  TEXT NOT NULL,                  -- only the worker can open it
+        removed_at  TEXT,                           -- NULL while in use
+        updated_at  TEXT NOT NULL
+    );
+
+    CREATE TABLE server_checks (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        at             TEXT NOT NULL,
+        instance       TEXT NOT NULL,               -- the server's name
+        adding         INTEGER NOT NULL DEFAULT 0,  -- 1: a new server, 0: a known one
+        url            TEXT NOT NULL,
+        key_sealed     TEXT,                        -- NULL: use the server's saved key
+        state          TEXT NOT NULL,               -- pending, running, ok, failed
+        code           TEXT,                        -- error code when failed
+        server_version TEXT,
+        key_owner      TEXT,                        -- Immich user id, for the pin
+        finished_at    TEXT,
+        used_by        INTEGER                      -- the change that saved it
+    );
+
+    CREATE TABLE server_changes (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        at         TEXT NOT NULL,
+        instance   TEXT NOT NULL,
+        kind       TEXT NOT NULL,                   -- add, edit, remove, undo
+        before     TEXT,                            -- JSON snapshot (NULL: none)
+        after      TEXT,                            -- JSON snapshot
+        undone_by  INTEGER REFERENCES server_changes(id)
+    );
+
+    -- Reachability from the worker's last calls. The page's health dot
+    -- only counts these inside the health window.
+    CREATE TABLE server_health (
+        instance   TEXT PRIMARY KEY,
+        ok_at      TEXT,
+        fail_at    TEXT,
+        code       TEXT                             -- error code of the last failure
+    )
+    """,
 ]

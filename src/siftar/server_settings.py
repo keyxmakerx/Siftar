@@ -1,0 +1,579 @@
+"""Immich servers set up on the web page: add, edit, test, remove and undo.
+
+Servers can come from two places. Servers in ``siftar.toml`` (with a key file
+in the secrets folder) keep working as before. Servers added on the web page
+live in the ``servers`` table; their API key is sealed to the worker's keyring
+(see keyring.py), so the web page can store it but never read it back. A web
+server with the same name as a file one takes it over.
+
+Every write follows the same rails as the rest of Siftar:
+
+* **Dry run first.** Nothing is saved without a passed connection test from
+  the last 15 minutes, made by the worker with exactly the URL and key saved.
+* **Ledger.** Every add, edit and remove is a ``server_changes`` row with the
+  before and after snapshots, plus an audit row (action name only).
+* **Safety rails.** URL policy as in the config file. A key for a different
+  Immich account than the pinned one needs the server's name typed. A server
+  that jobs still use can't be removed.
+* **Undo.** A change can be undone while the server is still as it left it;
+  undo is a change of its own.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import enum
+import json
+import sqlite3
+from typing import Any
+
+from . import safelog
+from .config import Config, InstanceConfig, Role, check_instance_url
+from .db import kv_get, tx, utcnow
+from .failures import SiftarError
+from .health import BreakerConfig, CircuitBreaker
+from .immich.client import ImmichClient
+from .instances import ensure_row, read_key
+from .keyring import CHANGED_KV, Keyring, binding, seal, sealed_key_id
+from .keyring import key_id as keyring_id
+from .keyring import public_key as keyring_public
+from .safelog import Event, Level, Ref
+
+CHECK_MAX_AGE_S = 15 * 60
+CHECK_KEEP_S = 24 * 3600
+CHECK_TIMEOUT_S = 15.0
+
+SERVER_CHECKED = Event("server.checked")
+SERVER_CHECK_FAILED = Event("server.check_failed", Level.WARNING)
+SERVER_CHANGED = Event("server.changed")
+
+
+class Kind(enum.StrEnum):
+    ADD = "add"
+    EDIT = "edit"
+    REMOVE = "remove"
+    UNDO = "undo"
+
+
+class CheckCode(enum.StrEnum):
+    NOT_FOUND = "not_found"
+    URL_POLICY = "url_policy"
+
+
+class Refused(Exception):
+    """A change the rails refused. ``code`` is a fixed word the page translates."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+# -- reading -------------------------------------------------------------------
+
+
+def _saved(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM servers WHERE removed_at IS NULL ORDER BY rowid").fetchall()
+
+
+def _from_row(r: sqlite3.Row) -> InstanceConfig:
+    return InstanceConfig.model_validate(
+        {
+            "name": r["id"],
+            "url": r["url"],
+            "ml_url": r["ml_url"],
+            "roles": json.loads(r["roles"]),
+            "key_sealed": r["key_sealed"],
+        }
+    )
+
+
+def effective(cfg: Config, conn: sqlite3.Connection) -> Config:
+    """``cfg`` with the servers saved on the web page merged in (web wins by name)."""
+    try:
+        rows = _saved(conn)
+    except sqlite3.OperationalError:
+        return cfg  # an old database, before this table existed
+    if not rows:
+        return cfg
+    web = {r["id"]: _from_row(r) for r in rows}
+    merged = [web.pop(i.name, i) for i in cfg.instances] + list(web.values())
+    return cfg.model_copy(update={"instances": merged})
+
+
+def keyring_ready(conn: sqlite3.Connection) -> bool:
+    return keyring_public(conn) is not None
+
+
+def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
+    """What the Settings page shows. Never a key, sealed or not."""
+    pub = keyring_public(conn)
+    kid = keyring_id(pub) if pub else None
+    eff = effective(cfg, conn)
+    hl = health(conn, cfg)
+    pins = {r["id"]: r for r in conn.execute("SELECT id, server_version, key_owner FROM instances")}
+    out = []
+    for i in eff.instances:
+        if i.key_sealed is not None:
+            key = "saved" if sealed_key_id(i.key_sealed) == kid else "needs_new"
+        else:
+            key = "file"
+        pin = pins.get(i.name)
+        out.append(
+            {
+                "id": i.name,
+                "url": i.url,
+                "roles": [r.value for r in i.roles],
+                "source": "web" if i.from_web else "file",
+                "key": key,
+                "pinned": bool(pin and pin["key_owner"]),
+                "server_version": pin["server_version"] if pin else None,
+                "in_use": in_use(conn, i.name),
+                "health": hl.get(i.name, {"state": "unknown", "code": None}),
+            }
+        )
+    changes = [
+        {
+            "id": r["id"],
+            "at": r["at"],
+            "instance": r["instance"],
+            "kind": r["kind"],
+            "undone": r["undone_by"] is not None,
+            "can_undo": _undo_refusal(conn, r) is None,
+        }
+        for r in conn.execute("SELECT * FROM server_changes ORDER BY id DESC LIMIT 20")
+    ]
+    return {
+        "servers": out,
+        "keyring": "ready" if pub else "missing",
+        "keyring_changed_at": kv_get(conn, CHANGED_KV),
+        "changes": changes,
+    }
+
+
+def in_use(conn: sqlite3.Connection, name: str) -> int:
+    """Jobs that still need this server: queued, running or paused, as target or source."""
+    n = 0
+    for r in conn.execute(
+        "SELECT instance, params FROM jobs WHERE state IN ('pending', 'running', 'paused')"
+    ):
+        if r["instance"] == name or json.loads(r["params"] or "{}").get("source") == name:
+            n += 1
+    return n
+
+
+# -- connection tests (queued here, run by the worker) ------------------------
+
+
+def queue_check(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    adding: bool,
+    url: str | None,
+    api_key: str | None,
+) -> int:
+    """Queue a test of a server for the worker. Returns the check id.
+
+    For a known server, ``url`` and ``api_key`` may be left out to test what is
+    saved. A new key is sealed here, straight away, tied to this name and URL;
+    the plain key goes no further. Changing a server's URL needs its key typed.
+    """
+    known = next((i for i in effective(cfg, conn).instances if i.name == name), None)
+    if adding and known is not None:
+        raise Refused("name_taken")
+    if not adding and known is None:
+        raise KeyError(name)
+    if url is None:
+        if known is None:
+            raise Refused("url_required")
+        url = known.url
+    try:
+        check_instance_url(url)
+    except ValueError:
+        raise Refused("url_policy") from None
+    url = url.rstrip("/")
+    sealed = None
+    if api_key is not None:
+        pub = keyring_public(conn)
+        if pub is None:
+            raise Refused("keyring_missing")
+        sealed = seal(pub, api_key, bind=binding(name, url))
+    elif known is None or url != known.url:
+        raise Refused("key_required")
+    with tx(conn):
+        conn.execute("DELETE FROM server_checks WHERE at < ?", (_ago(CHECK_KEEP_S),))
+        cur = conn.execute(
+            "INSERT INTO server_checks(at, instance, adding, url, key_sealed, state)"
+            " VALUES (?, ?, ?, ?, ?, 'pending')",
+            (utcnow(), name, int(adding), url, sealed),
+        )
+        _audit(conn, "server.check")
+    return int(cur.lastrowid or 0)
+
+
+def check_view(conn: sqlite3.Connection, check_id: int) -> dict[str, Any]:
+    r = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
+    if r is None:
+        raise KeyError("check")
+    same = None
+    if r["state"] == "ok" and not r["adding"]:
+        pin = conn.execute(
+            "SELECT server_version, key_owner FROM instances WHERE id = ?", (r["instance"],)
+        ).fetchone()
+        if pin is not None and pin["key_owner"] is not None:
+            same = {
+                "account": pin["key_owner"] == r["key_owner"],
+                "version": pin["server_version"] == r["server_version"],
+            }
+    return {
+        "id": r["id"],
+        "state": r["state"],
+        "code": r["code"],
+        "server_version": r["server_version"] if r["state"] == "ok" else None,
+        "same": same,
+    }
+
+
+def run_checks(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    *,
+    keyring: Keyring | None = None,
+    transport: Any = None,
+    limit: int = 5,
+) -> int:
+    """Worker side: run queued connection tests. Returns how many ran."""
+    kr = keyring or Keyring(cfg.keyring_path)
+    ran = 0
+    for row in conn.execute(
+        "SELECT * FROM server_checks WHERE state = 'pending' ORDER BY id LIMIT ?", (limit,)
+    ).fetchall():
+        cur = conn.execute(
+            "UPDATE server_checks SET state = 'running' WHERE id = ? AND state = 'pending'",
+            (row["id"],),
+        )
+        if cur.rowcount != 1:
+            continue
+        ran += 1
+        _run_check(conn, cfg, kr, row, transport)
+    return ran
+
+
+def _run_check(
+    conn: sqlite3.Connection, cfg: Config, kr: Keyring, row: sqlite3.Row, transport: Any
+) -> None:
+    ref = Ref(f"check-{row['id']}")
+    try:
+        check_instance_url(row["url"])
+        if row["key_sealed"] is not None:
+            key = kr.open(row["key_sealed"], bind=binding(row["instance"], row["url"]))
+        else:
+            key = read_key(cfg, effective(cfg, conn).instance(row["instance"]), keyring=kr)
+        breaker = CircuitBreaker(f"check-{row['id']}", BreakerConfig(consecutive_failures=99))
+        timeout = min(cfg.timeouts.http_s, CHECK_TIMEOUT_S)
+        with ImmichClient(
+            row["url"], key, breaker, timeout_s=timeout, transport=transport
+        ) as client:
+            ident = client.identity()
+    except SiftarError as exc:
+        _finish(conn, row["id"], "failed", code=exc.code.value)
+        record_health(conn, row["instance"], exc.code.value, adding=bool(row["adding"]))
+        safelog.emit(SERVER_CHECK_FAILED, check=ref, code=exc.code)
+        return
+    except KeyError:
+        _finish(conn, row["id"], "failed", code=CheckCode.NOT_FOUND)
+        safelog.emit(SERVER_CHECK_FAILED, check=ref, code=CheckCode.NOT_FOUND)
+        return
+    except ValueError:
+        _finish(conn, row["id"], "failed", code=CheckCode.URL_POLICY)
+        safelog.emit(SERVER_CHECK_FAILED, check=ref, code=CheckCode.URL_POLICY)
+        return
+    _finish(conn, row["id"], "ok", server_version=ident.server_version, key_owner=ident.key_owner)
+    safelog.emit(SERVER_CHECKED, check=ref)
+
+
+def _finish(conn: sqlite3.Connection, check_id: int, state: str, **cols: str) -> None:
+    with tx(conn):
+        conn.execute(
+            "UPDATE server_checks SET state = ?, code = ?, server_version = ?, key_owner = ?,"
+            " finished_at = ? WHERE id = ?",
+            (
+                state,
+                cols.get("code"),
+                cols.get("server_version"),
+                cols.get("key_owner"),
+                utcnow(),
+                check_id,
+            ),
+        )
+
+
+# -- health -------------------------------------------------------------------
+
+
+def record_health(
+    conn: sqlite3.Connection, name: str, code: str | None, *, adding: bool = False
+) -> None:
+    """Note the result of a call to a server (worker side)."""
+    if adding:
+        return  # not a server yet
+    now = utcnow()
+    with tx(conn):
+        conn.execute("INSERT OR IGNORE INTO server_health(instance) VALUES (?)", (name,))
+        if code is None:
+            conn.execute("UPDATE server_health SET ok_at = ? WHERE instance = ?", (now, name))
+        else:
+            conn.execute(
+                "UPDATE server_health SET fail_at = ?, code = ? WHERE instance = ?",
+                (now, code, name),
+            )
+
+
+def health(conn: sqlite3.Connection, cfg: Config) -> dict[str, dict[str, Any]]:
+    """Per server: ok, failing or unknown, from calls inside the health window only."""
+    since = _ago(cfg.breaker.health_window_s)
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        rows = conn.execute("SELECT * FROM server_health").fetchall()
+    except sqlite3.OperationalError:
+        return out
+    for r in rows:
+        ok = r["ok_at"] if r["ok_at"] and r["ok_at"] >= since else None
+        fail = r["fail_at"] if r["fail_at"] and r["fail_at"] >= since else None
+        if fail and (not ok or fail >= ok):
+            out[r["instance"]] = {"state": "failing", "code": r["code"]}
+        elif ok:
+            out[r["instance"]] = {"state": "ok", "code": None}
+    return out
+
+
+def ping_all(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    *,
+    keyring: Keyring | None = None,
+    transport: Any = None,
+) -> int:
+    """Worker side: a cheap reachability check of every server. Returns how many."""
+    eff = effective(cfg, conn)
+    for inst in eff.instances:
+        try:
+            key = read_key(cfg, inst, keyring=keyring)  # no key: not healthy
+            breaker = CircuitBreaker(inst.name, BreakerConfig(consecutive_failures=99))
+            timeout = min(cfg.timeouts.http_s, CHECK_TIMEOUT_S)
+            with ImmichClient(inst.url, key, breaker, timeout_s=timeout, transport=transport) as c:
+                c.ping()
+        except SiftarError as exc:
+            record_health(conn, inst.name, exc.code.value)
+            continue
+        record_health(conn, inst.name, None)
+    return len(eff.instances)
+
+
+# -- saving --------------------------------------------------------------------
+
+
+def _snapshot(conn: sqlite3.Connection, name: str) -> dict[str, Any]:
+    """The server's row and pin. ``absent`` when the web page has no row for it."""
+    pin = conn.execute(
+        "SELECT server_version, key_owner FROM instances WHERE id = ?", (name,)
+    ).fetchone()
+    pinned = [pin["server_version"], pin["key_owner"]] if pin else [None, None]
+    r = conn.execute("SELECT * FROM servers WHERE id = ?", (name,)).fetchone()
+    if r is None:
+        return {"absent": True, "pin": pinned}
+    return {
+        "url": r["url"],
+        "ml_url": r["ml_url"],
+        "roles": json.loads(r["roles"]),
+        "key_sealed": r["key_sealed"],
+        "removed": r["removed_at"] is not None,
+        "pin": pinned,
+    }
+
+
+def _gone(snap: dict[str, Any]) -> bool:
+    return bool(snap.get("absent") or snap.get("removed"))
+
+
+def _apply(conn: sqlite3.Connection, name: str, snap: dict[str, Any]) -> None:
+    """Make the server row and its pin match ``snap``."""
+    ensure_row(conn, name)
+    now = utcnow()
+    version, owner = snap["pin"]
+    conn.execute(
+        "UPDATE instances SET server_version = ?, key_owner = ?, pinned_at = ? WHERE id = ?",
+        (version, owner, now if owner else None, name),
+    )
+    if snap.get("absent"):
+        conn.execute("DELETE FROM servers WHERE id = ?", (name,))
+        return
+    conn.execute(
+        "INSERT INTO servers(id, url, ml_url, roles, key_sealed, removed_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url,"
+        " ml_url = excluded.ml_url, roles = excluded.roles, key_sealed = excluded.key_sealed,"
+        " removed_at = excluded.removed_at, updated_at = excluded.updated_at",
+        (
+            name,
+            snap["url"],
+            snap["ml_url"],
+            json.dumps(snap["roles"]),
+            snap["key_sealed"],
+            now if snap["removed"] else None,
+            now,
+        ),
+    )
+
+
+def _record(
+    conn: sqlite3.Connection,
+    name: str,
+    kind: Kind,
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> int:
+    cur = conn.execute(
+        "INSERT INTO server_changes(at, instance, kind, before, after) VALUES (?, ?, ?, ?, ?)",
+        (utcnow(), name, kind, _dump(before), _dump(after)),
+    )
+    _audit(conn, f"server.{kind.value}")
+    return int(cur.lastrowid or 0)
+
+
+def save(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    check_id: int,
+    roles: list[Role],
+    confirm_name: str | None = None,
+) -> int:
+    """Add or edit a server from a passed connection test. Returns the change id."""
+    if not roles:
+        raise Refused("roles_required")
+    eff = effective(cfg, conn)
+    known = next((i for i in eff.instances if i.name == name), None)
+    with tx(conn):
+        chk = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
+        if chk is None:
+            raise KeyError("check")
+        if chk["instance"] != name:
+            raise Refused("check_other_server")
+        if chk["state"] != "ok":
+            raise Refused("check_not_passed")
+        if chk["used_by"] is not None:
+            raise Refused("check_used")
+        if chk["finished_at"] < _ago(CHECK_MAX_AGE_S):
+            raise Refused("check_too_old")
+        if chk["adding"] and known is not None:
+            raise Refused("name_taken")  # someone else took the name meanwhile
+        if not chk["adding"] and known is None:
+            raise KeyError(name)
+        sealed = chk["key_sealed"]
+        if sealed is None:
+            if known is None or known.key_sealed is None:
+                raise Refused("key_required")
+            sealed = known.key_sealed
+        pin = conn.execute(
+            "SELECT server_version, key_owner FROM instances WHERE id = ?", (name,)
+        ).fetchone()
+        if (
+            pin is not None
+            and pin["key_owner"] is not None
+            and pin["key_owner"] != chk["key_owner"]
+            and confirm_name != name
+        ):
+            raise Refused("new_account")
+        before = _snapshot(conn, name)
+        ml_url = before.get("ml_url") or (known.ml_url if known else None)
+        after = {
+            "url": chk["url"],
+            "ml_url": ml_url,
+            "roles": sorted({r.value for r in roles}),
+            "key_sealed": sealed,
+            "removed": False,
+            "pin": [chk["server_version"], chk["key_owner"]],
+        }
+        kind = Kind.ADD if known is None else Kind.EDIT
+        _apply(conn, name, after)
+        change = _record(conn, name, kind, before, after)
+        conn.execute("UPDATE server_checks SET used_by = ? WHERE id = ?", (change, check_id))
+    safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=kind)
+    return change
+
+
+def remove(cfg: Config, conn: sqlite3.Connection, name: str, *, confirm_name: str | None) -> int:
+    eff = effective(cfg, conn)
+    inst = eff.instance(name)  # KeyError -> not found
+    if not inst.from_web:
+        raise Refused("set_in_file")
+    if confirm_name != name:
+        raise Refused("confirm_name")
+    with tx(conn):
+        if in_use(conn, name):
+            raise Refused("in_use")
+        before = _snapshot(conn, name)
+        if _gone(before):
+            raise KeyError(name)
+        after = {**before, "removed": True}
+        _apply(conn, name, after)
+        change = _record(conn, name, Kind.REMOVE, before, after)
+    safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=Kind.REMOVE)
+    return change
+
+
+def _undo_refusal(conn: sqlite3.Connection, r: sqlite3.Row) -> str | None:
+    if r["undone_by"] is not None:
+        return "already_undone"
+    if r["kind"] == Kind.UNDO:
+        return "is_undo"
+    later = conn.execute(
+        "SELECT 1 FROM server_changes WHERE instance = ? AND id > ? LIMIT 1",
+        (r["instance"], r["id"]),
+    ).fetchone()
+    if later is not None:
+        return "changed_since"
+    if _snapshot(conn, r["instance"]) != json.loads(r["after"]):
+        return "changed_since"
+    if _gone(json.loads(r["before"])) and in_use(conn, r["instance"]):
+        return "in_use"
+    return None
+
+
+def undo(conn: sqlite3.Connection, change_id: int) -> int:
+    """Put a server back as it was before ``change_id``. Returns the undo's change id."""
+    with tx(conn):
+        r = conn.execute("SELECT * FROM server_changes WHERE id = ?", (change_id,)).fetchone()
+        if r is None:
+            raise KeyError("change")
+        why = _undo_refusal(conn, r)
+        if why is not None:
+            raise Refused(why)
+        name = r["instance"]
+        before, after = json.loads(r["before"]), json.loads(r["after"])
+        _apply(conn, name, before)
+        new = _record(conn, name, Kind.UNDO, after, before)
+        conn.execute("UPDATE server_changes SET undone_by = ? WHERE id = ?", (new, change_id))
+    safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=Kind.UNDO)
+    return new
+
+
+# -- helpers -------------------------------------------------------------------
+
+
+def _dump(snap: dict[str, Any]) -> str:
+    return json.dumps(snap, sort_keys=True)
+
+
+def _audit(conn: sqlite3.Connection, action: str) -> None:
+    conn.execute(
+        "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', ?, NULL)",
+        (utcnow(), action),
+    )
+
+
+def _ago(seconds: float) -> str:
+    t = _dt.datetime.now(_dt.UTC) - _dt.timedelta(seconds=seconds)
+    return t.isoformat(timespec="seconds")
