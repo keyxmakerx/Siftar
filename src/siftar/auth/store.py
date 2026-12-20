@@ -249,7 +249,8 @@ def totp_begin(conn: sqlite3.Connection) -> str:
         raise AuthRefused("totp_already_on")
     secret = totp.new_secret()
     conn.execute(
-        "INSERT INTO auth_totp(id, secret, enabled, last_step, created_at) VALUES (1, ?, 0, NULL, ?)"
+        "INSERT INTO auth_totp(id, secret, enabled, last_step, created_at)"
+        " VALUES (1, ?, 0, NULL, ?)"
         " ON CONFLICT(id) DO UPDATE SET secret = excluded.secret, enabled = 0,"
         " last_step = NULL, created_at = excluded.created_at",
         (secret, utcnow()),
@@ -338,7 +339,8 @@ def challenge_new(
     cid = secrets.token_urlsafe(18)
     challenge = secrets.token_bytes(32)
     conn.execute(
-        "INSERT INTO auth_challenges(id, kind, challenge, session, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO auth_challenges(id, kind, challenge, session, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
         (cid, kind, challenge, session_id, utcnow()),
     )
     return cid, challenge
