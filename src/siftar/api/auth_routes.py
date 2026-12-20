@@ -157,6 +157,13 @@ def routes(
         if out["signed_in"]:
             acct = store.account(conn)
             out["username"] = acct["username"] if acct else None
+            # Which second check is set up besides the password: "passkey",
+            # "app", "both" or "none" (the page then asks to pick one).
+            pk = bool(store.passkey_ids(conn))
+            app = store.totp_enabled(conn)
+            out["protection"] = (
+                "both" if pk and app else "passkey" if pk else "app" if app else "none"
+            )
         return JSONResponse(out)
 
     def post_setup(conn, request, body):  # noqa: ANN001, ANN202

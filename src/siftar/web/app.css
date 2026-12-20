@@ -107,6 +107,11 @@ input.in,select.in{border:1px solid var(--line);border-radius:12px;padding:8px 1
 .opt{display:flex;gap:12px;align-items:flex-start}
 .opt>svg{width:22px;height:22px;color:var(--pr);margin-top:1px}
 .opt h2{margin:0 0 2px}
+button.choice{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:14px 16px;cursor:pointer}
+button.choice:hover:not(:disabled){border-color:var(--pr);background:var(--ps)}
+button.choice:disabled{opacity:.5;cursor:not-allowed}
+button.choice .opt>span{display:flex;flex-direction:column;gap:2px}
+button.choice b{font-size:15px}
 .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .qr-box{align-self:center;background:#fff;padding:10px;border-radius:16px;border:1px solid var(--line)}

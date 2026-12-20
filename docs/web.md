@@ -27,8 +27,10 @@ confirm. **Resume** undoes it.
 ## Signing in
 
 The first time you open the page it shows a **setup screen**: choose a
-username and a password (at least 12 characters), then, if you like, add a
-passkey and an authenticator app. Siftar stores only a hash of the password.
+username and a password (at least 12 characters), then pick one more check
+for every sign-in: a passkey, an authenticator app, or both. Once picked, its
+steps can't be skipped, and if setup is left half-done the page asks again
+after the next sign-in. Siftar stores only a hash of the password.
 The setup screen closes for good once the account exists.
 
 After that the page asks for the username and password, then a 6-digit code

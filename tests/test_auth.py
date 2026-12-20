@@ -363,6 +363,17 @@ def test_passkey_login_works_during_lockout(web, conn):
     assert not store.locked_out(conn)
 
 
+def test_state_says_which_second_check_is_set_up(web):
+    _setup(web)
+    assert web.get("/api/auth/state").json()["protection"] == "none"
+    _add_passkey(web, SoftKey())
+    assert web.get("/api/auth/state").json()["protection"] == "passkey"
+    _turn_on_totp(web)
+    assert web.get("/api/auth/state").json()["protection"] == "both"
+    web.post("/api/auth/logout")
+    assert "protection" not in web.get("/api/auth/state").json()
+
+
 def test_passkey_skips_the_code_step(web):
     _setup(web)
     key = SoftKey()

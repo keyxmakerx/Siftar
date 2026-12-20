@@ -664,6 +664,7 @@
     }
     AUTH.passkeys = passkeysHere(st);
     if (st.setup) showSetup();
+    else if (st.signed_in && st.protection === "none") showChoice();
     else if (st.signed_in) await enter();
     else if (st.step === "totp") showCode();
     else showLogin(false);
@@ -702,39 +703,57 @@
         if (pw.el.value !== pw2.el.value) throw new ApiError("passwords_differ", 0);
         await api("auth/setup", { username: user.el.value, password: pw.el.value });
         AUTH.setupPassword = pw.el.value;
-        showSetupExtras();
+        showChoice();
       }));
   }
 
-  function showSetupExtras(done = {}) {
+  // After the password, the owner picks a second check: a passkey, an
+  // authenticator app, or both. Once picked, the steps can't be skipped. Also
+  // shown after any sign-in while neither is set up (setup left half-done).
+  function showChoice() {
     const finish = () => {
       AUTH.setupPassword = null;
       enter("#/settings/servers?first=1");
     };
-    const pkCard = h("section.card.line",
-      h("div.opt", icon("key"), h("div",
-        h("h2", "Passkey"),
-        h("p.note", "Sign in with your fingerprint, face, phone or security key instead of typing the password."))),
-      done.passkey
-        ? checkLine("ok", "Passkey added")
-        : AUTH.passkeys
-          ? passkeyNameForm((name) => addPasskey(AUTH.setupPassword, name).then(() => showSetupExtras({ ...done, passkey: true })))
-          : h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself. You can add one later in Settings."));
-    const appCard = h("section.card.line",
-      h("div.opt", icon("phone"), h("div",
-        h("h2", "Authenticator app"),
-        h("p.note", "After your password, Siftar also asks for a 6-digit code from an app on your phone."))),
-      done.app
-        ? checkLine("ok", "Authenticator app set up")
-        : h("div.head", btn("Set up an app", {
-          kind: "o",
-          onclick: () => showAppSetup(AUTH.setupPassword, () => showSetupExtras({ ...done, app: true }), () => showSetupExtras(done)),
-        })));
+    const pw = AUTH.setupPassword ? null : input("ch-pw", "Your password", { type: "password", autocomplete: "current-password", required: true },
+      "Siftar asks for it again before adding a way to sign in.");
+    const pick = (steps) => {
+      if (pw) {
+        if (!pw.el.value) { pw.el.reportValidity(); return; }
+        AUTH.setupPassword = pw.el.value;
+      }
+      runSteps(steps, finish);
+    };
+    const noPasskey = !AUTH.passkeys;
+    const option = (title, text, steps, ic, off) => h("button.choice", {
+      type: "button", disabled: off, onclick: () => pick(steps),
+    }, h("span.opt", ...ic.map(icon), h("span", h("b", title), h("span.note", text))));
     authScreen(
-      h("h1", "Extra protection"),
-      h("p.say", "Both are optional. You can add or change them later in Settings."),
-      pkCard, appCard,
-      h("div.head", btn(done.passkey || done.app ? "Continue" : "Skip for now", { onclick: finish })));
+      h("h1", "One more check when you sign in"),
+      h("p.say", "Besides your password, Siftar will ask for one more thing each time you sign in. Pick one, or both."),
+      pw ? pw.row : null,
+      h("div.stack",
+        option("Passkey", "Your fingerprint, face, phone or security key.", ["passkey"], ["key"], noPasskey),
+        option("Authenticator app", "A 6-digit code from an app on your phone.", ["app"], ["phone"], false),
+        option("Both", "Either one works when you sign in.", ["passkey", "app"], ["key", "phone"], noPasskey)),
+      noPasskey
+        ? h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself. Choose the app now; you can add a passkey later in Settings.")
+        : null);
+  }
+
+  // Runs the chosen setup steps in order, then finish().
+  function runSteps(steps, finish) {
+    const [first, ...rest] = steps;
+    const next = () => (rest.length ? runSteps(rest, finish) : finish());
+    if (first === "passkey") {
+      authScreen(
+        h("h1", "Add a passkey"),
+        h("p.say", "Your browser will ask you to confirm with your fingerprint, face, phone or security key."),
+        passkeyNameForm((name) => addPasskey(AUTH.setupPassword, name).then(next)),
+        h("div.head", btn("Back", { kind: "g", onclick: showChoice })));
+    } else {
+      showAppSetup(AUTH.setupPassword, next, showChoice);
+    }
   }
 
   function passkeyNameForm(onName) {
@@ -883,7 +902,7 @@
       authForm("Sign in", [user.row, pw.row], async () => {
         const r = await api("auth/login", { username: user.el.value, password: pw.el.value });
         if (r.step === "totp") showCode();
-        else await enter();
+        else await boot();
       }),
       passkey ? [h("div.or", h("span", "or")), passkey] : null,
       h("p.note", "Forgot your password? On the server, run siftar auth reset to set up again."));

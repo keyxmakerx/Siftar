@@ -148,12 +148,13 @@ own folder (`docker compose up -d` there) to join it.
 Open **http://localhost:8780/** on the same machine. The first time, the page
 shows a setup screen: choose a username and a password of at least 12
 characters. Siftar keeps only a scrambled copy (a hash) of the password,
-never the password itself. Then you can add, both optional:
+never the password itself. Then pick one more check for every sign-in, or
+both:
 
-- a **passkey**, to sign in with your fingerprint, face, phone or security key;
-- an **authenticator app**, so Siftar also asks for a 6-digit code after the
-  password. You get 10 recovery codes to keep somewhere safe; each one works
-  once if you lose your phone.
+- a **passkey**: your fingerprint, face, phone or security key;
+- an **authenticator app**: a 6-digit code from an app on your phone. You get
+  10 recovery codes to keep somewhere safe; each one works once if you lose
+  your phone.
 
 Use `localhost` rather than `127.0.0.1` for this: browsers allow passkeys only
 on `https` addresses or on `localhost`. You can add or change all of this
