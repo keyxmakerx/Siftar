@@ -81,6 +81,25 @@ its own from **Sign in with a passkey**, without the password.
 - The authenticator app's secret is kept in Siftar's database as it is, as
   apps need it to make codes. Keep the `data` folder private.
 
+## Notifications (Settings > Notifications)
+
+Email, a webhook or push (ntfy-compatible), when something waits for you.
+Where each one sends is set in the settings file and secrets folder (see the
+install guide); the page shows only whether it is set up, never an address,
+URL or token.
+
+- **Waiting for you now**: the same lines a message would carry, such as
+  "1 job paused by a safety check". Counts only.
+- **Send test** sends a test message. **Turn on** needs a test that arrived,
+  to the same place, in the last 15 minutes: the test is the dry run. If the
+  address, URL or token changes later, it shows **Needs a new test** and
+  sends nothing until tested and turned on again.
+- **Changes** lists each on and off with **Undo**, while it is still as that
+  change left it. Undoing a turn-off turns it on again, so it needs a fresh
+  test too.
+- **Sent** lists recent messages: when, which way, what kind, and whether it
+  arrived (codes only).
+
 ## Your account (Settings > Security)
 
 After first-run setup, **Settings > Security** changes how you sign in:

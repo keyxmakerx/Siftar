@@ -87,6 +87,12 @@ def test_rules_file_checks(tmp_path):
         "rules_off": 0,
         "trash_rules": 0,
         "stack_rules": 0,
+        "album_renames": 0,
+        "album_merges": 0,
+        "album_adopts": 0,
+        "album_rules_off": 0,
+        "duplicates_stack": 0,
+        "duplicates_album": 0,
     }
     with pytest.raises(ValueError):
         Rules.model_validate({"rules": [{"title": "x", "when": {"all": ["A/B"]}, "then": {}}]})

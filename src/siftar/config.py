@@ -92,6 +92,8 @@ class RailsConfig(_Strict):
     same_tag_exempt: list[str] = Field(default_factory=lambda: ["Style", "Rating"])
     shift_ratio: float = Field(0.3, gt=0, le=1)
     destructive_cap: int = Field(200, ge=0)
+    # Album merges and adoptions per run: items moved plus albums adopted.
+    album_cap: int = Field(100, ge=0)
     large_change_ratio: float = Field(0.25, gt=0, le=1)
 
 
@@ -221,6 +223,28 @@ class MailConfig(_Strict):
         return v
 
 
+class NotifyConfig(_Strict):
+    """Notifications when something waits for the operator (see notify/).
+
+    Each channel is off until it is set up here *and* switched on in
+    Settings > Notifications after a passed test. Email goes to the account's
+    address through ``[mail]``. A webhook or push address can hold a token,
+    so it lives in its own file in the secrets folder, mounted into the web
+    service only, one file at a time. Messages hold counts and a link only.
+    """
+
+    webhook_url_file: KeyFile | None = None  # e.g. "notify-webhook.url"
+    webhook_secret_file: KeyFile | None = None  # signs each POST (HMAC-SHA256)
+    push_url_file: KeyFile | None = None  # an ntfy-compatible topic URL
+    push_token_file: KeyFile | None = None  # sent as a bearer token
+    min_gap_minutes: int = Field(15, ge=1, le=24 * 60)  # between two messages
+    max_per_day: int = Field(24, ge=1, le=288)  # messages in any 24 hours
+    remind_hours: int = Field(24, ge=0, le=24 * 30)  # still waiting: say again (0: never)
+    server_down_minutes: int = Field(30, ge=5, le=24 * 60)  # unreachable this long
+    disk_percent: int = Field(90, ge=50, le=99)  # a folder fuller than this
+    timeout_s: float = Field(10, gt=0, le=60)
+
+
 class RulesConfig(_Strict):
     # The operator's own rules file. Kept outside the repository.
     file: Path = Path("/etc/siftar/rules/rules.toml")
@@ -332,6 +356,7 @@ class Config(_Strict):
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
+    notify: NotifyConfig = Field(default_factory=NotifyConfig)
 
     @field_validator("instances")
     @classmethod

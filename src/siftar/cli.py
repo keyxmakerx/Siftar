@@ -515,15 +515,22 @@ def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
     import uvicorn
 
     from .api.app import create_app
+    from .notify import core as notify
 
     _open(cfg).close()
-    uvicorn.run(
-        create_app(cfg),
-        host=args.host or cfg.api.host,
-        port=args.port or cfg.api.port,
-        log_config=None,
-        access_log=False,
-    )
+    # Notifications go from here only (the worker stays offline). The loop
+    # does nothing until a channel is set up and switched on.
+    stop = notify.start(cfg)
+    try:
+        uvicorn.run(
+            create_app(cfg),
+            host=args.host or cfg.api.host,
+            port=args.port or cfg.api.port,
+            log_config=None,
+            access_log=False,
+        )
+    finally:
+        stop.set()
     return 0
 
 

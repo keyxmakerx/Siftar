@@ -178,6 +178,20 @@ class _AlbumList(_Lenient):
     items: list[_AlbumId]
 
 
+class _AlbumOwner(_Lenient):
+    id: str
+    ownerId: str  # noqa: N815 - Immich's field name
+
+
+class _DupGroup(_Lenient):
+    duplicateId: str  # noqa: N815
+    assets: list[_AlbumId]  # only the ids are read
+
+
+class _DupList(_Lenient):
+    items: list[_DupGroup]
+
+
 class TagRef(_Lenient):
     """A tag: its id and full path. Only tags under Siftar's parent are kept."""
 
@@ -451,6 +465,43 @@ class ImmichClient:
     def create_album(self, title: str) -> str:
         raw = self._request("POST", "/albums", asset_scoped=False, json={"albumName": title})
         return self._parse(_AlbumId, raw, asset_scoped=False).id
+
+    def rename_album(self, album_id: str, title: str) -> None:
+        """Give an album a new name. The old name is never read."""
+        self._request(
+            "PATCH", f"/albums/{_uuid(album_id)}", asset_scoped=False, json={"albumName": title}
+        )
+
+    def album_owner(self, album_id: str) -> str | None:
+        """The id of the user who owns an album, or None if there is no such album.
+
+        Only the ids are read from the answer, never the album's name.
+        """
+        try:
+            raw = self._request(
+                "GET",
+                f"/albums/{_uuid(album_id)}",
+                asset_scoped=True,
+                params={"withoutAssets": "true"},
+            )
+        except AssetFault as exc:
+            if exc.code in (ErrorCode.HTTP_404, ErrorCode.HTTP_4XX):
+                return None
+            raise
+        return self._parse(_AlbumOwner, raw, asset_scoped=False).ownerId
+
+    def album_members(self, album_id: str, *, page_size: int = 250) -> list[str]:
+        """Ids of the items in one album."""
+        out: list[str] = []
+        for page, _ in self.iter_assets(page_size=page_size, album_id=album_id):
+            out.extend(a.id for a in page)
+        return out
+
+    def duplicates(self) -> list[list[str]]:
+        """Immich's own duplicate groups, as lists of asset ids (nothing else)."""
+        raw = self._request("GET", "/duplicates", asset_scoped=False)
+        groups = self._parse(_DupList, {"items": raw or []}, asset_scoped=False).items
+        return [[a.id for a in g.assets] for g in groups]
 
     def add_to_album(self, album_id: str, asset_id: str) -> None:
         self._request(

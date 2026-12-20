@@ -337,7 +337,59 @@ MIGRATIONS: list[str] = [
     );
     ALTER TABLE models ADD COLUMN styles TEXT
     """,
-    # 12: Siftar's blocks in Immich descriptions (see describe/): text read in
+    # 12: notifications (see notify/). Channel switches with a ledger of
+    # changes, tests, what was sent (counts and codes only), and the open
+    # conditions the web service diffs against. A condition key is a hash,
+    # so no name or id of what is waiting is kept here. down_since is when a
+    # server's current run of failed calls began.
+    """
+    ALTER TABLE server_health ADD COLUMN down_since TEXT;
+    CREATE TABLE notify_channels (
+        channel     TEXT PRIMARY KEY,               -- email, webhook or push
+        enabled     INTEGER NOT NULL DEFAULT 0,
+        fingerprint TEXT,                           -- salted hash of where it sends
+        updated_at  TEXT NOT NULL
+    );
+    CREATE TABLE notify_tests (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          TEXT NOT NULL,
+        channel     TEXT NOT NULL,
+        fingerprint TEXT,
+        ok          INTEGER NOT NULL,
+        code        TEXT                            -- error code when it failed
+    );
+    CREATE TABLE notify_changes (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          TEXT NOT NULL,
+        channel     TEXT NOT NULL,
+        kind        TEXT NOT NULL,                  -- on, off or undo
+        before      TEXT NOT NULL,                  -- JSON snapshot
+        after       TEXT NOT NULL,                  -- JSON snapshot
+        test_id     INTEGER REFERENCES notify_tests(id),
+        undone_by   INTEGER REFERENCES notify_changes(id)
+    );
+    CREATE TABLE notify_conditions (
+        key          TEXT PRIMARY KEY,              -- sha256 of what is waiting
+        code         TEXT NOT NULL,                 -- the event code
+        opened_at    TEXT NOT NULL,
+        seen_at      TEXT NOT NULL,
+        closed_at    TEXT,
+        announced_at TEXT,
+        reminded_at  TEXT,
+        closed_told_at TEXT
+    );
+    CREATE TABLE notify_sends (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          TEXT NOT NULL,
+        channel     TEXT NOT NULL,
+        kind        TEXT NOT NULL,                  -- needs_you, resolved, reminder or test
+        ok          INTEGER NOT NULL,
+        code        TEXT,
+        waiting     INTEGER NOT NULL DEFAULT 0,     -- conditions open in the message
+        resolved    INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    # 13: Siftar's blocks in Immich descriptions (see describe/): text read in
     # a picture, a description, speech. Rows hold a fingerprint (HMAC) of the
     # block Siftar wrote, never its text. "released" marks a block someone else
     # changed or removed: Siftar leaves that one alone from then on. Safety

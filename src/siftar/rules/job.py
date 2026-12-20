@@ -53,6 +53,7 @@ from ..jobs import (
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import registry
+from . import albums as album_steps
 from .model import FIELDS, Rules, desired, has_trash, load_rules, stack_rules, wants_trash
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
@@ -82,6 +83,12 @@ def check_rules(r: Rules) -> dict[str, int]:
         "rating_rules": sum(1 for x in r.rules if x.then.rating is not None),
         "trash_rules": sum(1 for x in r.rules if x.then.trash),
         "stack_rules": sum(1 for x in r.rules if x.then.stack),
+        "album_renames": len(r.album_rules("rename")),
+        "album_merges": len(r.album_rules("merge")),
+        "album_adopts": len(r.album_rules("adopt")),
+        "album_rules_off": sum(1 for x in r.albums if not x.enabled),
+        "duplicates_stack": int(r.dup_mode() == "stack"),
+        "duplicates_album": int(r.dup_mode() == "album"),
     }
 
 
@@ -251,9 +258,19 @@ def run_rules_job(
 
     def bursts() -> dict[str, list[str]]:
         """Groups to stack, keyed by their lowest asset id (where the run meets them)."""
-        if not stacking:
-            return {}
+        out: dict[str, list[str]] = {}
         done = _siftar_stacked(conn, instance)
+        if dup_mode == "stack":
+            for ids in dup_groups:
+                if any(a in done for a in ids):
+                    rep.add("dup_stacked_before")
+                    continue
+                free = [a for a in ids if not to_trash(a, kind_of.get(a, "image"))]
+                if len(free) >= 2:
+                    out[min(free)] = free
+                    dup_stacks.add(min(free))
+        if not stacking:
+            return out
         per_rule: dict[int, list[tuple[float, str]]] = {i: [] for i in stacking}
         rows = conn.execute(
             "SELECT asset_id, type, taken_at FROM assets WHERE instance = ?"
@@ -262,7 +279,7 @@ def run_rules_job(
         )
         for r in rows:
             aid = r["asset_id"]
-            if aid in done or to_trash(aid, r["type"]):
+            if aid in done or aid in in_dups or to_trash(aid, r["type"]):
                 continue
             tags = siftar_tags(aid)
             for i in stacking:
@@ -273,7 +290,6 @@ def run_rules_job(
                     else:
                         per_rule[i].append((t, aid))
                     break  # an item joins the first stack rule it matches
-        out: dict[str, list[str]] = {}
         for i in stacking:
             group: list[tuple[float, str]] = []
             for t, aid in [*sorted(per_rule[i]), (float("inf"), "")]:
@@ -287,6 +303,9 @@ def run_rules_job(
 
     def plan(asset_id: str, asset_type: str):  # noqa: ANN202
         titles, fields, conflicts = desired(rules, siftar_tags(asset_id), asset_type)
+        titles = {rules.resolve(t) for t in titles}
+        if dup_album is not None and asset_id in in_dups:
+            titles.add(dup_album)
         have_albums = current_targets(
             conn, instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
         )
@@ -296,9 +315,9 @@ def run_rules_job(
         if to_trash(asset_id, asset_type):
             return 1
         titles, fields, _, have, holds = plan(asset_id, asset_type)
-        cached = _albums_cached(conn, instance)
-        want = {cached.get(t, "new:" + t) for t in titles}
-        n = len(want ^ have)
+        cached = album_steps.planned(conn, instance, rules)
+        want = {album_steps.find(cached, t) or "new:" + t for t in titles}
+        n = len(want ^ have) + steps.moves(asset_id)
         n += sum(1 for f, v in fields.items() if f not in holds or holds[f][1] != v)
         n += sum(1 for f in holds if f not in fields)
         return n
@@ -310,6 +329,38 @@ def run_rules_job(
             (instance,),
         )
         return [(r["asset_id"], r["type"]) for r in rows]
+
+    inventoried = {a for a, _ in all_assets()}
+    kind_of = dict(all_assets())
+    dup_mode = rules.dup_mode()
+    dup_album = rules.resolve(rules.duplicates.album) if dup_mode == "album" else None  # type: ignore[union-attr]
+    dup_groups: list[list[str]] = []
+    dup_stacks: set[str] = set()
+    owner: dict[str, str] = {}
+
+    def key_owner() -> str:
+        if "id" not in owner:
+            owner["id"] = client.identity().key_owner
+        return owner["id"]
+
+    steps = album_steps.AlbumSteps(
+        conn,
+        instance,
+        client,
+        rules,
+        live,
+        job_id,
+        rep.add,
+        album_steps.Cap(cfg.rails.album_cap),
+        key_owner,
+    )
+    if dup_mode is not None:
+        dup_groups = runner.guard(
+            lambda: album_steps.duplicate_groups(client, inventoried, rep.add)
+        )
+    in_dups = {a for g in dup_groups for a in g}
+    if rules.album_rules("merge"):
+        runner.guard(lambda: steps.plan_merges(inventoried))
 
     if live and trashing and not cfg.rules.allow_trash:
         return job_id, runner.pause(PauseReason.TRASH_OFF)
@@ -334,6 +385,11 @@ def run_rules_job(
                 raise RailTripped(PauseReason.CONFIRM_LARGE)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
+    if rules.album_rules("adopt") or rules.album_rules("rename"):
+        try:
+            runner.guard(steps.adopt_and_rename)
+        except RailTripped as trip:
+            return job_id, runner.pause(trip.reason)
 
     kinds: dict[str, str] = {}
     size = cfg.siftar.batch_size
@@ -350,9 +406,9 @@ def run_rules_job(
         return ids, (ids[-1] if len(ids) == size else None)
 
     def album_id(title: str, batch: int) -> str:
-        cached = _albums_cached(conn, instance)
-        if title in cached:
-            return cached[title]
+        found = album_steps.find(_albums_cached(conn, instance), title)
+        if found is not None:
+            return found
         aid = client.create_album(rules.album_prefix + title)
         now = utcnow()
         with tx(conn):
@@ -404,12 +460,15 @@ def run_rules_job(
         """One stack from a burst, skipping items already stacked or trashed."""
         free = []
         top = None
+        whole = min(ids) in dup_stacks  # a duplicate group: all of it, or none
         for aid in ids:
             a = client.asset(aid)
             if a.isTrashed:
                 continue
             if a.stack is not None:
-                rep.add("stack_already_stacked")
+                rep.add("dup_already_stacked" if whole else "stack_already_stacked")
+                if whole:
+                    return
                 continue
             free.append(aid)
             if top is None and a.isFavorite:
@@ -418,6 +477,8 @@ def run_rules_job(
             rep.add("stacks_skipped")
             return
         order = [top or free[0], *[a for a in free if a != (top or free[0])]]
+        if whole:
+            rep.add("dup_stacks_to_make" if not live else "dup_stacks_made")
         if not live:
             rep.add("stacks_to_make")
             rep.add("items_to_stack", len(order))
@@ -440,16 +501,42 @@ def run_rules_job(
         if to_trash(asset_id, kinds.get(asset_id, "image")):
             trash(asset_id, batch)
             return
+        st = _State(client, asset_id)
+        moved_from: set[str] = set()
+        if steps.moves(asset_id):
+            claimed = current_targets(
+                conn, instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
+            )
+            if live:
+                album_steps.move(steps, asset_id, batch, claimed, st.albums(), album_id)
+            else:
+                srcs = {sid for sid, _ in steps.members[asset_id]}
+                album_steps.move(steps, asset_id, batch, claimed, set(srcs), album_id)
+                moved_from = srcs & claimed  # a dry run: as if they had moved
         titles, fields, conflicts, have, holds = plan(asset_id, kinds.get(asset_id, "image"))
+        if moved_from:
+            cached = album_steps.planned(conn, instance, rules)
+            have = have - moved_from
+            for sid, into in steps.members[asset_id]:
+                if sid in moved_from:
+                    have.add(album_steps.find(cached, into) or "new:" + into)
         rep.add("rule_conflicts", conflicts)
-        n = changes(asset_id, kinds.get(asset_id, "image"))
+        n = changes(asset_id, kinds.get(asset_id, "image")) - steps.moves(asset_id)
+        if moved_from:
+            cached = album_steps.planned(conn, instance, rules)
+            want = {album_steps.find(cached, t) or "new:" + t for t in titles}
+            n = (
+                len(want ^ have)
+                + sum(1 for f, v in fields.items() if f not in holds or holds[f][1] != v)
+                + sum(1 for f in holds if f not in fields)
+            )
         if n == 0:
             rep.add("assets_unchanged")
             return
         rep.add("assets_changed")
         if not live:
-            cached = _albums_cached(conn, instance)
-            want = {cached.get(t, "new:" + t) for t in titles}
+            cached = album_steps.planned(conn, instance, rules)
+            want = {album_steps.find(cached, t) or "new:" + t for t in titles}
             rep.add("album_adds", len(want - have))
             rep.add("album_removes", len(have - want))
             rep.add(
@@ -460,7 +547,6 @@ def run_rules_job(
             return
 
         budget.acquire()
-        st = _State(client, asset_id)
         want = {album_id(t, batch) for t in titles}
         for aid in sorted(want - have):
             if aid in st.albums():

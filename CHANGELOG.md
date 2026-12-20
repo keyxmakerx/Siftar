@@ -24,6 +24,27 @@ notes on the GitHub releases page.
   knows any child-safety label always runs on everything. Sort by style on
   the Models page, or `siftar route`; tag new uploads sorts its own items.
   The page shows counts per style only. New `[routing]` settings.
+- **Album clean-ups in rules.** New `[[albums]]` entries rename a Siftar
+  album, merge Siftar albums into one, or let Siftar manage one of your own
+  albums (adopt, by its link or id in Immich), and `[duplicates]` stacks the
+  duplicates Immich found or puts them in a Siftar album. All of them work on
+  the web Rules page too. Merge and adopt need `allow = true`, pause after
+  `rails.album_cap` (100) moves a run, and count toward the large-change
+  confirmation. Nothing is ever deleted, and Siftar never picks which copy to
+  keep. Undo in History reverses each one, also after a paused run. Plans
+  show counts only. See [docs/rules.md](docs/rules.md) for the Immich
+  permissions each one needs.
+
+- **Notifications.** Siftar can tell you by email, a JSON webhook or an
+  ntfy-compatible push URL when something waits for you: a job paused by a
+  safety check, a paused transfer or a failed copy check, an Immich server
+  unreachable for over 30 minutes, a model update ready or held back, tag new
+  uploads waiting, or a folder over 90% full. Messages hold counts and a link
+  only; news close together is merged, rate limited, reminded after a day,
+  and followed by an all-clear. Each way is off until set up in the new
+  `[notify]` section and turned on in Settings > Notifications after a test.
+  URLs and tokens live in their own files, mounted into the web service only.
+
 - **Text in pictures** (off by default). With the catalogue's Text reader
   (`paddle-ocr-en`, Apache-2.0) switched on, Siftar reads printed text in
   pictures sorted into the Text style and adds it to each one's Immich
@@ -39,6 +60,11 @@ notes on the GitHub releases page.
 - `compose.yaml`: the web service set its user twice; once is enough.
 - The database moves to version 11 (style routing). Back up `./data` first, as
   for every update.
+
+### Fixed
+
+- `pip install siftar` now pulls in `cryptography` and `segno`, which sign-in
+  needs. The container images already had them.
 
 ## [0.1.0-beta.2] - 2026-12-20
 

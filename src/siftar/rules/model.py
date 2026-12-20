@@ -19,11 +19,19 @@ rule in the file but switches it off.
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from ..tagging.vocab import TagPath
 
@@ -86,10 +94,156 @@ class Rule(_Strict):
     then: Then
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _album_ref(v: object) -> object:
+    """An album id, or the album's link in Immich (only the id is kept)."""
+    if not isinstance(v, str):
+        return v
+    v = v.strip()
+    if _UUID.fullmatch(v):
+        return v.lower()
+    m = re.search(r"/albums/(" + _UUID.pattern + r")(?:[/?#]|$)", v)
+    return m.group(1).lower() if m else v
+
+
+AlbumRef = Annotated[
+    str,
+    BeforeValidator(_album_ref),
+    StringConstraints(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
+]
+
+
+class AlbumRule(_Strict):
+    """A clean-up of Siftar's albums. Each one is standing: every rules run
+    makes it so again, and does nothing once it already is.
+
+    * ``rename`` a Siftar album ``to`` a new name.
+    * ``merge`` Siftar albums ``into`` one. Their items move; the old albums
+      stay, empty. Needs ``allow = true``.
+    * ``adopt`` one of your own albums (its id or link in Immich) so rules
+      can use it under ``name``. Needs ``allow = true``.
+
+    Rules that still name an old album follow it to its new name.
+    """
+
+    enabled: bool = True
+    rename: Title | None = None
+    to: Title | None = None
+    merge: list[Title] | None = Field(None, min_length=1, max_length=20)
+    into: Title | None = None
+    adopt: AlbumRef | None = None
+    name: Title | None = None
+    allow: bool = False
+
+    @property
+    def kind(self) -> str:
+        return "rename" if self.rename else "merge" if self.merge else "adopt"
+
+    @model_validator(mode="after")
+    def _one(self) -> AlbumRule:
+        kinds = [k for k in ("rename", "merge", "adopt") if getattr(self, k) is not None]
+        if len(kinds) != 1:
+            raise ValueError("one album action per entry")
+        pairs = {"rename": "to", "merge": "into", "adopt": "name"}
+        for k, other in pairs.items():
+            if k != kinds[0] and getattr(self, other) is not None:
+                raise ValueError("one album action per entry")
+        if getattr(self, pairs[kinds[0]]) is None:
+            raise ValueError("album action incomplete")
+        if self.rename is not None and self.rename.casefold() == (self.to or "").casefold():
+            raise ValueError("album action incomplete")
+        if self.merge is not None:
+            keys = [m.casefold() for m in self.merge]
+            if len(set(keys)) != len(keys) or (self.into or "").casefold() in keys:
+                raise ValueError("album action incomplete")
+        if kinds[0] in ("merge", "adopt") and not self.allow:
+            raise ValueError("album action needs allow")
+        return self
+
+
+class Duplicates(_Strict):
+    """Group the duplicates Immich found: ``stack = true`` stacks each group,
+    ``album = "..."`` puts them in a Siftar album. Never deletes, trashes or
+    picks which copy to keep."""
+
+    enabled: bool = True
+    stack: Literal[True] | None = None
+    album: Title | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Duplicates:
+        if (self.stack is None) == (self.album is None):
+            raise ValueError("duplicates need stack or album")
+        return self
+
+
 class Rules(_Strict):
     album_prefix: Annotated[str, StringConstraints(max_length=32)] = "Siftar: "
     stack_within_s: float = Field(10, gt=0, le=3600)  # gap that still counts as one burst
     rules: list[Rule] = Field(default_factory=list, max_length=500)
+    albums: list[AlbumRule] = Field(default_factory=list, max_length=100)
+    duplicates: Duplicates | None = None
+
+    @model_validator(mode="after")
+    def _albums_sane(self) -> Rules:
+        # Each old name goes one place, adopted names are unique, no loops.
+        moved: dict[str, str] = {}
+        names: set[str] = set()
+        for a in self.albums:
+            if not a.enabled:
+                continue
+            if a.adopt is not None:
+                key = (a.name or "").casefold()
+                if key in names:
+                    raise ValueError("album adopted twice")
+                names.add(key)
+            for old in [a.rename] if a.rename else (a.merge or []):
+                key = old.casefold()
+                if key in moved:
+                    raise ValueError("album moved twice")
+                moved[key] = (a.to or a.into or "").casefold()
+        for start in moved:
+            seen = {start}
+            cur = start
+            while cur in moved:
+                cur = moved[cur]
+                if cur in seen:
+                    raise ValueError("album names go round in a loop")
+                seen.add(cur)
+        return self
+
+    def resolve(self, title: str) -> str:
+        """Where a rule's album now lives, after renames and merges."""
+        moved = self.aliases()
+        cur = title
+        for _ in range(len(moved) + 1):
+            nxt = moved.get(cur.casefold())
+            if nxt is None:
+                return cur
+            cur = nxt
+        return cur
+
+    def aliases(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for a in self.albums:
+            if not a.enabled:
+                continue
+            if a.rename:
+                out[a.rename.casefold()] = a.to or a.rename
+            for old in a.merge or []:
+                out[old.casefold()] = a.into or old
+        return out
+
+    def album_rules(self, kind: str) -> list[AlbumRule]:
+        return [a for a in self.albums if a.enabled and a.kind == kind]
+
+    def dup_mode(self) -> str | None:
+        d = self.duplicates
+        if d is None or not d.enabled:
+            return None
+        return "stack" if d.stack else "album"
 
 
 def load_rules(path: Path) -> Rules:

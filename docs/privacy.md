@@ -8,7 +8,10 @@ true by construction, and the test suite enforces them.
 
 Content, thumbnails, file names, paths, captions, descriptions, EXIF and
 per-asset results (which tags an asset got). Models run offline. Only the
-model fetcher has internet access, and only to Hugging Face.
+model fetcher has internet access, and only to Hugging Face. The web service
+connects out only to the SMTP host in `[mail]` and the notification URLs you
+set up, and a notification holds counts per event code and a link to the
+page, never a name or id of what is waiting.
 
 ## Previews
 

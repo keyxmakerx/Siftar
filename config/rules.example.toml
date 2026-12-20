@@ -33,3 +33,23 @@ then = { album = "Mountains", rating = 4 }
 # title = "Blurry shots to the trash"
 # when = { any = ["Quality/Blurry"] }
 # then = { trash = true }
+
+# Album clean-ups (see docs/rules.md). Each one stays in force: every rules
+# run makes it so, and does nothing once it already is.
+
+# [[albums]]
+# rename = "Mountains"
+# to = "Hills and mountains"
+
+# [[albums]]
+# merge = ["Beach", "Lake"]
+# into = "Water"
+# allow = true               # merges move items out of albums: say yes here
+
+# [[albums]]
+# adopt = "https://photos.example.org/albums/00000000-0000-4000-8000-000000000000"
+# name = "Family"            # rules then use album = "Family"
+# allow = true
+
+# [duplicates]               # the duplicates Immich's own finder lists
+# stack = true               # or: album = "Possible duplicates"

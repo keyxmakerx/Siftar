@@ -93,6 +93,11 @@ later and paste it in with **Edit** on the web page.
 | Rules: archive, favourite, rating | `asset.read`, `asset.update` |
 | Rules: stacks | `stack.create`, `stack.read`, `stack.delete` |
 | Rules: trash (off unless you turn it on) | `asset.delete` |
+| Rules: rename a Siftar album | `album.update` |
+| Rules: merge Siftar albums | `asset.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
+| Rules: use one of your own albums (adopt) | `album.read` (only the album's id and owner are read, never its name) |
+| Rules: duplicates as stacks | `duplicate.read`, `asset.read`, `stack.create`, `stack.read`, `stack.delete` |
+| Rules: duplicates in an album | `duplicate.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
 | Transfers: the source server | `asset.read`, `asset.download`, `album.read`, `tag.read` |
 | Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `server.storage` |
 | Transfers in move mode: also on the source | `asset.delete` |
@@ -203,6 +208,58 @@ press **Send test email**. With mail set up, the `web` service connects out
 to that SMTP host and to nothing else. A reset changes only the password: it
 signs everyone out, and your passkey or authenticator app is still needed to
 sign in.
+
+### Notifications (optional)
+
+Siftar can tell you when something waits for you: a job paused by a safety
+check, a paused transfer or a copy that didn't match its original, an Immich
+server unreachable for over 30 minutes, a model update ready or held back,
+tag new uploads waiting for you, or the data or models folder over 90% full.
+A message holds counts and a link to the page (from `public_url`), never
+names of photos, tags, servers or models. News that turns up close together
+goes out as one message (at most one every 15 minutes, 24 a day), there is a
+reminder if something is still waiting after a day, and an all-clear when it
+is sorted.
+
+Only the `web` service sends; the worker stays offline. Pick any of:
+
+- **Email**: set up `[mail]` (above) and an address in **Settings →
+  Security**. Nothing else is needed.
+- **Webhook**: a URL that takes a JSON `POST`, for home automation or a chat
+  bot. The body has `kind`, `title`, `waiting` and `resolved` (lists of
+  `{"code", "count"}`), `text`, `link` and `at`. With a signing secret, each
+  `POST` carries `X-Siftar-Signature: sha256=<HMAC-SHA256 of the body>`.
+- **Push**: an ntfy-compatible topic URL (for example
+  `https://ntfy.example.org/my-siftar-topic`), with an optional access token.
+
+A URL or token can let anyone post to you, so each goes in its own file in
+the secrets folder, mounted into the `web` service one file at a time (never
+the whole folder: it holds your Immich keys). The page never shows them back.
+
+```sh
+umask 077
+printf '%s' 'https://hooks.example.org/your-hook-id' > secrets/notify-webhook.url
+printf '%s' 'a-long-random-secret' > secrets/notify-webhook.secret   # optional
+printf '%s' 'https://ntfy.example.org/my-siftar-topic' > secrets/notify-push.url
+printf '%s' 'tk_your_access_token' > secrets/notify-push.token        # optional
+sudo chown 1000:1000 secrets/notify-*
+```
+
+Uncomment the matching lines under `web` in `compose.yaml`, and add to
+`config/siftar.toml` only the ones you use:
+
+```toml
+[notify]
+webhook_url_file = "notify-webhook.url"
+webhook_secret_file = "notify-webhook.secret"
+push_url_file = "notify-push.url"
+push_token_file = "notify-push.token"
+```
+
+Then open **Settings → Notifications**, press **Send test** and, once it
+arrives, **Turn on**. Plain `http` is allowed only for addresses on your
+home network, and redirects are not followed. If you change a file later,
+that way stops sending until you test it and turn it on again.
 
 ### If you can't sign in
 

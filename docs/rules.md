@@ -130,6 +130,69 @@ then = { stack = true }
 
 The API key needs `stack.create`, `stack.read` and `stack.delete`.
 
+## Album clean-ups
+
+Beside `[[rules]]`, the rules file can tidy Siftar's albums. Each entry
+stays in force: every rules run makes it so, and does nothing once it
+already is. `enabled = false` switches one off. The Rules page has the same
+under **Album clean-ups**.
+
+```toml
+[[albums]]
+rename = "Beach"
+to = "Seaside"
+
+[[albums]]
+merge = ["Beach", "Lake"]
+into = "Water"
+allow = true
+
+[[albums]]
+adopt = "https://photos.example.org/albums/00000000-0000-4000-8000-000000000000"
+name = "Family"
+allow = true
+
+[duplicates]
+stack = true        # or: album = "Possible duplicates"
+```
+
+- **Rename** gives a Siftar album a new name; it stays the same album, with
+  the same items. Rules that still say the old name follow it. Only albums
+  Siftar made can be renamed.
+- **Merge** moves every item out of the listed Siftar albums into one Siftar
+  album, also items you put there yourself (Siftar remembers those as yours,
+  so rules never take them out later). The old albums stay, empty: Siftar
+  never deletes an album, and the plan counts how many are left empty. Rules
+  that still name an old album use the new one.
+- **Adopt** lets Siftar manage one of your own albums: paste its link from
+  Immich (or its id). Siftar keeps only the id, checks the album is yours,
+  never reads or changes its name, and only ever takes out items it put in.
+  Rules then use it by `name`, like any Siftar album, and so can a merge.
+- **Duplicates** uses the duplicates Immich's own duplicate finder lists.
+  `stack = true` stacks each group, the favourite on top, the same way burst
+  stacks work: a group with an item already in a stack is left alone, and
+  a stack you take apart stays apart. `album = "..."` puts them in a Siftar
+  album, and takes a group back out once you've sorted it out in Immich.
+  Siftar never deletes or trashes a copy and never picks which one to keep.
+
+Merge and adopt change albums you may care about, so they have more gates:
+
+- Each needs `allow = true` in its entry (the "I understand" switch on the
+  page). Without it the rules file doesn't load.
+- A run pauses after `rails.album_cap` (100) item moves and adoptions, so you
+  can look before it goes on; running it again carries on.
+- Moves count toward the large-change confirmation (25%).
+- As always, a live run needs a recent dry run of the same rules.
+
+Album names are yours: they stay in the rules file and Siftar's database,
+and never appear in logs, reports or job counts. **Undo** in History
+reverses each clean-up: items go back to the albums they came from (also
+after a run that paused part way), a renamed album gets its old name back,
+and an adopted album is handed back once no later job still uses it.
+
+The Immich permissions each one needs are listed in
+[install.md](install.md#which-permissions-each-feature-needs).
+
 ## Locked folder
 
 Siftar can't move items into Immich's locked folder: Immich only allows

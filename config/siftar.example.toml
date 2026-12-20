@@ -37,7 +37,8 @@ same_tag_ratio = 0.9                    # pause if one tag hits >90% of assets..
 same_tag_min_assets = 200               # ...after this many assets
 same_tag_exempt = ["Style", "Rating"]
 shift_ratio = 0.3                       # pause if a re-plan changes >30% of tags
-destructive_cap = 200                   # trash, locked folder, album merges
+destructive_cap = 200                   # trash and moved originals per run
+album_cap = 100                         # album merge moves and adoptions per run
 large_change_ratio = 0.25               # second confirmation above this share
 
 [breaker]
@@ -134,3 +135,19 @@ port = 8780
 # from_address = "siftar@example.org"
 # username = "siftar@example.org"      # leave out if the server needs no sign-in
 # password_file = "smtp.password"      # in the secrets folder, mounted into web only
+
+# Optional: tell me when something waits for me (see docs/install.md). Each
+# way is off until it is set up here and turned on in Settings > Notifications
+# after a test. Email uses [mail] and the address in Settings > Security.
+# URLs and tokens go in their own files in the secrets folder, each mounted
+# into the web service only. Messages hold counts and a link to the page.
+# [notify]
+# webhook_url_file = "notify-webhook.url"      # a URL that takes a JSON POST
+# webhook_secret_file = "notify-webhook.secret" # optional: signs each POST
+# push_url_file = "notify-push.url"            # an ntfy-compatible topic URL
+# push_token_file = "notify-push.token"        # optional: sent as a bearer token
+# min_gap_minutes = 15                         # at most one message this often
+# max_per_day = 24
+# remind_hours = 24                            # still waiting after this: say again (0: never)
+# server_down_minutes = 30                     # an Immich server unreachable this long
+# disk_percent = 90                            # the data or models folder fuller than this
