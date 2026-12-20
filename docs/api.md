@@ -95,3 +95,25 @@ Errors are `{"error": "<code>"}`; a bad request body also lists the field
 names that are wrong, never their values. A rules save that fails its checks
 answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 "needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
+
+## Account (Settings > Security)
+
+These need a signed-in session (an admin key alone is refused) and are never
+cached. Every change except a rename needs `password`; a wrong one answers
+`403 wrong_password` and counts towards the sign-in lockout (`429
+too_many_attempts`). Removing the last passkey while two-factor is off,
+or turning two-factor off with no passkeys, answers `409 last_factor`.
+
+| Call | Does |
+|---|---|
+| `GET /api/auth/security` | Password last changed, two-factor on/off and since when, recovery codes left, passkeys (id, name, added, last used), other sessions (count, last used). No secrets |
+| `POST /api/auth/password` `{"current": "…", "new": "…"}` | Change the password; signs out every other session and gives this one a new cookie |
+| `POST /api/auth/totp/disable` `{"password": "…", "code": "…"}` | Turn two-factor off; `code` is a current app code or a recovery code |
+| `POST /api/auth/recovery-codes` `{"password": "…", "code": "…"}` | Replace the recovery codes; answers the 10 new codes, once |
+| `POST /api/auth/passkey/{id}/rename` `{"name": "…"}` | Rename a passkey (1 to 64 characters) |
+| `POST /api/auth/passkey/{id}/delete` `{"password": "…"}` | Remove a passkey |
+| `POST /api/auth/sessions/revoke` `{"password": "…"}` | Sign out every other session |
+
+Turning two-factor on and adding a passkey use the enrolment calls under
+`/api/auth` (`totp/begin`, `totp/enable`, `passkey/register/begin`,
+`passkey/register/finish`).

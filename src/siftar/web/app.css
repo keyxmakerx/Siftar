@@ -213,3 +213,7 @@ label.cb .note{display:block}
   .rules-g,.g3{grid-template-columns:minmax(0,1fr)}
   .icon-btn.sm{width:44px;height:44px}
 }
+
+/* settings: security */
+.sec{display:flex;flex-direction:column;gap:14px;max-width:820px}
+dialog .qr-box{width:fit-content;margin:10px auto}
