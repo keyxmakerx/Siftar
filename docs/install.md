@@ -93,6 +93,11 @@ later and paste it in with **Edit** on the web page.
 | Rules: archive, favourite, rating | `asset.read`, `asset.update` |
 | Rules: stacks | `stack.create`, `stack.read`, `stack.delete` |
 | Rules: trash (off unless you turn it on) | `asset.delete` |
+| Rules: rename a Siftar album | `album.update` |
+| Rules: merge Siftar albums | `asset.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
+| Rules: use one of your own albums (adopt) | `album.read` (only the album's id and owner are read, never its name) |
+| Rules: duplicates as stacks | `duplicate.read`, `asset.read`, `stack.create`, `stack.read`, `stack.delete` |
+| Rules: duplicates in an album | `duplicate.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
 | Transfers: the source server | `asset.read`, `asset.download`, `album.read`, `tag.read` |
 | Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `server.storage` |
 | Transfers in move mode: also on the source | `asset.delete` |

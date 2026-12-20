@@ -37,7 +37,8 @@ same_tag_ratio = 0.9                    # pause if one tag hits >90% of assets..
 same_tag_min_assets = 200               # ...after this many assets
 same_tag_exempt = ["Style", "Rating"]
 shift_ratio = 0.3                       # pause if a re-plan changes >30% of tags
-destructive_cap = 200                   # trash, locked folder, album merges
+destructive_cap = 200                   # trash and moved originals per run
+album_cap = 100                         # album merge moves and adoptions per run
 large_change_ratio = 0.25               # second confirmation above this share
 
 [breaker]

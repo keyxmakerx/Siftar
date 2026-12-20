@@ -121,6 +121,19 @@ class MockImmich:
         }
         # Stacks: id -> asset ids, the first one on top.
         self.stacks: dict[str, list[str]] = {}
+        # Immich's own duplicate groups (lists of asset ids), set by tests.
+        self.duplicate_groups: list[list[str]] = []
+
+    def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
+        """An album the user made (tests), named with the canary."""
+        aid = str(uuid.uuid4())
+        self.albums[aid] = {
+            "id": aid,
+            "albumName": CANARY,
+            "assets": set(asset_ids),
+            "ownerId": owner or self.owner_id,
+        }
+        return aid
 
     def stack(self, asset_ids: list[str]) -> str:
         """Make a stack, as Immich does (also used by tests for a user's own stack)."""
@@ -374,9 +387,42 @@ class MockImmich:
         if path == "/api/albums" and method == "POST":
             body = json.loads(request.content)
             new = str(uuid.uuid4())
-            self.albums[new] = {"id": new, "albumName": body["albumName"], "assets": set()}
+            self.albums[new] = {
+                "id": new,
+                "albumName": body["albumName"],
+                "assets": set(),
+                "ownerId": self.owner_id,
+            }
             self.writes += 1
             return httpx.Response(201, json={"id": new, "albumName": body["albumName"]})
+        m = re.fullmatch(r"/api/albums/([0-9a-f-]{36})", path)
+        if m and method in ("GET", "PATCH"):
+            alb = self.albums.get(m.group(1))
+            if alb is None:
+                return self._err(404)
+            if method == "PATCH":
+                alb["albumName"] = json.loads(request.content)["albumName"]
+                self.writes += 1
+            return httpx.Response(
+                200,
+                json={
+                    "id": alb["id"],
+                    "albumName": alb["albumName"],
+                    "ownerId": alb.get("ownerId", self.owner_id),
+                    "assetCount": len(alb["assets"]),
+                },
+            )
+        if method == "GET" and path == "/api/duplicates":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "duplicateId": str(uuid.uuid5(uuid.NAMESPACE_OID, ",".join(g))),
+                        "assets": [self._fill(self._by_id[a]) for a in g],
+                    }
+                    for g in self.duplicate_groups
+                ],
+            )
         m = re.fullmatch(r"/api/albums/([0-9a-f-]{36})/assets", path)
         if m and method in ("PUT", "DELETE"):
             alb = self.albums.get(m.group(1))

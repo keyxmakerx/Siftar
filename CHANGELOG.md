@@ -24,6 +24,16 @@ notes on the GitHub releases page.
   knows any child-safety label always runs on everything. Sort by style on
   the Models page, or `siftar route`; tag new uploads sorts its own items.
   The page shows counts per style only. New `[routing]` settings.
+- **Album clean-ups in rules.** New `[[albums]]` entries rename a Siftar
+  album, merge Siftar albums into one, or let Siftar manage one of your own
+  albums (adopt, by its link or id in Immich), and `[duplicates]` stacks the
+  duplicates Immich found or puts them in a Siftar album. All of them work on
+  the web Rules page too. Merge and adopt need `allow = true`, pause after
+  `rails.album_cap` (100) moves a run, and count toward the large-change
+  confirmation. Nothing is ever deleted, and Siftar never picks which copy to
+  keep. Undo in History reverses each one, also after a paused run. Plans
+  show counts only. See [docs/rules.md](docs/rules.md) for the Immich
+  permissions each one needs.
 
 ### Changed
 

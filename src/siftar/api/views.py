@@ -174,6 +174,30 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
             {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
         ]
+    if r["kind"] == JobKind.REORGANIZE.value and any(
+        c.get(k)
+        for k in (
+            "items_to_merge",
+            "items_merged",
+            "albums_to_adopt",
+            "albums_adopted",
+            "albums_to_rename",
+            "albums_renamed",
+            "albums_left_empty",
+        )
+    ):
+        # Album clean-ups: counts only, never an album's name.
+        checks[2:2] = [
+            {
+                "name": "album_gate",
+                "state": "on",
+                "value": c.get("items_to_merge", c.get("items_merged", 0)),
+                "adopt": c.get("albums_to_adopt", c.get("albums_adopted", 0)),
+                "rename": c.get("albums_to_rename", c.get("albums_renamed", 0)),
+                "empty": c.get("albums_left_empty", 0),
+                "threshold": cfg.rails.album_cap,
+            }
+        ]
     done = r["state"] == JobState.DONE.value
     writable = (
         done
@@ -320,5 +344,7 @@ def rules(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, Any]
         "stack_within_s": r.stack_within_s,
         "album_prefix": r.album_prefix,
         "rules": [x.model_dump(exclude_none=True) for x in r.rules],
+        "albums": [x.model_dump(exclude_none=True, exclude_defaults=True) for x in r.albums],
+        "duplicates": r.duplicates.model_dump(exclude_none=True) if r.duplicates else None,
         **extra,
     }

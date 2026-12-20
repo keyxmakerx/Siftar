@@ -92,6 +92,8 @@ class RailsConfig(_Strict):
     same_tag_exempt: list[str] = Field(default_factory=lambda: ["Style", "Rating"])
     shift_ratio: float = Field(0.3, gt=0, le=1)
     destructive_cap: int = Field(200, ge=0)
+    # Album merges and adoptions per run: items moved plus albums adopted.
+    album_cap: int = Field(100, ge=0)
     large_change_ratio: float = Field(0.25, gt=0, le=1)
 
 

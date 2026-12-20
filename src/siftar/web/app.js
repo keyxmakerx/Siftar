@@ -210,6 +210,32 @@
     stack_no_date: "No date taken, not stacked",
     stacks_taken_apart: "Stacks taken apart",
     stacks_changed_by_you: "Stacks you changed, left alone",
+    albums_to_rename: "Albums to rename",
+    albums_renamed: "Albums renamed",
+    rename_missing: "Albums to rename not found",
+    rename_taken: "New album name already used",
+    rename_not_siftars: "Not Siftar's album, name kept",
+    items_to_merge: "Items to move in merges",
+    items_merged: "Items moved in merges",
+    merge_user_items: "Of those, items you put there",
+    albums_left_empty: "Siftar albums left empty (kept)",
+    merge_source_missing: "Albums to merge not found",
+    merge_not_siftars: "Not Siftar's album, not merged",
+    merge_not_inventoried: "Items not yet known to Siftar",
+    albums_to_adopt: "Your albums to hand to Siftar",
+    albums_adopted: "Your albums handed to Siftar",
+    albums_let_go: "Albums handed back to you",
+    adopt_missing: "Album to adopt not found",
+    adopt_not_yours: "Album belongs to someone else, left alone",
+    adopt_name_taken: "Name for an adopted album already used",
+    adopt_already_siftar: "Already a Siftar album",
+    adopt_in_use: "Still used by a later job, kept",
+    dup_groups: "Duplicate groups from Immich",
+    dup_not_inventoried: "Duplicates not yet known to Siftar",
+    dup_stacks_to_make: "Duplicate stacks to make",
+    dup_stacks_made: "Duplicate stacks made",
+    dup_already_stacked: "Duplicate groups already in a stack",
+    dup_stacked_before: "Duplicate groups stacked before",
   };
   const countName = (k) => COUNTS[k] || words(k);
 
@@ -220,6 +246,10 @@
     "album.add": "added to albums",
     "album.remove": "removed from albums",
     "album.create": "albums created",
+    "album.rename": "albums renamed",
+    "album.adopt": "albums handed to Siftar",
+    "album.merge_in": "moved into merged albums",
+    "album.merge_out": "moved out of merged albums",
     "asset.update": "details changed",
     "asset.upload": "copies made",
     "asset.trash": "moved to the trash",
@@ -258,6 +288,7 @@
     nothing_to_undo: "There is nothing to switch back.",
     fetcher_unreachable: "Siftar's downloader can't be reached. Check that the fetcher is running and can see the requests folder.",
     rule_invalid: "Some rules need fixing first. They are marked in the list.",
+    album_invalid: "Some album clean-ups need fixing first. They are marked under Album clean-ups.",
     rules_changed_on_disk: "The rules file was changed on the server after this page loaded it, so Siftar didn't save over it. Press Discard changes to load the new file.",
     rules_changed_since: "The rules file has changed since that save, so undo would throw away newer edits. Nothing was changed.",
     already_undone: "That save was already undone.",
@@ -1645,7 +1676,7 @@
     const tripped = p.checks.find((x) => x.state === "tripped");
     if (!isUndo && j.mode === "dry_run") {
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
-      const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make)
+      const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename)
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
           : !(c.tags_added || c.tags_removed);
       const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
@@ -1753,6 +1784,8 @@
     if (albums) parts.push(`reverses ${num(albums)} album changes`);
     if (c.fields_set) parts.push(`puts back ${num(c.fields_set)} details`);
     if (c.stacks_taken_apart) parts.push(`takes apart ${num(c.stacks_taken_apart)} stacks it made`);
+    if (c.albums_renamed) parts.push(`gives ${num(c.albums_renamed)} ${c.albums_renamed === 1 ? "album its old name" : "albums their old names"} back`);
+    if (c.albums_let_go) parts.push(`hands ${num(c.albums_let_go)} ${c.albums_let_go === 1 ? "album" : "albums"} back to you`);
     if (!parts.length) return "changes nothing";
     return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   }
@@ -1777,8 +1810,10 @@
     }
     if (j.kind === "reorganize") {
       const bin = j.trash ? ` ${items(c.to_trash)} ${c.to_trash === 1 ? "goes" : "go"} to the trash${c.trash_skipped_favorite ? `, and ${c.trash_skipped_favorite === 1 ? "1 favourite stays where it is" : `${num(c.trash_skipped_favorite)} favourites stay where they are`}` : ""}.` : "";
-      const stacks = c.stacks_to_make ? ` It also makes ${num(c.stacks_to_make)} ${c.stacks_to_make === 1 ? "stack" : "stacks"} from ${items(c.items_to_stack)} taken close together.` : "";
-      return `If you write this, Siftar changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}${stacks}`;
+      const stacks = c.stacks_to_make ? ` It also makes ${num(c.stacks_to_make)} ${c.stacks_to_make === 1 ? "stack" : "stacks"} from ${items(c.items_to_stack)}${c.dup_stacks_to_make ? `, ${num(c.dup_stacks_to_make)} of them from duplicates Immich found` : " taken close together"}.` : "";
+      const merges = c.items_to_merge ? ` ${items(c.items_to_merge)} move between Siftar albums.` : "";
+      const named = (c.albums_to_rename || c.albums_to_adopt) ? ` ${[c.albums_to_rename ? `${num(c.albums_to_rename)} renamed` : "", c.albums_to_adopt ? `${num(c.albums_to_adopt)} of yours handed to Siftar` : ""].filter(Boolean).join(", ")}.` : "";
+      return `If you write this, Siftar changes ${num(c.assets_changed)} items on ${j.instance}: ${num(c.album_adds)} album additions, ${num(c.album_removes)} removals and ${num(c.fields_set)} details set.${bin}${stacks}${merges}${named ? ` Albums:${named}` : ""}`;
     }
     return `If you write this, Siftar adds ${num(c.tags_added)} tags to ${num(c.assets_changed)} items on ${j.instance} and removes ${num(c.tags_removed)}.`;
   }
@@ -1805,6 +1840,14 @@
         return checkLine("ok", "Favourites are never trashed", `Favourites that match a trash rule stay where they are: ${num(x.value)}.`);
       case "move_gate":
         return checkLine("ok", "Copy checked before removal", `An original goes to the trash on the source only after its copy checks out, byte for byte. ${num(x.value)} originals in all. Nothing is deleted outright.`);
+      case "album_gate": {
+        const bits = [];
+        if (x.value) bits.push(`${items(x.value)} move between Siftar albums`);
+        if (x.adopt) bits.push(`${num(x.adopt)} of your albums ${x.adopt === 1 ? "is" : "are"} handed to Siftar`);
+        if (x.rename) bits.push(`${num(x.rename)} ${x.rename === 1 ? "album is" : "albums are"} renamed`);
+        const empty = x.empty ? ` ${num(x.empty)} empty Siftar ${x.empty === 1 ? "album stays" : "albums stay"} behind; Siftar never deletes albums.` : "";
+        return checkLine("on", "Album clean-ups", `${bits.length ? `${bits.join(", ")}.` : "Nothing to move."} At most ${num(x.threshold)} moves per run, then it pauses so you can look. Undo puts every item back.${empty}`);
+      }
       case "destructive_cap":
         return checkLine("ok", "Limit on removals", `Pauses after ${num(x.threshold)} removals in one run, so you can look before it goes on.`);
       case "target_space":
@@ -1958,11 +2001,35 @@
     trash_off: "Trash rules are turned off in Siftar's settings, so this one can't be added or changed.",
     not_a_rule: "Something in this rule isn't valid.",
     too_many: "That's more rules than Siftar allows (500).",
+    album_action: "Fill in both names. The new name must be different from the old one.",
+    album_allow: "Tick the box to say you understand what this does.",
+    album_link: "Paste the album's link from Immich, or its id.",
+    album_twice: "An album can only be renamed or merged once, and each of your albums adopted once.",
+    album_loop: "These renames and merges go round in a circle.",
+    duplicates_choice: "Pick stack, or an album name, for duplicates.",
   };
   const problemWords = (c) => PROBLEMS[c] || PROBLEMS.not_a_rule;
 
   // The editor's state survives the page's 5-second refresh.
-  const RE = { base: undefined, rules: null, sel: 0, dirty: false, problems: [], stackS: 10 };
+  const RE = { base: undefined, rules: null, sel: 0, dirty: false, problems: [], stackS: 10, albums: [], dups: null };
+
+  const copyAlbums = (list) => (list || []).map((a) => ({ ...a, merge: a.merge ? [...a.merge] : undefined, enabled: a.enabled !== false }));
+
+  // Album clean-ups as the server wants them: only the fields their kind uses.
+  function albumPayload(list) {
+    return list.map((a) => {
+      const keys = a.rename !== undefined ? ["rename", "to"] : a.merge !== undefined ? ["merge", "into", "allow"] : ["adopt", "name", "allow"];
+      const out = {};
+      for (const k of keys) {
+        const v = a[k];
+        if (k === "merge") out.merge = (v || []).map((x) => x.trim()).filter(Boolean);
+        else if (k === "allow") out.allow = !!v;
+        else out[k] = (v || "").trim();
+      }
+      if (!a.enabled) out.enabled = false;
+      return out;
+    });
+  }
 
   const blankRule = (n) => ({ title: n > 1 ? `New rule ${n}` : "New rule", enabled: true, when: { any: [], all: [], none: [] }, then: {} });
 
@@ -2036,6 +2103,8 @@
     if (!RE.dirty || RE.rules === null) {
       RE.base = r.version;
       RE.rules = copyRules(r.rules || []);
+      RE.albums = copyAlbums(r.albums);
+      RE.dups = r.duplicates ? { ...r.duplicates } : null;
       RE.stackS = r.stack_within_s || 10;
       RE.problems = [];
       RE.sel = Math.min(RE.sel, Math.max(0, RE.rules.length - 1));
@@ -2064,13 +2133,15 @@
     const save = btn("Save and dry run", { icon: "save", disabled: !RE.dirty || !S.status.instances.length });
     save.addEventListener("click", () => act(save, slot, async () => {
       const rules = payload(RE.rules);
-      const chk = await api("rules/check", { rules, stack_within_s: RE.stackS });
+      const extra = { albums: albumPayload(RE.albums), duplicates: RE.dups };
+      const chk = await api("rules/check", { rules, stack_within_s: RE.stackS, ...extra });
       RE.problems = chk.problems || [];
       if (!chk.ok) {
         const first = RE.problems.find((p) => Number.isInteger(p.rule));
         if (first) RE.sel = first.rule;
         paint();
-        throw new ApiError(RE.problems.some((p) => !Number.isInteger(p.rule)) ? RE.problems[0].code : "rule_invalid", 422);
+        const loose = RE.problems.find((p) => !Number.isInteger(p.rule) && !Number.isInteger(p.album) && p.album !== null);
+        throw new ApiError(loose ? loose.code : RE.problems.some((p) => "album" in p) ? "album_invalid" : "rule_invalid", 422);
       }
       const s = chk.summary;
       const parts = [];
@@ -2079,6 +2150,8 @@
       if (s.moved) parts.push(`${num(s.moved)} moved`);
       if (s.removed) parts.push(`${num(s.removed)} removed`);
       if (s.settings_changed) parts.push("stack gap changed");
+      if (s.album_rules_changed) parts.push("album clean-ups changed");
+      if (s.duplicates_changed) parts.push("duplicates setting changed");
       const yes = await confirmDialog({
         title: "Save these rules?",
         body: [
@@ -2090,7 +2163,7 @@
       if (!yes) return;
       let res;
       try {
-        res = await api("rules", { base: RE.base, rules, stack_within_s: RE.stackS, instance: instanceId() });
+        res = await api("rules", { base: RE.base, rules, stack_within_s: RE.stackS, ...extra, instance: instanceId() });
       } catch (e) {
         if (e.problems) { RE.problems = e.problems; paint(); }
         throw e;
@@ -2305,6 +2378,69 @@
         h("p.note", "Each save keeps the file it replaced. Undo works while the file is still the one that save wrote."));
     }
 
+    // Album clean-ups: rename, merge and adopt, and Immich's duplicates.
+    function albumsCard() {
+      const card2 = h("section.card", h("h2", "Album clean-ups"));
+      const probsFor = (i, f) => RE.problems.filter((p) => p.album === i && (f === undefined || p.field === f))
+        .map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code)));
+      const text = (id, label, value, set, hint) => h("label.f", { for: id }, label,
+        h("input.in", { id, type: "text", maxlength: 200, autocomplete: "off", spellcheck: "false", value: value || "", oninput: (e) => { set(e.target.value); touch(); } }),
+        hint ? h("span.note", hint) : null);
+      const allowBox = (a, i, words2) => h("div.gate",
+        switchBox(`al-allow-${i}`, !!a.allow, words2, (v) => { a.allow = v; touch(); paint(); }),
+        pill("Extra gate", "warn"));
+      const list = h("div.stack");
+      RE.albums.forEach((a, i) => {
+        const kind = a.rename !== undefined ? "rename" : a.merge !== undefined ? "merge" : "adopt";
+        const bad = RE.problems.some((p) => p.album === i);
+        const del = btn("Remove", { kind: "x", icon: "trash", onclick: () => { RE.albums.splice(i, 1); touch(); paint(); } });
+        const head2 = h("div.head",
+          h("b", kind === "rename" ? "Rename a Siftar album" : kind === "merge" ? "Merge Siftar albums" : "Let Siftar manage one of your albums"),
+          bad ? h("span.pill.err", icon("alert"), h("span", "Needs fixing")) : null,
+          a.enabled ? null : h("span.pill", "Off"),
+          h("div.end", switchBox(`al-on-${i}`, a.enabled, h("span.vh", "On"), (v) => { a.enabled = v; touch(); paint(); }), del));
+        let fields;
+        if (kind === "rename") {
+          fields = [h("div.g2",
+            text(`al-from-${i}`, "Album now called", a.rename, (v) => { a.rename = v; }),
+            text(`al-to-${i}`, "New name", a.to, (v) => { a.to = v; })),
+          h("p.note", "Only albums Siftar made. Rules that still use the old name follow the album to its new one.")];
+        } else if (kind === "merge") {
+          fields = [h("div.g2",
+            text(`al-merge-${i}`, "Albums to merge (commas between names)", (a.merge || []).join(", "), (v) => { a.merge = v.split(","); }),
+            text(`al-into-${i}`, "Into the album", a.into, (v) => { a.into = v; })),
+          allowBox(a, i, "I understand items move out of the old albums"),
+          h("p.note", "Only Siftar's albums, or ones you handed to Siftar. Every item moves, also ones you put there. The old albums stay, empty: Siftar never deletes an album. Undo in History puts every item back.")];
+        } else {
+          fields = [h("div.g2",
+            text(`al-adopt-${i}`, "Your album's link in Immich", a.adopt, (v) => { a.adopt = v; }, "Open the album in Immich and copy the address."),
+            text(`al-name-${i}`, "Name to use for it in rules", a.name, (v) => { a.name = v; })),
+          allowBox(a, i, "I understand Siftar may add and remove items in this album"),
+          h("p.note", "Siftar keeps only the album's id, never reads its name, and never renames it. It only takes out items that Siftar put in. Undo in History hands the album back.")];
+        }
+        add(list, [h("div.card.mini", head2, ...fields, ...probsFor(i))]);
+      });
+      const addEntry = (entry) => { RE.albums.push({ enabled: true, ...entry }); touch(); paint(); };
+      add(card2, [
+        RE.albums.length ? list : h("p.note", "No album clean-ups yet."),
+        h("div.head",
+          btn("Rename an album", { kind: "o", icon: "plus", onclick: () => addEntry({ rename: "", to: "" }) }),
+          btn("Merge albums", { kind: "o", icon: "plus", onclick: () => addEntry({ merge: [], into: "", allow: false }) }),
+          btn("Use one of my albums", { kind: "o", icon: "plus", onclick: () => addEntry({ adopt: "", name: "", allow: false }) })),
+      ]);
+      const mode = RE.dups === null ? "" : RE.dups.stack ? "stack" : "album";
+      const dupProbs = RE.problems.filter((p) => p.field === "duplicates").map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code)));
+      add(card2, [
+        h("h3", "Duplicates Immich found"),
+        selectField("al-dups", "Group them", mode, [["", "Leave them as they are"], ["stack", "Stack each group"], ["album", "Put them in a Siftar album"]],
+          (v) => { RE.dups = v === "" ? null : v === "stack" ? { stack: true } : { album: (RE.dups && RE.dups.album) || "Possible duplicates" }; touch(); paint(); }),
+        mode === "album" ? text("al-dup-album", "Album name", RE.dups.album, (v) => { RE.dups.album = v.trim(); }) : null,
+        ...dupProbs,
+        h("p.note", "Uses the duplicates Immich's own duplicate finder lists. Siftar never deletes or trashes a copy and never picks which one to keep: you decide that in Immich. When you sort out a group there, Siftar takes it back out of its album."),
+      ]);
+      return card2;
+    }
+
     const listSlot = h("div");
     function paintList() {
       listSlot.replaceChildren(ruleList());
@@ -2320,6 +2456,7 @@
         : "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."));
       kids.push(h("div.rules-g", listSlot, editor()));
       paintList();
+      kids.push(albumsCard());
       if (RE.rules.some((x) => x.then.trash)) {
         kids.push(h("p.note", allowTrash
           ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."

@@ -36,7 +36,12 @@ UNDOABLE = {
     Action.ASSET_UPLOAD,
     Action.ASSET_RETIRE,
     Action.STACK_CREATE,
+    Action.ALBUM_MERGE_IN,
+    Action.ALBUM_MERGE_OUT,
 }
+# Album-level changes (no asset): undone last, after the items.
+ALBUM_LEVEL = {Action.ALBUM_RENAME, Action.ALBUM_ADOPT}
+_ALBUM_KEY = "~albums"  # where the run meets the album-level changes
 _FAMILY = {
     Action.TAG_ADD: "tag",
     Action.TAG_REMOVE: "tag",
@@ -46,6 +51,8 @@ _FAMILY = {
     Action.ASSET_UPLOAD: "copy",
     Action.ASSET_RETIRE: "retire",
     Action.STACK_CREATE: "stack",
+    Action.ALBUM_MERGE_IN: "album",
+    Action.ALBUM_MERGE_OUT: "album",
 }
 
 
@@ -132,6 +139,11 @@ def run_undo(
     order = sorted(
         by_asset, key=lambda a: (all(e.action is not Action.ASSET_RETIRE for e in by_asset[a]), a)
     )
+    album_level = [
+        e for e in entries(conn, target_job) if e.action in ALBUM_LEVEL and not e.asset_id
+    ]
+    if album_level:
+        order.append(_ALBUM_KEY)
 
     if job_id is None:
         job_id = create_job(
@@ -184,10 +196,107 @@ def run_undo(
                 Action.ASSET_TRASH: "copies_trashed",
                 Action.ASSET_RESTORE: "originals_restored",
                 Action.STACK_DELETE: "stacks_taken_apart",
+                Action.ALBUM_MERGE_IN: "album_adds",
+                Action.ALBUM_MERGE_OUT: "album_removes",
             }[c.action]
         )
 
+    def prefix() -> str:
+        from .rules.model import load_rules
+
+        try:
+            return load_rules(cfg.rules.file).album_prefix
+        except (OSError, ValueError):
+            return "Siftar: "
+
+    def albums_work(batch: int) -> None:
+        """Renames back, adoptions let go. Newest first; only what is still so."""
+        for e in sorted(album_level, key=lambda x: x.id, reverse=True):
+            if conn.execute("SELECT undone_by FROM ledger WHERE id = ?", (e.id,)).fetchone()[0]:
+                continue
+            aid = e.target or ""
+            if e.action is Action.ALBUM_RENAME:
+                row = conn.execute(
+                    "SELECT 1 FROM album_ids WHERE instance = ? AND value = ? AND album_id = ?",
+                    (e.instance, e.after, aid),
+                ).fetchone()
+                taken = conn.execute(
+                    "SELECT 1 FROM album_ids WHERE instance = ? AND value = ?",
+                    (e.instance, e.before),
+                ).fetchone()
+                if row is None or taken is not None:
+                    rep.add("undo_conflicts")  # renamed again, or the old name is in use
+                    continue
+                if not live:
+                    rep.add("albums_renamed")
+                    continue
+                with tx(conn):
+                    client.rename_album(aid, prefix() + str(e.before))
+                    conn.execute(
+                        "UPDATE album_ids SET value = ? WHERE instance = ? AND album_id = ?",
+                        (e.before, e.instance, aid),
+                    )
+                    record(
+                        conn,
+                        job_id,
+                        batch,
+                        Change(
+                            e.instance,
+                            None,
+                            Action.ALBUM_RENAME,
+                            aid,
+                            before=e.after,
+                            after=e.before,
+                        ),
+                    )
+                    mark_undone(conn, e.id, job_id)
+                rep.add("albums_renamed")
+                continue
+            # Adoption: only once nothing Siftar did in that album is left.
+            last: dict[str, str] = {}
+            for r in conn.execute(
+                "SELECT asset_id, action FROM ledger WHERE instance = ? AND target = ?"
+                " AND asset_id IS NOT NULL AND undone_by IS NULL AND action IN (?, ?, ?, ?)"
+                " ORDER BY id",
+                (
+                    e.instance,
+                    aid,
+                    Action.ALBUM_ADD.value,
+                    Action.ALBUM_REMOVE.value,
+                    Action.ALBUM_MERGE_IN.value,
+                    Action.ALBUM_MERGE_OUT.value,
+                ),
+            ):
+                last[r["asset_id"]] = r["action"]
+            adds = (Action.ALBUM_ADD.value, Action.ALBUM_MERGE_IN.value)
+            if any(a in adds for a in last.values()):
+                rep.add("adopt_in_use")
+                continue
+            if not live:
+                rep.add("albums_let_go")
+                continue
+            with tx(conn):
+                conn.execute(
+                    "DELETE FROM owned WHERE instance = ? AND kind = 'album' AND object_id = ?"
+                    " AND adopted = 1",
+                    (e.instance, aid),
+                )
+                conn.execute(
+                    "DELETE FROM album_ids WHERE instance = ? AND album_id = ?", (e.instance, aid)
+                )
+                record(
+                    conn,
+                    job_id,
+                    batch,
+                    Change(e.instance, None, Action.ALBUM_ADOPT, aid, before=True, after=False),
+                )
+                mark_undone(conn, e.id, job_id)
+            rep.add("albums_let_go")
+
     def work(asset_id: str, batch: int) -> None:
+        if asset_id == _ALBUM_KEY:
+            albums_work(batch)
+            return
         # Entries already undone by an earlier, interrupted run of this undo are gone.
         pending = [
             (e, c)
@@ -255,10 +364,17 @@ def run_undo(
                         count(c)
                     else:
                         rep.add("already_right")
-                elif c.action in (Action.ALBUM_ADD, Action.ALBUM_REMOVE):
+                elif c.action in (
+                    Action.ALBUM_ADD,
+                    Action.ALBUM_REMOVE,
+                    Action.ALBUM_MERGE_IN,
+                    Action.ALBUM_MERGE_OUT,
+                ):
                     if albums is None:
                         albums = client.album_ids(asset_id)
-                    want_in = c.action is Action.ALBUM_ADD and bool(c.after)
+                    want_in = c.action in (Action.ALBUM_ADD, Action.ALBUM_MERGE_IN) and bool(
+                        c.after
+                    )
                     if want_in != (target in albums):
                         if want_in:
                             client.add_to_album(target, asset_id)
