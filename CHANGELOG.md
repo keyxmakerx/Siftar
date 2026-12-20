@@ -16,7 +16,7 @@ notes on the GitHub releases page.
 - **Sign-in on the web page.** The first time you open the page, a setup
   screen asks for a username and password (Siftar keeps only a hash), then a
   second check for every sign-in: a passkey, an authenticator app (with 10
-  one-time recovery codes), or both. Ten wrong tries in 15 minutes pause password sign-in;
+  one-time recovery codes), or both. A password alone never signs you in. Ten wrong tries in 15 minutes pause password sign-in;
   passkeys still work.
 - `siftar auth status`, `siftar auth unlock` and `siftar auth reset --yes`
   (forgets the account and shows the setup screen again).

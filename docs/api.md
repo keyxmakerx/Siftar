@@ -29,10 +29,11 @@ These work without a session. Answers are never cached.
 
 | Path | What |
 |---|---|
-| `GET /api/auth/state` | `setup` (no account yet), `signed_in`, `step` (`"totp"` while a code is due), `passkeys_possible`; when signed in, `protection` (`passkey`, `app`, `both` or `none`) |
+| `GET /api/auth/state` | `setup` (no account yet), `signed_in`, `step` (`"second"` while the code or passkey is due, with `methods`: `app` and/or `passkey`; `"choose"` while neither is set up), `passkeys_possible`; when signed in, `protection` (`passkey`, `app`, `both` or `none`) |
 | `POST /api/auth/setup` `{"username", "password"}` | First-run setup; refused with `already_set_up` once an account exists. Answers `{"step": "choose"}` |
-| `POST /api/auth/login` `{"username", "password"}` | Signs in, or answers `{"step": "totp"}` when a code is due |
-| `POST /api/auth/login/totp` `{"code"}` | A 6-digit code or a recovery code; gives a new session |
+| `POST /api/auth/login` `{"username", "password"}` | Never a full session on its own: answers `{"step": "second", "methods": [...]}` (or `"choose"` while no passkey or app is set up) |
+| `POST /api/auth/login/totp` `{"code"}` | Second step: a 6-digit code or a recovery code; gives a new, full session |
+| `POST /api/auth/login/passkey/begin`, `.../finish` | Second step: the account's passkey, tied to this pending sign-in; gives a new, full session |
 | `POST /api/auth/passkey/login/begin`, `.../finish` | Sign in with a passkey (WebAuthn); works during a lockout |
 | `POST /api/auth/logout` | Ends this session |
 

@@ -2762,6 +2762,55 @@
     return card("Password", form);
   }
 
+  // The address for "Forgot password?" links. The page never gets the saved
+  // address back, only whether there is one.
+  function emailCard(mail) {
+    const slot = h("div", { role: "status" }, flashFor("email"));
+    const addr = h("input.in", { id: "em-addr", type: "email", autocomplete: "email", maxlength: "254", spellcheck: "false", required: true });
+    const save = h("button.btn", { type: "submit" }, mail.email_set ? "Replace address" : "Save address");
+    const ready = mail.configured && mail.public_url_set;
+    const status = !mail.configured
+      ? checkLine("warn", "Email isn't set up on this server", "Add a [mail] section to Siftar's settings file to send reset links (see the install guide).")
+      : !mail.public_url_set
+        ? checkLine("warn", "Siftar's web address isn't set", "Reset links need [api] public_url in the settings file, so they always point to the real page.")
+        : checkLine("ok", "Email is set up", "Forgot password? on the sign-in screen sends a one-time link to the address below.");
+    const form = h("form.ed", {
+      onsubmit: async (e) => {
+        e.preventDefault();
+        slot.replaceChildren();
+        const ok = await passwordDialog({ title: "Save this address?", body: "Reset links will go to this address.", ok: "Save" });
+        if (!ok) return;
+        act(save, slot, async () => {
+          await api("auth/email", { password: ok.password, email: addr.value.trim() });
+          await refreshSecurity("email", checkLine("ok", "Address saved.", ready ? "Press Send test email to check it arrives." : ""));
+        });
+      },
+    },
+    h("p.note", mail.email_set ? "An address is saved. For privacy it isn't shown here." : "No address saved yet."),
+    h("label.f", { for: "em-addr" }, mail.email_set ? "New address" : "Email address", addr),
+    h("div.head", save,
+      mail.email_set ? btn("Remove address", { kind: "g", onclick: async (e) => {
+        const b = e.currentTarget;
+        const ok = await passwordDialog({ title: "Remove the address?", body: "Forgot password? will stop working until you add one again.", ok: "Remove", danger: true });
+        if (!ok) return;
+        act(b, slot, async () => {
+          await api("auth/email", { password: ok.password, email: "" });
+          await refreshSecurity("email", checkLine("ok", "Address removed."));
+        });
+      } }) : null,
+      mail.email_set && mail.configured ? btn("Send test email", { kind: "g", onclick: async (e) => {
+        const b = e.currentTarget;
+        const ok = await passwordDialog({ title: "Send a test email?", body: "Siftar sends a short test message to the saved address.", ok: "Send" });
+        if (!ok) return;
+        act(b, slot, async () => {
+          await api("auth/mail/test", { password: ok.password });
+          slot.replaceChildren(checkLine("ok", "Test email sent.", "If it doesn't arrive, check spam and the mail settings on the server."));
+        });
+      } }) : null),
+    slot);
+    return card("Email for password reset", status, form);
+  }
+
   // The QR code (and the key to type in by hand) and one code to prove the
   // app works. Resolves the new recovery codes, or null when cancelled.
   function totpDialog(begin) {
@@ -2979,8 +3028,8 @@
   async function refreshSecurity(key, line) {
     secFlash = key ? [key, line] : null;
     if (!securityEl) return;
-    const sec = await api("auth/security");
-    securityEl.replaceChildren(passwordCard(sec), twoFactorCard(sec), passkeysCard(sec), sessionsCard(sec),
+    const [sec, mail] = await Promise.all([api("auth/security"), api("auth/mail")]);
+    securityEl.replaceChildren(passwordCard(sec), emailCard(mail), twoFactorCard(sec), passkeysCard(sec), sessionsCard(sec),
       h("p.note", "Locked out? On the server, siftar auth reset clears the account and brings back first-run setup. Your rules, jobs and history are kept."));
     secFlash = null;
   }
