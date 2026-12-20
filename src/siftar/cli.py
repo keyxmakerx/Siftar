@@ -240,6 +240,29 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
                 results[m.key] = "ok" if rep.ok else "refused"
         _out({"fetched": results})
         return 0 if all(v != "refused" for v in results.values()) else 2
+    if sub == "catalogue":
+        # No network and no database: lists the starter models, or adds one's manifest.
+        from .models import catalogue
+
+        if args.action == "add":
+            if not args.name:
+                _out({"error": "name_required"})
+                return 2
+            try:
+                m = catalogue.add(store, args.name)
+            except catalogue.NotInCatalogue:
+                _out({"error": "not_in_catalogue"})
+                return 2
+            _out({"added": m.key, "next": "siftar models fetch " + m.key})
+            return 0
+        rows = []
+        for e in catalogue.entries():
+            m = e.manifest
+            added = store.manifest_path(m.name, m.version).exists()
+            fetched = added and store.final_dir(m).exists()
+            rows.append({**e.card(), "added": added, "downloaded": fetched})
+        _out({"catalogue": rows})
+        return 0
     if sub in ("check", "watch"):
         # Network: run in the fetcher role. Never opens the database.
         from .models.update import check_for_updates, watch
@@ -481,6 +504,22 @@ def cmd_score(cfg: Config, args: argparse.Namespace) -> int:
     return _job_out(job_id, result)
 
 
+def cmd_route(cfg: Config, args: argparse.Namespace) -> int:
+    from .routing.job import counts, run_route_job
+
+    conn = _open(cfg)
+    if args.counts:
+        _out({"styles": counts(conn, cfg, args.instance)})
+        return 0
+    inst = cfg.instance(args.instance)
+    if not inst.ml_url or not cfg.routing.enabled:
+        _out({"error": "ml_url_missing"})
+        return 2
+    with make_client(cfg, inst) as client:
+        job_id, result = run_route_job(conn, cfg, inst.name, client, job_id=args.resume)
+    return _job_out(job_id, result)
+
+
 def cmd_accel(cfg: Config, args: argparse.Namespace) -> int:
     from .accel import Backend
     from .accel.bench import run_bench, run_llama_bench
@@ -562,6 +601,9 @@ def build_parser() -> argparse.ArgumentParser:
     mf = msub.add_parser("fetch", help="download and verify models (network)")
     mf.add_argument("key", nargs="?", default=None, help="name@version, or all")
     msub.add_parser("sync", help="record fetched models after re-verifying them")
+    mc = msub.add_parser("catalogue", help="ready-to-use models that ship with Siftar")
+    mc.add_argument("action", nargs="?", choices=["list", "add"], default="list")
+    mc.add_argument("name", nargs="?", default=None, help="the entry to add")
     msub.add_parser("list", help="every model and its status")
     for verb in ("activate", "hold"):
         x = msub.add_parser(verb)
@@ -659,6 +701,12 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--instance", required=True)
     sc.add_argument("--model", required=True, help="model name; its active version is used")
     sc.add_argument("--resume", type=int, default=None, help="job id to resume")
+    so = sub.add_parser(
+        "route", help="sort photos into styles with Immich's CLIP (writes nothing to Immich)"
+    )
+    so.add_argument("--instance", required=True)
+    so.add_argument("--resume", type=int, default=None, help="job id to resume")
+    so.add_argument("--counts", action="store_true", help="only show how many are in each style")
     st = sub.add_parser("tag", help="plan, write and undo tags")
     tsub = st.add_subparsers(dest="tag_command", required=True)
     tc = tsub.add_parser("check-mapping", help="validate the mapping file (counts only)")
@@ -692,6 +740,7 @@ _COMMANDS = {
     "accel": cmd_accel,
     "tag": cmd_tag,
     "score": cmd_score,
+    "route": cmd_route,
     "rules": cmd_rules,
     "transfer": cmd_transfer,
     "api": cmd_api,

@@ -49,6 +49,7 @@ TEND_FAILED = Event("models.tend_failed", Level.WARNING)
 
 CHECK_KV = "models.check"
 REQUESTED_KV = "models.check_requested"
+CATALOGUE_KV = "models.catalogue"  # the fetcher's catalogue downloads, as codes
 LEDGER_INSTANCE = "models"  # ledger rows need an instance; a switch touches none
 DRY_RUN_MAX_AGE_H = 24.0
 # Jobs that load a model. A switch waits until none of them is running.
@@ -277,6 +278,12 @@ def tend(
     if check is not None:
         with tx(conn):
             kv_set(conn, CHECK_KV, json.dumps(check, sort_keys=True))
+    from .catalogue import read_status
+
+    cat = read_status(store.root)
+    if cat:
+        with tx(conn):
+            kv_set(conn, CATALOGUE_KV, json.dumps(cat, sort_keys=True))
     counts = dict(mstore.sync_receipts(conn, store))
     counts.update(test_new_versions(conn, cfg, store, scorer_factory=scorer_factory))
     counts["switched"] = 0
@@ -581,3 +588,9 @@ def ask_for_check(conn: sqlite3.Connection, cfg: Config, *, actor: str) -> str:
         kv_set(conn, REQUESTED_KV, at)
         _audit(conn, actor, "models.check", None)
     return at
+
+
+def audit_add(conn: sqlite3.Connection, actor: str) -> None:
+    """Note an "Add from catalogue" request (which entry is not secret, but audit holds codes)."""
+    with tx(conn):
+        _audit(conn, actor, "models.catalogue.add", None)

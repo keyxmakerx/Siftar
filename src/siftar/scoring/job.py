@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
@@ -19,6 +20,7 @@ from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
 from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
 from ..models import store as mstore
+from ..models.manifest import Manifest
 from ..models.store import ModelError, ModelStore
 from ..rails import KillSwitch
 from ..safelog import Report
@@ -26,6 +28,51 @@ from ..tagging import scores
 from . import video
 from .imaging import decode
 from .scorer import Scorer, pick_backend
+
+
+@dataclass(frozen=True)
+class StyleFilter:
+    """Which assets a model may skip because of their style (see routing/).
+
+    ``styles`` empty means the model runs on everything. A model whose labels
+    include any on the minor-safety list always runs on everything, whatever
+    its manifest says, so routing never narrows what the safety filter sees.
+    """
+
+    router: str
+    styles: frozenset[str]
+
+    @property
+    def active(self) -> bool:
+        return bool(self.styles)
+
+    def sql(self) -> tuple[str, list[str]]:
+        """A condition on asset ``a``: false only for an asset sorted into other styles."""
+        if not self.active:
+            return "", []
+        anyof = " OR ".join("(',' || st.styles || ',') LIKE ?" for _ in self.styles)
+        cond = (
+            " AND NOT EXISTS (SELECT 1 FROM asset_styles st WHERE st.instance = a.instance"  # noqa: S608
+            "   AND st.asset_id = a.asset_id AND st.router = ? AND st.styles != 'unknown'"
+            f"   AND NOT ({anyof}))"
+        )
+        return cond, [self.router, *(f"%,{s},%" for s in sorted(self.styles))]
+
+
+NO_FILTER = StyleFilter("", frozenset())
+
+
+def style_filter(cfg: Config, m: Manifest, labels: list[str]) -> StyleFilter:
+    from ..models.manifest import Style
+    from ..routing.router import fingerprint
+    from ..tagging.safety import indicates_minor
+
+    styles = frozenset(s.value for s in m.styles)
+    if not styles or len(styles) == len(Style) or not cfg.routing.enabled:
+        return NO_FILTER
+    if any(indicates_minor(n) for n in labels):
+        return NO_FILTER  # carries safety labels: runs on every picture
+    return StyleFilter(fingerprint(cfg.routing.clip_model), styles)
 
 
 def _todo(
@@ -36,18 +83,38 @@ def _todo(
     after: str,
     size: int,
     videos: bool,
+    flt: StyleFilter = NO_FILTER,
 ) -> list[tuple[str, str]]:
     types = "('image', 'video')" if videos else "('image')"
+    cond, args = flt.sql()
     rows = conn.execute(
         "SELECT a.asset_id, a.type FROM assets a WHERE a.instance = ?"  # noqa: S608
         f" AND a.type IN {types} AND a.asset_id > ? AND a.status != 'parked'"
         " AND (a.status != 'failed' OR a.next_retry IS NULL OR a.next_retry <= ?)"
         " AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.instance = a.instance"
-        "   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?)"
+        f"   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?){cond}"
         " ORDER BY a.asset_id LIMIT ?",
-        (instance, after, utcnow(), model, version, size),
+        (instance, after, utcnow(), model, version, *args, size),
     )
     return [(r["asset_id"], r["type"]) for r in rows]
+
+
+def _skipped_by_style(
+    conn: sqlite3.Connection, instance: str, videos: bool, flt: StyleFilter
+) -> int:
+    if not flt.active:
+        return 0
+    types = "('image', 'video')" if videos else "('image')"
+    cond, args = flt.sql()
+    total = conn.execute(
+        f"SELECT COUNT(*) FROM assets a WHERE a.instance = ? AND a.type IN {types}",  # noqa: S608
+        (instance,),
+    ).fetchone()[0]
+    kept = conn.execute(
+        f"SELECT COUNT(*) FROM assets a WHERE a.instance = ? AND a.type IN {types}{cond}",  # noqa: S608
+        (instance, *args),
+    ).fetchone()[0]
+    return int(total) - int(kept)
 
 
 class AssetScorer:
@@ -82,6 +149,7 @@ class AssetScorer:
             store, m, backend=pick_backend(conn, cfg, model), threads=cfg.accel.cpu_threads
         )
         self.frame_px = min(1024, max(256, self.scorer.spec.size * 2))
+        self.styles = style_filter(cfg, m, self.scorer.info.labels)
         self.has_ffmpeg = video.ffmpeg_paths() is not None
 
     def has(self, asset_id: str) -> bool:
@@ -91,6 +159,18 @@ class AssetScorer:
             (self.instance, asset_id, self.model, self.version),
         ).fetchone()
         return row is not None
+
+    def runs_on(self, asset_id: str) -> bool:
+        """False only if routing sorted this asset into styles the model isn't for."""
+        if not self.styles.active:
+            return True
+        row = self.conn.execute(
+            "SELECT styles FROM asset_styles WHERE instance = ? AND asset_id = ? AND router = ?",
+            (self.instance, asset_id, self.styles.router),
+        ).fetchone()
+        if row is None or row["styles"] == "unknown":
+            return True  # not sorted (yet): every model runs
+        return bool(set(row["styles"].split(",")) & self.styles.styles)
 
     def _from_preview(self, asset_id: str) -> dict[str, float]:
         img = decode(self.client.preview(asset_id), target=self.frame_px)
@@ -155,11 +235,18 @@ def run_score_job(
     )
     if one.scorer.info.fell_back:
         runner.report.add("backend_fell_back")
+    if not one.styles.active and one.scorer.info.manifest.styles:
+        runner.report.add("model_runs_on_every_style")
+    skipped = _skipped_by_style(conn, instance, cfg.video.enabled, one.styles)
+    if skipped:
+        runner.report.add("assets_skipped_other_style", skipped)
     size = cfg.siftar.batch_size
     kinds: dict[str, str] = {}
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
-        rows = _todo(conn, instance, model, version, cursor or "", size, cfg.video.enabled)
+        rows = _todo(
+            conn, instance, model, version, cursor or "", size, cfg.video.enabled, one.styles
+        )
         kinds.clear()
         kinds.update(rows)
         ids = [r[0] for r in rows]

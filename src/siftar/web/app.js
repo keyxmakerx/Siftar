@@ -115,6 +115,7 @@
     transfer: "Copy to another server",
     undo: "Undo",
     score: "Test a model",
+    route: "Sort by style",
     model_switch: "Switch model version",
   };
   const kindName = (k) => KINDS[k] || words(k);
@@ -150,6 +151,15 @@
     assets_parked: "Set aside",
     assets_safety_skipped: "Dropped by child-safety filter",
     assets_scored: "Items scored",
+    assets_sorted: "Items sorted by style",
+    assets_unreadable: "Items the style check couldn't read",
+    assets_two_styles: "Items with two styles",
+    assets_skipped_other_style: "Items left out (other style)",
+    style_photo: "Photos",
+    style_drawing: "Drawings",
+    style_3d: "3D renders",
+    style_text: "Text and screenshots",
+    style_unknown: "Style not clear",
     tags_added: "Tags added",
     tags_removed: "Tags removed",
     tags_created: "Tags created",
@@ -226,6 +236,9 @@
     not_found: "That isn't there any more.",
     invalid: "Some of the choices aren't valid.",
     model_required: "Pick a model to test.",
+    ml_url_missing: "This server has no machine-learning address set, so Siftar can't sort by style. Add it in Settings > Immich servers.",
+    not_in_catalogue: "That model isn't in Siftar's catalogue.",
+    ml_url_policy: "That machine-learning address isn't allowed. Plain http works only on private addresses; anything else needs https.",
     mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
     rules_missing: "There is no rules file yet.",
     rules_invalid: "The rules file has a mistake in it. Run siftar rules check on the server to see where.",
@@ -1269,7 +1282,7 @@
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
-  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed", "stacks_to_make", "stacks_made"];
+  const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "assets_sorted", "assets_skipped_other_style", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed", "stacks_to_make", "stacks_made"];
 
   function jobCard(j, onChange) {
     const slot = h("div");
@@ -1533,7 +1546,8 @@
         h("option", { value: "tag" }, "Tag photos"),
         h("option", { value: "rules" }, "Apply rules"),
         h("option", { value: "inventory" }, "Check library"),
-        h("option", { value: "score" }, "Test a model"));
+        h("option", { value: "score" }, "Test a model"),
+        h("option", { value: "route" }, "Sort by style"));
       const inst = h("select.in", { id: "nj-inst" },
         ...st.instances.map((i) => h("option", { value: i.id, selected: i.id === instanceId() }, i.id)));
       const model = h("select.in", { id: "nj-model" });
@@ -2505,6 +2519,74 @@
     return h("div.wait", h("span.dot.warn"), h("div.t", h("b", `${x.name} ${x.version}: not switched on`), h("span", why)), again);
   }
 
+  const STYLE_NAMES = { photo: "Photo", drawing: "Drawing", "3d": "3D", text: "Text" };
+  const styleList = (xs) => xs.map((x) => STYLE_NAMES[x] || words(x)).join(", ");
+  const CAT_STATE = {
+    not_added: null,
+    waiting: ["Waiting for the downloader", null],
+    downloading: ["Downloading", "p"],
+    downloaded: ["Downloaded, testing next", "p"],
+    refused: ["Download refused", "err"],
+    failed: ["Download failed", "err"],
+    disk_space: ["Not enough disk space", "warn"],
+  };
+  const mb = (b) => `${Math.max(1, Math.round(Number(b || 0) / 1e6)).toLocaleString()} MB`;
+
+  function catalogueCard(entries) {
+    const slot = h("div");
+    const rows = entries.map((e) => {
+      let right;
+      const known = Object.prototype.hasOwnProperty.call(CAT_STATE, e.state);
+      if (e.state === "not_added" || e.state === "refused" || e.state === "failed" || e.state === "disk_space") {
+        const b = btn(e.state === "not_added" ? "Add" : "Try again", { kind: "o", icon: "plus" });
+        b.addEventListener("click", () => act(b, slot, async () => {
+          await api("models/catalogue", { name: e.name });
+          render(true);
+        }));
+        right = [known && CAT_STATE[e.state] ? pill(...CAT_STATE[e.state]) : null, b];
+      } else if (known) {
+        right = [pill(...CAT_STATE[e.state])];
+      } else {
+        const [label, kind] = STATUS_PILL[e.state] || [words(e.state), null];
+        right = [pill(label, kind)];
+      }
+      return h("div.wait",
+        h("div.t",
+          h("b", e.title),
+          h("span", e.summary),
+          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`)),
+        ...right.filter(Boolean));
+    });
+    return card("Add from catalogue",
+      h("p.note", "Ready-to-use models. Each is pinned to one exact version, and every file is checked against its fingerprint after download. A new model is tested first; you switch it on yourself."),
+      ...rows, slot,
+      h("p.note", "Which labels become tags is up to your tag mapping. The example mapping has a few safe-for-work rules for each model."));
+  }
+
+  function stylesCard(r) {
+    const c = r.counts || {};
+    const with_ml = (r.servers || []).filter((x) => x.ml);
+    const slot = h("div");
+    const parts = [h("div.counts.n",
+      ...[["photo", "Photo"], ["drawing", "Drawing"], ["3d", "3D"], ["text", "Text"], ["unknown", "Not clear"], ["not_sorted", "Not sorted yet"]]
+        .map(([k, label]) => h("span", label, nb(c[k] || 0))))];
+    if (!r.enabled) {
+      parts.push(h("p.note", "Sorting by style is switched off in Siftar's settings, so every model runs on every item."));
+    } else if (!with_ml.length) {
+      parts.push(h("p.note", "To sort by style, Siftar needs your Immich server's machine-learning address (Settings > Immich servers). Until then every model runs on every item."));
+    } else {
+      const b = btn("Sort by style", { kind: "o", icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const target = with_ml.find((x) => x.name === instanceId()) || with_ml[0];
+        const j = await api("jobs", { kind: "route", instance: target.name });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      parts.push(h("div.end", b), slot);
+    }
+    parts.push(h("p.note", "Immich's own picture model puts each item in a style, so scoring runs only the models made for it. Items whose style isn't clear run every model. Models that know any child-safety label always run on every item, so the child-safety filter always sees them. Counts only."));
+    return card("Styles", ...parts);
+  }
+
   SCREENS.models = async () => {
     const res = await api("models");
     const ms = res.models;
@@ -2558,15 +2640,18 @@
       out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
     }
 
+    if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue));
+    if (res.routing) out.push(stylesCard(res.routing));
     if (!ms.length) {
-      out.push(card(null, h("p.say", "No models yet. Add a manifest and run siftar models fetch on the server to download one.")));
+      out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
     } else {
       out.push(h("section.card", h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
         h("tbody", ...ms.map((m) => {
           const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
           const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
-          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
+          const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
         }))))));
     }
     out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));
@@ -2769,6 +2854,8 @@
         "aria-describedby": "srv-name-n" });
       const url = h("input.in", { id: "srv-url", type: "url", autocomplete: "off", spellcheck: "false",
         placeholder: "http://immich-server:2283", value: x ? x.url : "", "aria-describedby": "srv-url-n" });
+      const ml = h("input.in", { id: "srv-ml", type: "url", autocomplete: "off", spellcheck: "false",
+        placeholder: "http://immich-machine-learning:3003", value: x && x.ml_url ? x.ml_url : "", "aria-describedby": "srv-ml-n" });
       const key = h("input.in", { id: "srv-key", type: "password", autocomplete: "off", spellcheck: "false",
         placeholder: adding || moving ? "" : "Leave empty to keep the saved key", "aria-describedby": "srv-key-n" });
       const boxes = ROLES.map(([r, label, hint]) => {
@@ -2825,6 +2912,8 @@
       save.addEventListener("click", () => act(save, errSlot, async () => {
         const f = fields();
         const body = { name: f.name, check: passed, roles: f.roles };
+        const mlv = ml.value.trim().replace(/\/+$/, "");
+        if (adding ? mlv : mlv !== (x.ml_url || "")) body.ml_url = mlv;
         if (!confirmRow.hidden) body.confirm_name = confirm.value.trim();
         await api("servers", body);
         await refresh();
@@ -2840,6 +2929,8 @@
         h("p.note", { id: "srv-url-n" }, "The address Siftar's worker uses to reach Immich."),
         h("label.f", { for: "srv-key" }, "API key", key),
         h("p.note", { id: "srv-key-n" }, "Sent once, sealed so only Siftar's worker can read it, and never shown again."),
+        h("label.f", { for: "srv-ml" }, "Machine-learning address (optional)", ml),
+        h("p.note", { id: "srv-ml-n" }, "Immich's machine-learning service. With it, Siftar sorts items by style and runs only the models made for each. It needs no key."),
         h("fieldset.roles", h("legend", "Siftar may"), ...boxes),
         confirmRow,
         result, errSlot,

@@ -39,6 +39,8 @@ class SaveBody(_Body):
     check: int
     roles: list[Role] = Field(min_length=1, max_length=4)
     confirm_name: str | None = Field(None, max_length=64)
+    # Optional: the machine-learning service's address. Left out: keep; "": remove.
+    ml_url: str | None = Field(None, max_length=2048)
 
 
 class RemoveBody(_Body):
@@ -83,6 +85,7 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
                 check_id=sb.check,
                 roles=sb.roles,
                 confirm_name=sb.confirm_name,
+                ml_url=(sb.ml_url or "").strip() if "ml_url" in sb.model_fields_set else ss.KEEP,
             )
         except ss.Refused as exc:
             return refused(exc)

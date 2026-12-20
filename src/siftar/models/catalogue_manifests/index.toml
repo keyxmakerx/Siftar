@@ -1,0 +1,21 @@
+# Siftar's starter catalogue: ready-to-use models, each pinned to one commit
+# of its Hugging Face repository with a SHA-256 for every file. Only the
+# manifests live here; the files are downloaded by the fetcher and checked
+# against these fingerprints. Labels files come from the model's repository.
+#
+# Your tag mapping (kept outside this repository) decides which labels become
+# tags. config/mapping.example.toml has safe-for-work examples for both.
+
+[[models]]
+name = "vit-photo-tagger"
+title = "Photo tagger"
+summary = "Recognises everyday things, animals and places in photos (1,000 ImageNet classes)."
+license = "Apache-2.0"
+upstream = "google/vit-base-patch16-224, ONNX export by Xenova"
+
+[[models]]
+name = "wd-vit-tagger"
+title = "Drawing tagger"
+summary = "Tags drawings, illustrations and 3D renders with booru-style tags (WD ViT v3)."
+license = "Apache-2.0"
+upstream = "SmilingWolf/wd-vit-tagger-v3"

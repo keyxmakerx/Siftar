@@ -242,22 +242,43 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
 
 def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     rows = conn.execute(
-        "SELECT name, version, status, test_result, updated_at FROM models ORDER BY name, version"
+        "SELECT name, version, status, test_result, styles, updated_at FROM models"
+        " ORDER BY name, version"
     )
     out = []
     for r in rows:
+        test = json.loads(r["test_result"]) if r["test_result"] else None
+        styles = [x for x in (r["styles"] or "").split(",") if x]
         out.append(
             {
                 "name": r["name"],
                 "version": r["version"],
                 "status": r["status"],
-                "test": json.loads(r["test_result"]) if r["test_result"] else None,
+                "test": test,
                 "backend": kv_get(conn, f"accel.pick.{r['name']}"),
+                "styles": styles,
+                # A model with labels on the minor-safety list runs on every picture.
+                "every_style": not styles or bool((test or {}).get("labels_on_safety_list")),
             }
         )
+    from ..models import catalogue
     from ..models.switch import overview
+    from ..routing.job import available, counts
 
-    return {"models": out, "updates": overview(conn, cfg)}
+    return {
+        "models": out,
+        "updates": overview(conn, cfg),
+        "catalogue": catalogue.overview(conn, cfg.models.dir),
+        "routing": {
+            "enabled": cfg.routing.enabled,
+            "servers": [
+                {"name": i.name, "ml": available(cfg, i.name)}
+                for i in cfg.instances
+                if "tag" in [r.value for r in i.roles]
+            ],
+            "counts": counts(conn, cfg),
+        },
+    }
 
 
 def rules(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, Any]:

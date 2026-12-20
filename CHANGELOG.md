@@ -7,6 +7,30 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Ready-to-use models.** Models > Add from catalogue (or `siftar models
+  catalogue add <name>`) adds a starter model: a photo tagger
+  (`vit-photo-tagger`) and a drawing and 3D tagger (`wd-vit-tagger`), both
+  Apache-2.0, each pinned to one commit with a SHA-256 for every file. The
+  fetcher downloads and checks it, the worker tests it, and you switch it on
+  with a dry run first and switch back to undo. The example mapping has a few
+  safe-for-work rules for each.
+- **The right models for each picture.** With your Immich server's
+  machine-learning address set (Settings > Immich servers, or `ml_url`),
+  Siftar sorts items into photo, drawing, 3D or text with Immich's own CLIP
+  model, and scoring runs only the models made for each style (manifest
+  `styles`). Items whose style isn't clear run every model, and a model that
+  knows any child-safety label always runs on everything. Sort by style on
+  the Models page, or `siftar route`; tag new uploads sorts its own items.
+  The page shows counts per style only. New `[routing]` settings.
+
+### Changed
+
+- `compose.yaml`: the web service set its user twice; once is enough.
+- The database moves to version 11 (style routing). Back up `./data` first, as
+  for every update.
+
 ## [0.1.0-beta.2] - 2026-12-20
 
 The second public beta. Sign-in now happens on the web page, Immich servers

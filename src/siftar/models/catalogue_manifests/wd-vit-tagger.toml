@@ -1,0 +1,42 @@
+name = "wd-vit-tagger"
+version = "3.0.0"
+task = "tag"
+format = "onnx"
+output = "multilabel"
+license = "apache-2.0"
+max_total_bytes = 21474836480
+styles = ["drawing", "3d"]
+
+[source]
+kind = "hf"
+repo = "SmilingWolf/wd-vit-tagger-v3"
+revision = "7f6b584d0bd3f55c4531f14ba3d4761b2bccdc0f"
+track = "main"
+
+[[files]]
+path = "model.onnx"
+role = "model"
+sha256 = "35f23693620b668f4d53fd3c62bf65e40af739bc52c7eb0fbc49258b58d065b6"
+bytes = 378536310
+
+[[files]]
+path = "selected_tags.csv"
+role = "labels"
+sha256 = "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217"
+bytes = 308468
+
+[input]
+size = 448
+layout = "nhwc"
+channels = "bgr"
+scale = 1.0
+mean = [0.0, 0.0, 0.0]
+std = [1.0, 1.0, 1.0]
+resize = "pad"
+pad = [255, 255, 255]
+activation = "none"
+
+[labels]
+name = "name"
+category = "category"
+category_names = { "0" = "general", "4" = "character", "9" = "rating" }

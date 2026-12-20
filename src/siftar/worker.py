@@ -140,6 +140,10 @@ def run_one(
                 run_score_job(
                     conn, cfg, instance, client, str(params["model"]), job_id=job_id, **kw
                 )
+            elif kind is JobKind.ROUTE:
+                from .routing.job import run_route_job
+
+                run_route_job(conn, cfg, instance, client, job_id=job_id, **kw)
             elif kind is JobKind.TRANSFER:
                 from .transfer import TransferSpec, run_transfer_job
 

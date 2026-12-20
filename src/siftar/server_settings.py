@@ -39,6 +39,9 @@ from .keyring import key_id as keyring_id
 from .keyring import public_key as keyring_public
 from .safelog import Event, Level, Ref
 
+# "Leave as it is" for optional fields of save().
+KEEP: Any = object()
+
 CHECK_MAX_AGE_S = 15 * 60
 CHECK_KEEP_S = 24 * 3600
 CHECK_TIMEOUT_S = 15.0
@@ -122,6 +125,7 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
             {
                 "id": i.name,
                 "url": i.url,
+                "ml_url": i.ml_url,
                 "roles": [r.value for r in i.roles],
                 "source": "web" if i.from_web else "file",
                 "key": key,
@@ -449,10 +453,24 @@ def save(
     check_id: int,
     roles: list[Role],
     confirm_name: str | None = None,
+    ml_url: str | None = KEEP,
 ) -> int:
-    """Add or edit a server from a passed connection test. Returns the change id."""
+    """Add or edit a server from a passed connection test. Returns the change id.
+
+    ``ml_url`` is the address of the server's machine-learning service, used
+    to sort items by style (see routing/). Left out: keep what is saved; empty:
+    remove it. It follows the same address rules as the server's own address.
+    """
     if not roles:
         raise Refused("roles_required")
+    if ml_url is not KEEP and ml_url:
+        try:
+            check_instance_url(ml_url)
+        except ValueError:
+            raise Refused("ml_url_policy") from None
+        ml_url = ml_url.rstrip("/")
+    elif ml_url is not KEEP:
+        ml_url = None
     eff = effective(cfg, conn)
     known = next((i for i in eff.instances if i.name == name), None)
     with tx(conn):
@@ -487,7 +505,8 @@ def save(
         ):
             raise Refused("new_account")
         before = _snapshot(conn, name)
-        ml_url = before.get("ml_url") or (known.ml_url if known else None)
+        if ml_url is KEEP:
+            ml_url = before.get("ml_url") or (known.ml_url if known else None)
         after = {
             "url": chk["url"],
             "ml_url": ml_url,

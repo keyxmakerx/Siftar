@@ -209,13 +209,14 @@ class ModelStore:
 def record(conn: sqlite3.Connection, m: Manifest, status: ModelStatus) -> None:
     files = json.dumps([{"path": f.path, "sha256": f.sha256, "bytes": f.bytes} for f in m.files])
     source = f"hf:{m.source.repo}@{m.source.revision}"
+    styles = ",".join(s.value for s in m.styles)
     with tx(conn):
         conn.execute(
-            "INSERT INTO models(name, version, files, source, status, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)"
+            "INSERT INTO models(name, version, files, source, status, styles, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(name, version) DO UPDATE SET status = excluded.status,"
-            " files = excluded.files, updated_at = excluded.updated_at",
-            (m.name, m.version, files, source, status.value, utcnow()),
+            " files = excluded.files, styles = excluded.styles, updated_at = excluded.updated_at",
+            (m.name, m.version, files, source, status.value, styles, utcnow()),
         )
 
 
