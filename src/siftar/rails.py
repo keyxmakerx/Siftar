@@ -33,6 +33,8 @@ class PauseReason(enum.StrEnum):
     TARGET_SPACE = "target_space"  # the target server is running out of disk
     DESTRUCTIVE_CAP = "destructive_cap"  # removals in one run reached rails.destructive_cap
     TRASH_OFF = "trash_off"  # a rule wants the trash, but rules.allow_trash is off
+    NIGHT_WINDOW = "night_window"  # captions: outside the night window; goes on next night
+    CAPTIONER_NOT_READY = "captioner_not_ready"  # captions: the captioner service is not running
 
 
 class RailTripped(Exception):  # noqa: N818 - it is a signal, not an error

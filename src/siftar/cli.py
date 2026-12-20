@@ -303,6 +303,13 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         from .scoring.selftest import run_self_test
 
         m = store.get_manifest(name, version)
+        if m.task.value == "caption":
+            from .models.switch import _test_caption
+
+            ok = _test_caption(conn, store, m)
+            # The captioner service tests it on generated pictures when it starts it.
+            _out({"tested": m.key, "files_ok": ok, "tested_in": "captioner"})
+            return 0 if ok else 2
         if m.task.value == "ocr":
             from .ocr.selftest import run_ocr_self_test
 
@@ -509,6 +516,68 @@ def cmd_ocr(cfg: Config, args: argparse.Namespace) -> int:
             _out({"error": "dry_run_required"})
             return 2
     return _job_out(job_id, result)
+
+
+def cmd_captions(cfg: Config, args: argparse.Namespace) -> int:
+    from .captions.job import nightly, run_caption_job, set_nightly
+    from .describe import state as dstate
+    from .describe.blocks import Kind
+    from .describe.job import DryRunRequired as TextDryRunRequired
+    from .describe.job import SwitchedOff, is_on, set_on
+
+    conn = _open(cfg)
+    verb = args.captions_command
+    if verb in ("on", "off", "status", "nightly"):
+        action = None
+        if verb in ("on", "off"):
+            set_on(conn, Kind.CAPTION, verb == "on")
+            if verb == "off":
+                set_nightly(conn, False)
+            action = f"caption.{verb}"
+        elif verb == "nightly":
+            if args.state == "on" and not is_on(conn, Kind.CAPTION):
+                _out({"error": "switched_off"})
+                return 2
+            set_nightly(conn, args.state == "on")
+            action = f"caption.nightly_{args.state}"
+        if action:
+            with tx(conn):
+                conn.execute(
+                    "INSERT INTO audit(at, actor, action) VALUES (?, 'cli', ?)", (utcnow(), action)
+                )
+        _out(
+            {
+                "on": is_on(conn, Kind.CAPTION),
+                "nightly": nightly(conn),
+                "window": cfg.captions.window,
+                **dstate.counts(conn, None, Kind.CAPTION),
+            }
+        )
+        return 0
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        if verb == "undo":
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+            return _job_out(job_id, result)
+        try:
+            job_id, result = run_caption_job(
+                conn, cfg, inst.name, client, live=verb == "apply", job_id=args.resume
+            )
+        except SwitchedOff:
+            _out({"error": "switched_off"})
+            return 2
+        except TextDryRunRequired:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
+
+
+def cmd_captioner(cfg: Config, args: argparse.Namespace) -> int:
+    """The captioner service: no database, no Immich, no network."""
+    from .captions.server import Supervisor
+
+    Supervisor(cfg).run_forever()
+    return 0
 
 
 def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
@@ -760,6 +829,25 @@ def build_parser() -> argparse.ArgumentParser:
     ou.add_argument("job", type=int)
     ou.add_argument("--instance", required=True)
     ou.add_argument("--live", action="store_true")
+    scap = sub.add_parser("captions", help="describe pictures overnight (off by default)")
+    csub = scap.add_subparsers(dest="captions_command", required=True)
+    csub.add_parser("status", help="switched on or not, and how many pictures have a description")
+    csub.add_parser("on", help="switch describing pictures on")
+    csub.add_parser("off", help="switch describing pictures off (and every night)")
+    cn = csub.add_parser("nightly", help="describe new pictures every night (needs a dry run)")
+    cn.add_argument("state", choices=["on", "off"])
+    cp = csub.add_parser("plan", help="dry run: describe a sample and count what would change")
+    ca = csub.add_parser("apply", help="write descriptions in the night window (needs a dry run)")
+    for x in (cp, ca):
+        x.add_argument("--instance", required=True)
+        x.add_argument("--resume", type=int, default=None, help="job id to resume")
+    cu = csub.add_parser(
+        "undo", help="take a captions job's blocks back off (dry run unless --live)"
+    )
+    cu.add_argument("job", type=int)
+    cu.add_argument("--instance", required=True)
+    cu.add_argument("--live", action="store_true")
+    sub.add_parser("captioner", help="the captioner service (runs the model with no network)")
     sw = sub.add_parser("worker", help="run jobs queued by the web page")
     sw.add_argument("--once", action="store_true", help="run one pending job, then exit")
     sc = sub.add_parser("score", help="score photos with a model (writes nothing to Immich)")
@@ -812,6 +900,8 @@ _COMMANDS = {
     "worker": cmd_worker,
     "autotag": cmd_autotag,
     "ocr": cmd_ocr,
+    "captions": cmd_captions,
+    "captioner": cmd_captioner,
 }
 
 
@@ -820,7 +910,7 @@ def main(argv: list[str] | None = None) -> int:
     safelog.configure(stream=sys.stderr)
     try:
         cfg = load(args.config)
-        if args.command not in ("api", "worker", "migrate"):
+        if args.command not in ("api", "worker", "migrate", "captioner"):
             # The API and the worker read the saved servers afresh for each job.
             cfg = _with_saved_servers(cfg)
         return _COMMANDS[args.command](cfg, args)

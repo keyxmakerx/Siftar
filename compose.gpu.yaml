@@ -18,3 +18,13 @@ services:
     group_add:
       - "${SIFTAR_VIDEO_GID:-44}"
       - "${SIFTAR_RENDER_GID:-992}"
+
+  # Only used with --profile captions.
+  captioner:
+    profiles: ["captions"]
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/kfd:/dev/kfd
+    group_add:
+      - "${SIFTAR_VIDEO_GID:-44}"
+      - "${SIFTAR_RENDER_GID:-992}"

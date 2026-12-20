@@ -312,6 +312,44 @@ class OcrConfig(_Strict):
     preview_px: int = Field(1440, ge=256, le=4096)
 
 
+class CaptionsConfig(_Strict):
+    """Describe pictures overnight with a local captioning model (see captions/).
+    Switched on from the web page (off by default). The model runs in the
+    separate ``captioner`` service, which has no network at all."""
+
+    model: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")] = "smolvlm2-2b"
+    # Live runs happen only inside this window, local time ("HH:MM-HH:MM",
+    # may cross midnight). Dry runs may run at any time.
+    window: Annotated[str, StringConstraints(pattern=r"^\d{2}:\d{2}-\d{2}:\d{2}$")] = "01:00-06:00"
+    # An IANA time zone such as "Europe/Berlin". Unset: the container's own.
+    timezone: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z_+-]+(/[A-Za-z0-9_+-]+){0,2}$")] | None
+    ) = None
+    dry_run_sample: int = Field(20, ge=1, le=10_000)
+    # The "every night" runs need a finished dry run of the same model and
+    # settings within this time; after that, do a new dry run.
+    dry_run_max_age_h: float = Field(24 * 30, gt=0)
+    max_chars: int = Field(600, ge=20, le=2000)  # per picture
+    max_tokens: int = Field(120, ge=8, le=512)
+    preview_px: int = Field(768, ge=128, le=2048)
+    # The folder shared with the captioner service (a small RAM disk).
+    run_dir: Path = Path("/run/siftar-captioner")
+    start_timeout_s: float = Field(300, gt=0, le=3600)
+    request_timeout_s: float = Field(180, gt=0, le=3600)
+    threads: int = Field(4, ge=1, le=256)
+
+    @field_validator("window")
+    @classmethod
+    def _window(cls, v: str) -> str:
+        for part in v.split("-"):
+            h, m = (int(x) for x in part.split(":"))
+            if h > 23 or m > 59:
+                raise ValueError("window times must be HH:MM, 00:00 to 23:59")
+        if v[:5] == v[6:]:
+            raise ValueError("window start and end must differ")
+        return v
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -354,6 +392,7 @@ class Config(_Strict):
     rules: RulesConfig = Field(default_factory=RulesConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
+    captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)

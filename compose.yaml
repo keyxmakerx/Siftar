@@ -46,6 +46,8 @@ services:
       # The worker's private key for Immich API keys saved on the web page.
       # Only the worker mounts it; back it up with ./data.
       - ./keyring:/keyring
+      # Shared with the captioner only (describing pictures, see below).
+      - captioner-run:/run/siftar-captioner
     environment:
       SIFTAR_KEYRING_DIR: /keyring
     networks: [siftar_internal]
@@ -105,6 +107,41 @@ services:
       - ./models:/models
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
     networks: [siftar_egress]
+
+  # Describes pictures overnight (off by default; docs/captions.md). Start it
+  # with: docker compose --profile captions up -d
+  # It has no network at all. It reads the models read-only and talks to the
+  # worker only through the small RAM disk below, and runs the model only
+  # while the worker has work for it. For ROCm, set SIFTAR_CAPTIONER_IMAGE to
+  # the rocm image; compose.gpu.yaml gives it the GPU.
+  captioner:
+    image: ${SIFTAR_CAPTIONER_IMAGE:-ghcr.io/keyxmakerx/siftar:vulkan}
+    command: ["captioner"]
+    profiles: ["captions"]
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    cpus: 4
+    cpu_shares: 128
+    mem_limit: 6g
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    volumes:
+      - ./models:/models:ro
+      - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
+      - captioner-run:/run/siftar-captioner
+    restart: unless-stopped
+
+volumes:
+  captioner-run:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,uid=1000,gid=1000,mode=0700"
 
 networks:
   siftar_internal:

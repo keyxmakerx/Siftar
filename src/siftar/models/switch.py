@@ -214,6 +214,9 @@ def test_new_versions(
         if m.task is Task.OCR:
             counts["ready" if _test_ocr(conn, cfg, store, m) else "held"] += 1
             continue
+        if m.task is Task.CAPTION:
+            counts["ready" if _test_caption(conn, store, m) else "held"] += 1
+            continue
         try:
             new = make(m)
         except SiftarError:
@@ -309,6 +312,31 @@ def _test_ocr(conn: sqlite3.Connection, cfg: Config, store: ModelStore, m: Manif
             ),
         )
         kv_set(conn, _kv_compared(m.name, m.version), json.dumps(active))
+    return ok
+
+
+def _test_caption(conn: sqlite3.Connection, store: ModelStore, m: Manifest) -> bool:
+    """Captioning models run only in the captioner service, which tests each
+    one on generated pictures every time it starts it (and refuses it if that
+    fails). Here: the files must be the pinned ones."""
+    res = store.verify_dir(m, store.final_dir(m))
+    ok = res.ok
+    result = {"files": res.files, "tested_in": "captioner", "agreement_pm": 1000 if ok else 0}
+    with tx(conn):
+        conn.execute(
+            "UPDATE models SET status = ?, test_result = ?, updated_at = ?"
+            " WHERE name = ? AND version = ?",
+            (
+                (ModelStatus.TESTED if ok else ModelStatus.HELD).value,
+                json.dumps({"passed": ok, **result}),
+                utcnow(),
+                m.name,
+                m.version,
+            ),
+        )
+        kv_set(
+            conn, _kv_compared(m.name, m.version), json.dumps(mstore.active_version(conn, m.name))
+        )
     return ok
 
 

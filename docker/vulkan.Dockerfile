@@ -3,7 +3,8 @@
 #   ONNX models: onnxruntime + the WebGPU plugin (Dawn on Vulkan)
 #   GGUF models: llama.cpp's Vulkan build, from the upstream image
 # Build: docker build -f docker/vulkan.Dockerfile -t siftar:vulkan .
-ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-vulkan
+# Pinned by digest (the multi-arch index), so a rebuild gets the same llama.cpp.
+ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:full-vulkan@sha256:69764df15e8b92821da621cda2a9b88ab448837725a33f552345571002437d07
 FROM ${LLAMA_IMAGE}
 
 RUN apt-get update \

@@ -118,6 +118,7 @@
     route: "Sort by style",
     model_switch: "Switch model version",
     ocr: "Read text in pictures",
+    caption: "Describe pictures",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -137,6 +138,8 @@
     parked_items: "Items set aside after retries",
     destructive_cap: "Reached the limit for removals in one run",
     trash_off: "Trash rules are turned off in Siftar's settings",
+    night_window: "Waits for the night: describing pictures goes on in the night window",
+    captioner_not_ready: "The captioner isn't running (start the captioner service)",
     autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
@@ -285,6 +288,8 @@
     ml_url_missing: "This server has no machine-learning address set, so Siftar can't sort by style. Add it in Settings > Immich servers.",
     ocr_off: "Reading text in pictures is switched off. Switch it on in Models > Text in pictures first.",
     ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
+    captions_off: "Describing pictures is switched off. Switch it on in Models > Describe pictures first.",
+    caption_model_missing: "The picture describer isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     not_in_catalogue: "That model isn't in Siftar's catalogue.",
     ml_url_policy: "That machine-learning address isn't allowed. Plain http works only on private addresses; anything else needs https.",
     mapping_missing: "There is no tag mapping file yet, so there is nothing to tag with.",
@@ -1703,7 +1708,7 @@
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename)
         : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
-          : j.kind === "ocr" ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
+          : (j.kind === "ocr" || j.kind === "caption") ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
           : !(c.tags_added || c.tags_removed);
       const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
         : tripped ? "A safety check stopped this dry run."
@@ -1782,6 +1787,11 @@
     } else if (j.kind === "transfer") {
       if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
       else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+    } else if (j.kind === "caption") {
+      out.push(h("div.g4", stat("Pictures described", c.assets_read),
+        stat(j.mode === "live" ? "Descriptions added" : "Descriptions to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
+        stat("Left as you had them", (c.blocks_changed_by_you || 0) + (c.blocks_removed_by_you || 0) + (c.assets_left_to_you || 0)),
+        stat("Videos skipped", c.videos_skipped)));
     } else if (j.kind === "ocr") {
       out.push(h("div.g4", stat("Pictures read", c.assets_read), stat("With text", c.assets_with_text),
         stat(j.mode === "live" ? "Text added" : "Text to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
@@ -1839,6 +1849,10 @@
       }
       return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
     }
+    if (j.kind === "caption") {
+      const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);
+      return `This dry run described ${num(c.assets_read)} pictures as a sample. If you write this, Siftar describes every picture on ${j.instance} during the night window and puts the description at the end of each one's description, in a block marked "Siftar: description". In this sample that is ${items(n)}. What you wrote in a description is never changed, and nothing of the descriptions is kept by Siftar.`;
+    }
     if (j.kind === "ocr") {
       const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);
       return `This dry run read ${num(c.assets_read)} pictures as a sample. If you write this, Siftar reads every picture it is set to read on ${j.instance} and puts the text it finds at the end of each one's description, in a block marked "Siftar: text in picture". In this sample that is ${items(n)}. What you wrote in a description is never changed, and nothing of the text is kept by Siftar.`;
@@ -1867,6 +1881,8 @@
           : `Stops if the same text would go on more than ${Math.round(x.threshold * 100)}% of pictures.`);
       case "your_text_kept":
         return checkLine("ok", "Your descriptions kept", `Siftar only adds its own marked block. ${num(x.value)} descriptions where you changed Siftar's text are left alone.`);
+      case "night_window":
+        return checkLine("ok", "Night window", `Written runs happen only between ${x.window}, and pause when the night ends. ${num(x.videos_skipped)} videos skipped: pictures only.`);
       case "sample":
         return checkLine("ok", "A sample", `A dry run reads ${num(x.value)} pictures, not all of them, because reading takes real work. Writing reads them all.`);
       case "own_tags_only":
@@ -2811,6 +2827,76 @@
     return card("Text in pictures", ...parts);
   }
 
+  const CAPTIONER = {
+    ready: "The captioner is running.",
+    starting: "The captioner is starting the model.",
+    stopped: "The captioner is idle. It starts the model when there is work.",
+    failed: "The captioner couldn't start the model.",
+  };
+  const CAPTIONER_CODES = {
+    model_unknown: "It doesn't have this model. Is ./models mounted into it?",
+    model_not_verified: "The model's files don't match their fingerprints. Fetch it again.",
+    no_llama_server: "Its image has no llama.cpp. Use the vulkan or rocm image for the captioner.",
+    start_failed: "The model wouldn't start, on the GPU or the CPU. Check its memory limit.",
+    self_test_failed: "The model failed its test on generated pictures, so it isn't used.",
+    crashed: "The model stopped several times, so it isn't used until the next run.",
+  };
+
+  function captionCard(t, ms) {
+    const slot = h("div");
+    const ready = !!t.version;
+    const sw = switchBox("caption-on", t.on, "Describe pictures", async (on) => {
+      slot.replaceChildren();
+      try {
+        await api("text/caption", { on });
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    }, !ready && !t.on);
+    const nightly = switchBox("caption-nightly", t.nightly, "Every night", async (on) => {
+      slot.replaceChildren();
+      try {
+        await api("text/caption", { nightly: on });
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    }, !t.on);
+    const parts = [h("div.counts.n",
+      h("span", "Pictures with a Siftar description", nb(t.blocks || 0)),
+      h("span", "Left as you changed them", nb(t.released || 0))),
+      h("div.end", sw), h("div.end", nightly)];
+    if (!ready) {
+      const has = ms.some((m) => m.name === t.model);
+      parts.push(h("p.note", has
+        ? `The picture describer (${t.model}) isn't switched on yet. Switch it on in the list below.`
+        : `Add the "Picture describer" from the catalogue above first (about 1.7 GB).`));
+    } else if (t.on) {
+      const b = btn("Dry run", { kind: "o", icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const j = await api("jobs", { kind: "caption", instance: instanceId() });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      parts.push(h("div.end", b));
+    }
+    parts.push(slot);
+    const zone = t.timezone ? ` (${t.timezone})` : "";
+    parts.push(h("p.note", t.in_window
+      ? `It is night now (${t.window}${zone}): written runs go ahead.`
+      : `Written runs wait for the night window, ${t.window}${zone}. Dry runs work any time.`));
+    const c = t.captioner || {};
+    if (c.state) {
+      const more = c.state === "failed" && CAPTIONER_CODES[c.code] ? ` ${CAPTIONER_CODES[c.code]}` : "";
+      const on = c.backend ? ` Last ran on ${backendName(c.backend)}.` : "";
+      parts.push(h("p.note", `${CAPTIONER[c.state] || ""}${more}${on}`));
+    } else {
+      parts.push(h("p.note", "The captioner hasn't been seen yet. Start it with: docker compose --profile captions up -d"));
+    }
+    parts.push(h("p.note", "The model runs in its own captioner service with no network at all. Siftar adds a block marked \"Siftar: description\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. A description that mentions a child stops the whole picture: it gets no description and no Siftar tags. Videos are skipped. Siftar never keeps the descriptions, and this page never shows them: counts only."));
+    return card("Describe pictures", ...parts);
+  }
+
   SCREENS.models = async () => {
     const res = await api("models");
     const ms = res.models;
@@ -2867,7 +2953,9 @@
     if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue));
     if (res.routing) out.push(stylesCard(res.routing));
     try {
-      out.push(textCard((await api("text")).ocr, ms));
+      const text = await api("text");
+      out.push(textCard(text.ocr, ms));
+      if (text.caption) out.push(captionCard(text.caption, ms));
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
     }

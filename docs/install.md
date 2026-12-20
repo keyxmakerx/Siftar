@@ -56,6 +56,7 @@ the `.gitignore` in Siftar's own repository leaves them out for you.
 | `siftar` | The worker: runs the jobs you start on the web page | Immich only, on the `siftar_internal` network, which has no route to the internet |
 | `web` | The web page and control API on port 8780. Besides Siftar's database, it writes only to `rules/` and `models/requests/`. It can't see `keyring/` | Nothing: it never talks to Immich |
 | `fetcher` | Downloads model files, and once a day looks for newer versions of your models (it never switches one on by itself) | Hugging Face only; it has no database, no keys and no library access |
+| `captioner` | Only with `--profile captions`: runs the picture describer when the worker has work for it ([captions.md](captions.md)) | Nothing at all (`network_mode: none`); it shares a small RAM disk with the worker |
 
 All three run as user `1000` with a read-only file system, no Linux
 capabilities and memory limits. The worker is held to 4 CPU cores and a low
