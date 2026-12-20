@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from . import __version__, safelog
 from .config import Config, load
-from .db import connect, kv_set, migrate, tx
+from .db import connect, kv_set, migrate, tx, utcnow
 from .failures import SiftarError
 from .instances import make_client, pin
 from .inventory import run_inventory
@@ -91,6 +91,27 @@ def cmd_pause(cfg: Config, args: argparse.Namespace) -> int:
     with tx(conn):
         kv_set(conn, PAUSE_KV, "1" if args.command == "pause" else None)
     _out({"paused": args.command == "pause"})
+    return 0
+
+
+def cmd_auth(cfg: Config, args: argparse.Namespace) -> int:
+    from .auth import store as auth_store
+
+    conn = _open(cfg)
+    if args.auth_command == "reset":
+        if not args.yes:
+            _out({"error": "confirm_with_yes"})
+            return 2
+        auth_store.reset_all(conn)
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO audit(at, actor, action, job_id)"
+                " VALUES (?, 'cli', 'auth.reset', NULL)",
+                (utcnow(),),
+            )
+        _out({"reset": True, "next": "open the web page to set up sign-in again"})
+        return 0
+    _out(auth_store.summary(conn))
     return 0
 
 
@@ -468,6 +489,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("migrate", help="create or upgrade the database")
     sub.add_parser("status", help="jobs and asset counts")
     sub.add_parser("pause", help="engage the kill switch")
+    sau = sub.add_parser("auth", help="web page sign-in: status, or reset to first-run setup")
+    ausub = sau.add_subparsers(dest="auth_command", required=True)
+    ausub.add_parser("status", help="is an account set up, two-factor on, how many passkeys")
+    ar = ausub.add_parser(
+        "reset", help="forget the account, two-factor and passkeys; the page asks for setup again"
+    )
+    ar.add_argument("--yes", action="store_true", help="really reset")
     sub.add_parser("resume", help="release the kill switch")
     sp = sub.add_parser("pin", help="pin an instance's server version and key owner")
     sp.add_argument("--instance", required=True)
@@ -598,6 +626,7 @@ _COMMANDS = {
     "status": cmd_status,
     "pause": cmd_pause,
     "resume": cmd_pause,
+    "auth": cmd_auth,
     "pin": cmd_pin,
     "inventory": cmd_inventory,
     "models": cmd_models,

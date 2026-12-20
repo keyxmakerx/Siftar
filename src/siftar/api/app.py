@@ -1,9 +1,10 @@
 """The control API: a small Starlette app. Run it with ``siftar api``.
 
-Auth: every ``/api`` request needs ``Authorization: Bearer <admin key>``,
-read from the secrets folder. It binds to localhost by default; put a
-reverse proxy with single sign-on in front for anything else. No CORS
-headers are sent, so other sites can't read responses.
+Auth: every ``/api`` request outside ``/api/auth`` needs a signed-in session
+(the ``siftar_session`` cookie, HttpOnly and SameSite=Strict), made by
+first-run setup or sign-in (see ``auth_routes``). A POST whose Origin doesn't
+match the address it was sent to is refused. The app binds to localhost by
+default. No CORS headers are sent, so other sites can't read responses.
 
 Actions never run a job here. They queue a pending job (always a dry run
 first) for the worker, and every action is written to the audit table.
@@ -25,13 +26,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 
+from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobState, create_job, job_row
 from ..rails import PAUSE_KV
-from ..secrets import SecretStore
-from . import model_routes, views
+from . import auth_routes, model_routes, views
 
 WEB_DIR = Path(__file__).parent.parent / "web"
 
@@ -108,15 +109,24 @@ def _err(code: str, status: int) -> JSONResponse:
     return JSONResponse({"error": code}, status_code=status)
 
 
+def _origin_ok(request: Request) -> bool:
+    """A browser's POST must come from a page at the address it is sent to."""
+    origin = auth_routes.origin_of(request)
+    if origin is None:
+        return True  # not a browser (curl, tests); the cookie is SameSite=Strict anyway
+    host = request.headers.get("host", "")
+    return origin.split("://", 1)[-1] == host
+
+
 def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
-    key = (
-        admin_key
-        if admin_key is not None
-        else SecretStore(cfg.siftar.secrets_dir).read(cfg.api.admin_key_file)
-    )
-    if len(key) < 16:
+    """The web page and its API.
+
+    ``admin_key`` is for tests and embedding only: when given, that bearer
+    token is accepted besides a signed-in session. Nothing reads it from disk.
+    """
+    if admin_key is not None and len(admin_key) < 16:
         raise ValueError("admin key too short")
-    expected = f"Bearer {key}".encode()
+    expected = f"Bearer {admin_key}".encode() if admin_key is not None else None
 
     def db() -> sqlite3.Connection:
         conn = connect(cfg.db_path)
@@ -129,11 +139,22 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             (utcnow(), action, job_id),
         )
 
-    def endpoint(fn: Callable[..., Any]) -> Callable[[Request], Any]:
+    def endpoint(fn: Callable[..., Any], *, signed_in: bool = True) -> Callable[[Request], Any]:
         async def handler(request: Request) -> Response:
-            got = request.headers.get("authorization", "").encode()
-            if not hmac.compare_digest(got, expected):
-                return _err("unauthorised", 401)
+            if request.method == "POST" and not _origin_ok(request):
+                return _err("bad_origin", 403)
+            request.state.session_id = None
+            if signed_in:
+                got = request.headers.get("authorization", "").encode()
+                if expected is None or not hmac.compare_digest(got, expected):
+                    conn = db()
+                    try:
+                        s = auth_store.session(conn, request.cookies.get(auth_routes.COOKIE))
+                    finally:
+                        conn.close()
+                    if s is None or s.level != "full":
+                        return _err("unauthorised", 401)
+                    request.state.session_id = s.id
             body: dict[str, Any] = {}
             if request.method == "POST":
                 raw = await request.body()
@@ -156,6 +177,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 conn.close()
 
         return handler
+
+    def public(fn: Callable[..., Any]) -> Callable[[Request], Any]:
+        return endpoint(fn, signed_in=False)
 
     def _int(request: Request, name: str) -> int:
         try:
@@ -420,6 +444,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/pause", endpoint(post_pause), methods=["POST"]),
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
         *model_routes.routes(cfg, endpoint),
+        *auth_routes.routes(cfg, public, endpoint),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles
