@@ -302,6 +302,9 @@
     server_changed_since: "This server has changed since then, so that change can't be undone. Undo the newer change first.",
     server_undone: "That change was already undone.",
     server_undo_of_undo: "An undo can't be undone. Make the change again instead.",
+    // settings: security
+    same_password: "The new password is the same as the old one.",
+    totp_off: "Two-factor is already off.",
   };
 
   // Why a connection test failed, in plain words.
@@ -1110,6 +1113,8 @@
     if (!full) {
       // Don't pull the page out from under someone using it.
       if (document.querySelector("dialog[open]")) return;
+      // Settings is mostly forms and changes only when you change it.
+      if (p === "settings") return;
       if (mainEl.contains(document.activeElement) && document.activeElement !== mainEl) return;
     }
     const seq = ++renderSeq;
@@ -2582,7 +2587,7 @@
       add(d, [
         h("h2", { id: "rc-t" }, "Your new recovery codes"),
         h("p.say", "Each code works once, in place of an authenticator code, if you lose your phone. Keep them somewhere safe, away from this computer. They won't be shown again, and your old codes no longer work."),
-        h("ol.codes", ...codes.map((c) => h("li", h("code", c)))),
+        h("ol.codes.n", ...codes.map((c) => h("li", c))),
         h("div.head",
           btn("Copy", { kind: "g", onclick: async () => {
             try { await navigator.clipboard.writeText(text); status.textContent = "Copied."; }
@@ -2608,7 +2613,7 @@
     const cur = h("input.in", { id: "pw-old", type: "password", autocomplete: "current-password", required: true });
     const nw = h("input.in", { id: "pw-new", type: "password", autocomplete: "new-password", required: true, minlength: "12", "aria-describedby": "pw-rule" });
     const again = h("input.in", { id: "pw-again", type: "password", autocomplete: "new-password", required: true });
-    const slot = h("div", { role: "status" });
+    const slot = h("div", { role: "status" }, flashFor("password"));
     const submit = h("button.btn", { type: "submit" }, "Change password");
     const form = h("form.ed", {
       onsubmit: (e) => {
@@ -2620,9 +2625,8 @@
         act(submit, slot, async () => {
           const r = await api("auth/password", { current: cur.value, new: nw.value });
           form.reset();
-          slot.replaceChildren(checkLine("ok", "Password changed.",
+          await refreshSecurity("password", checkLine("ok", "Password changed.",
             r.signed_out ? `${num(r.signed_out)} other ${r.signed_out === 1 ? "browser was" : "browsers were"} signed out.` : "No other browsers were signed in."));
-          await refreshSecurity();
         });
       },
     },
@@ -2637,20 +2641,60 @@
     return card("Password", form);
   }
 
+  // The QR code (and the key to type in by hand) and one code to prove the
+  // app works. Resolves the new recovery codes, or null when cancelled.
+  function totpDialog(begin) {
+    return new Promise((resolve) => {
+      const d = h("dialog", { "aria-labelledby": "tf-t" });
+      const done = (v) => { d.close(); d.remove(); resolve(v); };
+      const code = h("input.in", {
+        id: "tf-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code",
+        pattern: "[0-9 ]{6,7}", maxlength: "7", required: true,
+      });
+      const slot = h("div", { role: "status" });
+      const main = h("button.btn", { type: "submit" }, "Turn on");
+      const form = h("form", {
+        onsubmit: (e) => {
+          e.preventDefault();
+          act(main, slot, async () => done(await totpEnable(code.value)));
+        },
+      },
+      h("h2", { id: "tf-t" }, "Scan this with your authenticator app"),
+      h("p.say", "Any app that makes 6-digit codes works, for example a password manager."),
+      h("div.qr-box", qrSvg(begin.qr)),
+      h("details", h("summary", "Can't scan it? Type this key instead"), h("p.key.n", totpKey(begin.secret))),
+      h("label.f", { for: "tf-code" }, "6-digit code from the app", code),
+      slot,
+      h("div.end", btn("Cancel", { kind: "g", onclick: () => done(null) }), main));
+      d.appendChild(form);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
+      document.body.appendChild(d);
+      d.showModal();
+      code.focus();
+    });
+  }
+
   function twoFactorCard(sec) {
-    const slot = h("div", { role: "status" });
+    const slot = h("div", { role: "status" }, flashFor("totp"));
     const tf = sec.two_factor || {};
     if (!tf.on) {
       const on = btn("Turn on two-factor", { onclick: () => act(on, slot, async () => {
-        const codes = await enrolTotp();
+        const got = await passwordDialog({
+          title: "Turn on two-factor",
+          body: "First, your password once more.",
+          ok: "Continue",
+        });
+        if (!got) return;
+        const begin = await totpBegin(got.password);
+        const codes = await totpDialog(begin);
         if (codes) {
           await recoveryCodesDialog(codes);
-          await refreshSecurity();
+          await refreshSecurity("totp", checkLine("ok", "Two-factor is on.", "Next time you sign in, Siftar asks for a code from the app."));
         }
       }) });
       return card("Two-factor sign-in",
         checkLine("warn", "Off.", "Signing in needs only your password."),
-        h("p.note", "With two-factor on, signing in also asks for a 6-digit code from an authenticator app on your phone (for example Aegis, 2FAS, Google Authenticator or 1Password)."),
+        h("p.note", "With two-factor on, signing in also asks for a 6-digit code from an authenticator app on your phone, or from a password manager."),
         h("div.head", on), slot);
     }
     const left = Number(sec.recovery_codes_left || 0);
@@ -2662,12 +2706,14 @@
       });
       if (!got) return;
       await api("auth/totp/disable", got);
-      slot.replaceChildren(checkLine("ok", "Two-factor is off.", ""));
-      await refreshSecurity();
+      await refreshSecurity("totp", checkLine("ok", "Two-factor is off.", ""));
     }) });
     const regen = btn("New recovery codes", { kind: "g", onclick: () => act(regen, slot, async () => {
       const codes = await newRecoveryCodes();
-      if (codes) { await recoveryCodesDialog(codes); await refreshSecurity(); }
+      if (codes) {
+        await recoveryCodesDialog(codes);
+        await refreshSecurity("totp", checkLine("ok", "New recovery codes made.", "The old ones no longer work."));
+      }
     }) });
     return card("Two-factor sign-in",
       checkLine("ok", "On.", tf.since ? `Since ${when(tf.since)}. Signing in asks for a code from your authenticator app.` : "Signing in asks for a code from your authenticator app."),
@@ -2689,12 +2735,25 @@
   }
 
   function passkeysCard(sec) {
-    const slot = h("div", { role: "status" });
+    const slot = h("div", { role: "status" }, flashFor("passkeys"));
     const keys = sec.passkeys || [];
-    const supported = !!window.PublicKeyCredential;
+    const supported = AUTH.passkeys && !!window.PublicKeyCredential;
     const addB = btn("Add a passkey", { onclick: () => act(addB, slot, async () => {
-      const ok = await addPasskey();
-      if (ok) await refreshSecurity();
+      const name = await nameDialog("", { add: true });
+      if (name === null) return;
+      const got = await passwordDialog({
+        title: `Add "${name}"`,
+        body: "Your password once more, then your device asks for your fingerprint, face or PIN.",
+        ok: "Continue",
+      });
+      if (!got) return;
+      try {
+        await addPasskey(got.password, name);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "passkey_cancelled") return;
+        throw err;
+      }
+      await refreshSecurity("passkeys", checkLine("ok", "Passkey added.", "You can sign in with it next time."));
     }) });
     if (!supported) addB.disabled = true;
     const rows = keys.map((k) => {
@@ -2729,22 +2788,22 @@
           h("thead", h("tr", h("th", "Name"), h("th", "Added"), h("th", "Last used"), h("th.r", h("span.vh", "Actions")))),
           h("tbody", ...rows)))
         : h("p.say", "No passkeys yet."),
-      supported ? null : h("p.note", "This browser can't make passkeys."),
+      supported ? null : h("p.note", "Passkeys work only when this page is on https, or opened at localhost on the server itself."),
       h("div.head", addB), slot);
   }
 
   // Asks for a passkey's new name. Resolves the name or null.
-  function nameDialog(current) {
+  function nameDialog(current, { add } = {}) {
     return new Promise((resolve) => {
       const d = h("dialog", { "aria-labelledby": "nm-t" });
       const done = (v) => { d.close(); d.remove(); resolve(v); };
-      const input = h("input.in", { id: "nm-in", type: "text", maxlength: "64", required: true, value: current, autocomplete: "off" });
+      const input = h("input.in", { id: "nm-in", type: "text", maxlength: "64", required: true, value: current || "My passkey", autocomplete: "off" });
       const form = h("form", {
         onsubmit: (e) => { e.preventDefault(); const v = input.value.trim(); if (v) done(v); },
       },
-      h("h2", { id: "nm-t" }, "Rename passkey"),
+      h("h2", { id: "nm-t" }, add ? "Name this passkey" : "Rename passkey"),
       h("label.f", { for: "nm-in" }, "Name", input),
-      h("p.note", "Up to 64 characters, for example \"Work laptop\"."),
+      h("p.note", "So you can tell your passkeys apart, for example \u201cLaptop\u201d or \u201cPhone\u201d."),
       h("div.end", btn("Cancel", { kind: "g", onclick: () => done(null) }), h("button.btn", { type: "submit" }, "Save")));
       d.appendChild(form);
       d.addEventListener("cancel", (e) => { e.preventDefault(); done(null); });
@@ -2755,7 +2814,7 @@
   }
 
   function sessionsCard(sec) {
-    const slot = h("div", { role: "status" });
+    const slot = h("div", { role: "status" }, flashFor("sessions"));
     const s = sec.sessions || {};
     const others = Number(s.others || 0);
     const out = btn("Sign out other browsers", { kind: "g", onclick: () => act(out, slot, async () => {
@@ -2766,8 +2825,7 @@
       });
       if (!got) return;
       const r = await api("auth/sessions/revoke", { password: got.password });
-      slot.replaceChildren(checkLine("ok", `${num(r.signed_out)} signed out.`, ""));
-      await refreshSecurity();
+      await refreshSecurity("sessions", checkLine("ok", `${num(r.signed_out)} signed out.`, ""));
     }) });
     if (!others) out.disabled = true;
     return card("Where you're signed in",
@@ -2781,15 +2839,26 @@
 
   let securityEl = null;
 
-  async function refreshSecurity() {
+  // A result line for one card that survives the redraw after a change.
+  let secFlash = null;
+  function flashFor(key) {
+    if (!secFlash || secFlash[0] !== key) return null;
+    const line = secFlash[1];
+    secFlash = null;
+    return line;
+  }
+
+  async function refreshSecurity(key, line) {
+    secFlash = key ? [key, line] : null;
     if (!securityEl) return;
     const sec = await api("auth/security");
     securityEl.replaceChildren(passwordCard(sec), twoFactorCard(sec), passkeysCard(sec), sessionsCard(sec),
       h("p.note", "Locked out? On the server, siftar auth reset clears the account and brings back first-run setup. Your rules, jobs and history are kept."));
+    secFlash = null;
   }
 
   async function securitySection() {
-    securityEl = h("div.stack");
+    securityEl = h("div.sec");
     await refreshSecurity();
     return [securityEl];
   }

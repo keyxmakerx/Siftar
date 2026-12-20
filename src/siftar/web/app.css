@@ -215,6 +215,5 @@ label.cb .note{display:block}
 }
 
 /* settings: security */
-.stack{display:flex;flex-direction:column;gap:14px;max-width:820px}
-ol.codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;margin:10px 0;padding:12px 16px 12px 36px;background:var(--gray);border-radius:12px;font-variant-numeric:tabular-nums}
-ol.codes code{font-size:15px;letter-spacing:.04em}
+.sec{display:flex;flex-direction:column;gap:14px;max-width:820px}
+dialog .qr-box{width:fit-content;margin:10px auto}

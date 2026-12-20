@@ -79,6 +79,35 @@ passkey signs you in on its own, without the password or a code.
 - The authenticator app's secret is kept in Siftar's database as it is, as
   apps need it to make codes. Keep the `data` folder private.
 
+## Your account (Settings > Security)
+
+After first-run setup, **Settings > Security** changes how you sign in:
+
+- **Password**: type the current one and the new one twice (at least 12
+  characters). Every other browser is signed out, and this one gets a new
+  session.
+- **Two-factor sign-in**: turn it on by scanning a QR code with an
+  authenticator app (or typing its key) and entering one code. You get 10
+  recovery codes, shown once: save them somewhere safe. Each works once in
+  place of a code if you lose your phone. **New recovery codes** replaces
+  them; **Turn off** needs your password and a code (or a recovery code).
+- **Passkeys**: add one (your device asks for your fingerprint, face or PIN),
+  rename it, or remove it. Passkeys need the page on https, or opened at
+  localhost on the server. Removing every passkey is fine: the password still
+  works.
+- **Where you're signed in**: how many other browsers are signed in and when
+  one was last used (no addresses or browser names are kept), and **Sign out
+  other browsers**.
+
+Every change asks for your password again. Wrong passwords and wrong codes
+count towards the same lockout as signing in (10 in 15 minutes). Each change
+is written to the audit log as a fixed action code, never with what was typed
+or a passkey's name.
+
+Locked out? On the server, `siftar auth reset` clears the account (password,
+two-factor, passkeys and sessions) and brings back first-run setup. Rules,
+jobs and history are kept.
+
 ## Safety
 
 - Everything is served by Siftar itself; no fonts, scripts or images come
