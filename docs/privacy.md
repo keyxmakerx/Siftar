@@ -16,7 +16,8 @@ page, never a name or id of what is waiting.
 There is one exception, off until you turn it on: an AI app you connect in
 Settings > AI access can read tag names, counts per tag and album names, as
 far as you allow. What it reads goes to the company that runs the app. See
-[ai.md](ai.md).
+[ai.md](ai.md). The names of tags and albums you made yourself are a permission
+of their own, denied until you change it. An app never learns which items a tag is on.
 
 ## Previews
 
@@ -97,7 +98,12 @@ Their messages go to `/dev/null`; only exit codes are logged.
 Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
 name, path, caption or description. With AI access on, it also keeps the
 names you gave your connections (their keys only as a hash), the tags you hid,
-the reasons AI apps gave for their requests, and a list of their last calls. Immich responses are parsed into models
+the changes AI apps asked for with their reasons, and a list of their last calls.
+If you let an app use your own tags and albums, the database holds the names of
+those for an hour at most, and they are deleted at once when no app may see them
+any more. A change that uses such a name keeps it, and so does the ledger entry
+of a renamed album, so that you can see and undo it. None of these names are ever
+logged. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 

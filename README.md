@@ -19,7 +19,7 @@ look through the library to organise it.
   before the source is touched.
 - **Undoes** any job, in whole or by batch, from its ledger.
 - **Connects** an AI app over MCP if you want: off by default, with a
-  permission for each thing it may see, and tags you can hide from it.
+  permission for each thing it may see or change, and tags you can hide from it.
 
 It is not a gallery or viewer, and it never edits your originals or touches
 Immich's database directly. It uses the public Immich API only.

@@ -232,6 +232,10 @@ def _run_claimed(
                 from .check.job import run_check_job
 
                 run_check_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.AI_CHANGE:
+                from .ai.changes import run_change_job
+
+                run_change_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 
@@ -526,11 +530,14 @@ def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
 def tend_ai(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
-    """AI access: count items per tag when an AI app that may see it asked."""
+    """AI access: count items per tag, and read the operator's own tag and
+    album names, when an AI app that may see them asked."""
+    from .ai import own
     from .ai.counts import tend
     from .server_settings import effective
 
     try:
+        own.tend(conn, effective(cfg, conn), client_factory)
         tend(conn, effective(cfg, conn), client_factory)
     except (SiftarError, RailTripped, KeyError, ValueError, OSError, sqlite3.Error) as exc:
         safelog.emit(AI_FAILED, **safelog.exc_fields(exc))

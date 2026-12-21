@@ -286,4 +286,9 @@ dialog .qr-box{width:fit-content;margin:10px auto}
 .wait.airq .t{flex:1 1 260px}
 .wait.airq .acts{display:flex;gap:8px;flex-wrap:wrap}
 .wait.airq q{overflow-wrap:anywhere}
+.setall{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.picklist{max-height:45vh;overflow:auto;margin:10px 0}
+.picklist label{display:flex;gap:10px;align-items:center;padding:7px 2px;overflow-wrap:anywhere}
+td.tick{width:1%}
+#ai-tag{border:1px solid var(--line);resize:vertical}
 @media (max-width:720px){.perm{grid-template-columns:minmax(0,1fr)}}

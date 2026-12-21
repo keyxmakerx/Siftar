@@ -215,7 +215,7 @@ class Judge:
     def siftar_was_here(self, asset_id: str, tags: TagWriter) -> bool:
         """A held picture that still carries something of Siftar's (a run was
         cut off between holding it and tidying it)."""
-        return bool(tags.written(asset_id)) or any(self._block(asset_id, k) for k in Kind)
+        return tags.touched(asset_id) or any(self._block(asset_id, k) for k in Kind)
 
     def _block(self, asset_id: str, kind: Kind) -> bool:
         st = dstate.get(self.conn, self.instance, asset_id, kind)
@@ -460,9 +460,10 @@ def run_judge_job(
         return ids, ("b:" if phase == "a" else None)
 
     def tidy(asset_id: str, batch: int) -> None:
-        """Take Siftar's own tags and blocks off a held picture."""
-        if tags.written(asset_id):
-            tags.apply(asset_id, [], batch)
+        """Take Siftar's own tags and blocks off a held picture, and what AI
+        apps put on it."""
+        if tags.touched(asset_id):
+            tags.apply(asset_id, [], batch, safety_skip=True)
         for kind in Kind:
             if j._block(asset_id, kind):
                 w = DescribeWriter(

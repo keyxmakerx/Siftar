@@ -402,7 +402,9 @@ def test_an_answer_never_says_something_is_hidden(env):
 
 def test_names_that_suggest_a_minor_are_dropped_always(env):
     env.tag(env.ids[0], "Siftar/Scene/Child")
-    assert not any("Child" in t for t in names.tags(env.conn, env.cfg, "main"))
+    env.tag(env.ids[0], "Siftar/Scene/15 years old")
+    got = names.tags(env.conn, env.cfg, "main")
+    assert not any("Child" in t or "15" in t for t in got)
 
 
 def test_albums_that_give_a_hidden_tag_away_are_left_out(env):

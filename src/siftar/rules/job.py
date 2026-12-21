@@ -16,7 +16,9 @@ what Siftar did before:
   delete). Only with ``rules.allow_trash`` on, a typed confirmation, and at
   most ``rails.destructive_cap`` items per run. Favourites are never trashed.
   Siftar trashes an item once: if you take it back out, it stays out. Undo
-  takes it out of the trash again.
+  takes it out of the trash again. A rule must match on the models' tags and
+  also with the changes AI apps made to them, so those can only keep an item
+  out of the trash.
 
 * **Stacks.** Items a stack rule matches, taken within ``stack_within_s``
   of each other, become one Immich stack, the favourite (or else the first
@@ -36,6 +38,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from ..ai import marks
 from ..config import Config
 from ..db import tx, utcnow
 from ..failures import ErrorCode, SiftarError
@@ -265,8 +268,12 @@ def run_rules_job(
     rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
 
-    def siftar_tags(asset_id: str) -> set[str]:
+    def siftar_tags(asset_id: str, *, with_ai: bool = False) -> set[str]:
+        """The tags rules see. ``with_ai``: with what AI apps put on or took off."""
         ids = current_targets(conn, instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE)
+        if with_ai:
+            on, off = marks.of(conn, instance, asset_id)
+            ids = (ids | on) - off
         out = set()
         for t in ids:
             p = names.get(t)
@@ -298,7 +305,11 @@ def run_rules_job(
         return (
             trashing
             and wants_trash(
-                rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+                rules,
+                siftar_tags(asset_id),
+                asset_type,
+                shares_of(asset_id, asset_type),
+                with_ai=siftar_tags(asset_id, with_ai=True),
             )
             and not trashed_before(asset_id)
         )

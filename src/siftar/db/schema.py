@@ -684,4 +684,44 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (tag_a, tag_b)
     ) WITHOUT ROWID
     """,
+    # 22: changes AI apps ask for (see ai/changes.py). "body" is the checked
+    # change as JSON, with tag and album names: shown to the signed-in page
+    # only, never logged or audited. "items" is how many the practice run would
+    # change. ai_change_items: exactly those, so a real run can't reach further.
+    """
+    CREATE TABLE ai_changes (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        permission  TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        reason      TEXT NOT NULL DEFAULT '',       -- written by the AI app
+        state       TEXT NOT NULL,
+        items       INTEGER,
+        shared      INTEGER,                        -- who else sees the album (Sharing)
+        dry_job     INTEGER REFERENCES jobs(id),
+        live_job    INTEGER REFERENCES jobs(id),
+        save_id     INTEGER,                        -- merges: the saved mapping change
+        at          TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        decided_at  TEXT
+    );
+    CREATE INDEX ai_changes_conn ON ai_changes(conn_id, state);
+    CREATE TABLE ai_change_items (
+        change_id   INTEGER NOT NULL REFERENCES ai_changes(id),
+        asset_id    TEXT NOT NULL,
+        PRIMARY KEY (change_id, asset_id)
+    ) WITHOUT ROWID
+    """,
+    # 23: the operator's own tag and album names, for AI apps they opened them
+    # to (see ai/own.py). Kept for an hour at most, never logged or audited.
+    """
+    CREATE TABLE ai_own (
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        kind        TEXT NOT NULL,                  -- tag, album, none (there are none)
+        object_id   TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, kind, object_id)
+    ) WITHOUT ROWID
+    """,
 ]

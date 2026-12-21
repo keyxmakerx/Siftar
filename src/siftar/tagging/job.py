@@ -573,7 +573,7 @@ def run_tag_job(
                 "tags_moved_by_merge",
                 sum(1 for t in old if t not in p.tags and planner.now_called([t]) <= p.tags),
             )
-        writer.apply(asset_id, p.tags, batch)
+        writer.apply(asset_id, p.tags, batch, safety_skip=p.safety_skip)
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
 

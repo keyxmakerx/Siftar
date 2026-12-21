@@ -68,10 +68,26 @@ first). The accuracy check and second opinions each need a small change to
   Qwen4 or instead of it.
 - **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
   It is off until you turn it on. Each app gets its own key and permissions
-  (allowed, ask me or denied), which you can change at any time. For now an
-  app can see tag names, how many items each tag has, and album names; it
-  can't change anything. Tags can be hidden from every AI app. See
-  [docs/ai.md](docs/ai.md). Database version 20.
+  (allowed, ask me or denied), which you can change at any time. It can see
+  tag names, how many items each tag has, and album names. Tags can be hidden
+  from every AI app. See [docs/ai.md](docs/ai.md). Database version 20.
+- AI apps can ask to change things: put Siftar's tags on items or take them
+  off, merge and rename tags, and make, rename and fill Siftar's albums. Siftar
+  counts what would change first, and you approve it unless you allowed that
+  kind of change. History can undo it. What an app changes never makes a rule
+  send anything to the trash. Database version 22.
+  A change that puts items in an album other people can see (shared, or with
+  a public link) always waits for you and says so. The Immich API key
+  permissions it needs are listed in
+  [docs/install.md](docs/install.md#which-permissions-each-feature-needs);
+  renaming an album needs `album.update`.
+- Settings > AI access works on many things at once: set all of an app's
+  permissions, answer all waiting requests or changes, and hide or stop hiding
+  many tags. [docs/ai.md](docs/ai.md) has examples of what to ask for, and how
+  to get real folders from albums.
+- You can let an AI app use the tags and albums you made yourself in Immich. It
+  is a permission of its own that starts as Denied, and every such change waits
+  for your approval. Database version 23.
 
 ### Changed
 

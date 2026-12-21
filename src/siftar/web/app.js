@@ -129,6 +129,7 @@
     caption: "Describe pictures",
     speech: "Write down speech in videos",
     learn: "Learn your own tag",
+    ai_change: "Change an AI app asked for",
     judge: "Second opinion on tags",
     check: "Get pictures for the accuracy check",
     tag_map: "Count items for the tag map",
@@ -182,6 +183,10 @@
     assets_left_to_you: "Pictures left to you",
     assets_changed_while_reading: "Descriptions changed while reading, skipped",
     tags_kept_off_for_safety: "Tags kept off by the child-safety filter",
+    own_kept_off_for_safety: "An AI app's use of your tags and albums, kept off by the child-safety filter",
+    own_tags_gone: "Your own tags that no longer exist, not put back",
+    own_albums_gone: "Places in your own albums that no longer exist, not put back",
+    albums_kept_out_for_safety: "Kept out of albums by the child-safety filter",
     length_short: "Short texts",
     length_medium: "Medium texts",
     length_long: "Long texts",
@@ -241,6 +246,11 @@
     tags_created: "Tags created",
     tags_kept: "Tags kept",
     tags_already_present: "Tags already there",
+    tags_left_off_by_ai: "Tags kept off, as an AI app was allowed to",
+    left_out_changed_since: "Left out: changed since the practice run",
+    album_items_yours: "Left in the album: you put them there",
+    album_gone: "Album not found",
+    album_name_taken: "Album name already used",
     tags_blocked_safety: "Tags blocked by safety filter",
     tags_dropped_by_limit: "Tags over the per-group limit",
     tags_gone_already: "Tags already gone",
@@ -340,13 +350,22 @@
     "tag.add": "tags added",
     "tag.remove": "tags removed",
     "tag.create": "tags created",
+    "ai.tag_add": "tags added for an AI app",
+    "ai.tag_remove": "tags removed for an AI app",
     "album.add": "added to albums",
     "album.remove": "removed from albums",
     "album.create": "albums created",
     "album.rename": "albums renamed",
     "album.adopt": "albums handed to Siftar",
-    "album.merge_in": "moved into merged albums",
-    "album.merge_out": "moved out of merged albums",
+    "album.merge_in": "moved into albums",
+    "album.merge_out": "moved out of albums",
+    "ai.album_add": "put in albums for an AI app",
+    "ai.album_remove": "taken out of albums for an AI app",
+    "ai.own_tag_add": "of your own tags added for an AI app",
+    "ai.own_tag_remove": "of your own tags removed for an AI app",
+    "ai.own_album_add": "put in your own albums for an AI app",
+    "ai.own_album_remove": "taken out of your own albums for an AI app",
+    "ai.own_album_rename": "of your own albums renamed for an AI app",
     "asset.update": "details changed",
     "asset.upload": "copies made",
     "asset.trash": "moved to the trash",
@@ -362,6 +381,8 @@
   const ERRORS = {
     // AI access
     ai_name: "Give the connection a name.",
+    ai_not_allowed: "This app may no longer do that. Change its permission first.",
+    name_not_available: "One of these names can't be used any more.",
     ai_tag: "Type the tag you want to hide.",
     ai_too_many: "That's as many as Siftar keeps. Remove one first.",
     unauthorised: "That key didn't work.",
@@ -1640,7 +1661,7 @@
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
-  const looksOnly = (j) => j.kind !== "undo" && !WRITABLE.has(j.kind);
+  const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
 
   // Nothing for a finished dry run to write.
   function nothingToWrite(j) {
@@ -1756,6 +1777,7 @@
     if (j.state !== "done") return null;
     if (looksOnly(j)) return h("p.note", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write.");
     if (j.mode !== "dry_run") return null;
+    if (j.kind === "ai_change") return h("p.note", "You answer it in ", h("a", { href: "#/settings/ai" }, "Settings > AI access"), ".");
     if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
     if (j.kind === "undo" && j.undone) return h("p.note", "Undone for real as ", h("a", { href: `#/plan/${j.undone}` }, `job #${j.undone}`), ".");
     if (j.written_as) return null;
@@ -2398,6 +2420,7 @@
 
   function writeSentence(j) {
     const c = j.counts || {};
+    if (j.kind === "ai_change") return "This practice run worked out what a change an AI app asked for would do. Nothing was written. You answer it in Settings > AI access.";
     if (j.kind === "judge") {
       const held = c.pictures_held ? ` It would stop ${num(c.pictures_held)} of them because it saw, or couldn't rule out, someone under 18.` : "";
       return `This dry run asked about ${num((c.pictures_judged || 0) + (c.pictures_held || 0))} pictures as a sample.${held} If you write this, Siftar asks about every picture on ${j.instance} that a child-safety model has cleared, and keeps the answers for its own use. Tags change only with your next Tag photos run. A picture it stops loses its Siftar tags and text at once, and stays stopped.`;

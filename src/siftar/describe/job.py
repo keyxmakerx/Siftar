@@ -194,9 +194,10 @@ def run_describe_job(
             return
         with tx(conn):
             safety.hold(conn, instance, asset_id, p.kind.value)
-        # Siftar's own block of this kind comes off, and so do its tags.
+        # Siftar's own block of this kind comes off, and so do its tags
+        # and what AI apps put on it.
         writer.apply(asset_id, before, "", batch)
-        tags.apply(asset_id, [], batch)
+        tags.apply(asset_id, [], batch, safety_skip=True)
 
     session = p if hasattr(p, "begin") else None
 
