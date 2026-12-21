@@ -188,6 +188,19 @@ class _AlbumOwner(_Lenient):
     albumUsers: list[_AlbumUser] = []  # noqa: N815
 
 
+class _AlbumSharing(_AlbumOwner):
+    shared: bool | None = None
+    hasSharedLink: bool | None = None  # noqa: N815
+
+
+class Sharing(enum.IntFlag):
+    """Who else can see an album. What can't be read counts as both."""
+
+    NOBODY = 0
+    PEOPLE = 1
+    LINK = 2
+
+
 class _DupGroup(_Lenient):
     duplicateId: str  # noqa: N815
     assets: list[_AlbumId]  # only the ids are read
@@ -541,6 +554,29 @@ class ImmichClient:
         if owner is None:
             raise ServiceFault(ErrorCode.BAD_RESPONSE)
         return owner
+
+    def album_sharing(self, album_id: str) -> Sharing:
+        """Whether other people can see an album, or anyone with a link.
+        Nothing but that is kept: not who, and not the link."""
+        both = Sharing.PEOPLE | Sharing.LINK
+        try:
+            raw = self._request(
+                "GET",
+                f"/albums/{_uuid(album_id)}",
+                asset_scoped=True,
+                params={"withoutAssets": "true"},
+            )
+            a = self._parse(_AlbumSharing, raw, asset_scoped=True)
+        except AssetFault:
+            return both
+        if a.shared is None or a.hasSharedLink is None:
+            return both
+        # "shared" is true for a link as well. Since v3 the owner is one of the users.
+        others = len(a.albumUsers) > (0 if a.ownerId else 1)
+        out = Sharing.LINK if a.hasSharedLink else Sharing.NOBODY
+        if others or (a.shared and not a.hasSharedLink):
+            out |= Sharing.PEOPLE
+        return out
 
     def album_members(self, album_id: str, *, page_size: int = 250) -> list[str]:
         """Ids of the items in one album."""

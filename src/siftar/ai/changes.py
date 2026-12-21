@@ -17,6 +17,11 @@ goes the same way:
    check, and not carrying a hidden tag. It can't reach an item the practice
    run didn't count.
 
+Putting items in an album that other people can see shows them those pictures.
+So that always waits for a yes, whatever the permission says, and the run
+stops if the album is shared more widely than when it was counted. An album
+whose sharing can't be read counts as shared.
+
 Items are left out, and only counted, if they carry a hidden tag or the
 child-safety check hasn't cleared them. Writes go through the ledger with
 their own actions (see ``marks``), within the write limits, and History can
@@ -43,7 +48,7 @@ from ..check import gate
 from ..config import Config
 from ..db import tx, utcnow
 from ..failures import ErrorCode, SiftarError
-from ..immich.client import ImmichClient
+from ..immich.client import ImmichClient, Sharing
 from ..instances import verify
 from ..inventory import seen_since
 from ..jobs import (
@@ -384,6 +389,8 @@ def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
             "reason": r["reason"],
             "state": s.value,
             "items": r["items"],
+            "shared_people": bool((r["shared"] or 0) & Sharing.PEOPLE),
+            "shared_link": bool((r["shared"] or 0) & Sharing.LINK),
             "large": s is State.WAITING and _large(conn, cfg, r["instance"], r["items"] or 0),
             "job": r["live_job"] or r["dry_job"],
             "at": r["at"],
@@ -590,9 +597,23 @@ def run_change_job(
             _set(conn, cid, state=State.STOPPED.value)
             raise RailTripped(PauseReason.OPERATOR)
 
+    def sharing() -> int:
+        """Who else sees the album this puts items in."""
+        if body["op"] != "album_items" or body["do"] != "add":
+            return 0
+        aid = _album_id(conn, instance, body)
+        return 0 if aid is None else int(client.album_sharing(aid))
+
     def before_batch() -> None:
         verify(conn, instance, client)
         still_allowed()
+        known = row(conn, cid)["shared"]
+        now = sharing()
+        if not live:
+            _set(conn, cid, shared=now | (known or 0))
+        elif now & ~(known or 0):  # shared with more than the yes covered
+            _set(conn, cid, state=State.STOPPED.value, shared=now)
+            raise RailTripped(PauseReason.OPERATOR)
         items.refresh()
 
     runner = JobRunner(
@@ -661,6 +682,10 @@ def run_change_job(
     return job_id, _closed(conn, job_id, result)
 
 
+def _album_id(conn: sqlite3.Connection, instance: str, body: Mapping[str, Any]) -> str | None:
+    return album_steps.cached(conn, instance).get(body["album"])
+
+
 def _closed(conn: sqlite3.Connection, job_id: int, result: JobResult) -> JobResult:
     """A run whose change is over can't be continued: end the job as well."""
     if result.reason is not PauseReason.OPERATOR or result.state is not JobState.PAUSED:
@@ -695,7 +720,7 @@ def _finish(conn: sqlite3.Connection, cfg: Config, cid: int, live: bool, changed
     r = row(conn, cid)
     large = _large(conn, cfg, r["instance"], changed)
     alone = read(r["permissions"])[Permission(r["permission"])] is Setting.ALLOWED
-    if alone and not large and _allowed(conn, r):
+    if alone and not large and not r["shared"] and _allowed(conn, r):
         _write(conn, r)
     else:
         _set(conn, cid, state=State.WAITING.value)
@@ -779,7 +804,7 @@ class _Run:
         return True
 
     def _place(self, asset_id: str, batch: int) -> bool:
-        aid = album_steps.cached(self.conn, self.instance).get(self.body["album"])
+        aid = _album_id(self.conn, self.instance, self.body)
         if aid is None:
             self.count("album_gone")
             return False

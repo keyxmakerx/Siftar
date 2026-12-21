@@ -56,7 +56,8 @@ Every change is worked out first, and nothing is written until it is counted.
 3. With **Ask me**, the change waits in Settings > AI access. You see what it
    does and to how many items, and press **Approve** or **Deny**. With
    **Allowed**, it goes on by itself, unless it changes more than a quarter of
-   your library (`rails.large_change_ratio`): then it asks you anyway.
+   your library (`rails.large_change_ratio`), or puts items in an album that
+   other people can see: then it asks you anyway.
 4. Siftar makes the change, within its usual write limits. **Undo** in History
    puts it back.
 
@@ -65,6 +66,12 @@ practice run didn't count, and it lapses if Siftar can't start within a day.
 Turning AI access off, disconnecting the app or setting the permission to
 Denied stops a change that is under way. So does hiding a tag that the change
 names, and you can't approve one that names a hidden tag.
+
+**Shared albums.** If you share an album with other people, or it has a public
+link, everyone who can open it sees what is put in it. So a change that adds
+items to such an album always waits for you, and the list says who can see it.
+If you share the album after you approved, Siftar stops the change. If Immich
+doesn't say whether an album is shared, Siftar treats it as shared.
 
 What a change never does:
 

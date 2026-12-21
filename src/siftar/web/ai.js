@@ -141,6 +141,7 @@
     counting: ["Being counted"], waiting: ["Waits for you", "warn"], writing: ["Being made", "warn"], done: ["Done", "ok"], nothing: ["Nothing to change"],
     denied: ["Denied"], stopped: ["Stopped", "err"], expired: ["Waited too long"], undone: ["Undone"],
   };
+  const sharedWith = (c) => (c.shared_people ? (c.shared_link ? "This album is shared with other people and has a public link: they will see these items." : "This album is shared with other people: they will see these items.") : c.shared_link ? "This album has a public link: anyone with it will see these items." : null);
   const byItem = (b) => ["tags", "album_items"].includes(b.op);
 
   function changesCard(v) {
@@ -157,9 +158,10 @@
     const every = (b, yes) => act(b, slot, async () => {
       const large = wait.filter((c) => c.large).length;
       const merges = wait.filter((c) => c.body.op === "merge").length;
-      if (yes && (large || merges)) {
-        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : ""].filter(Boolean).join(" and ");
-        if (!(await confirmDialog({ title: `Approve all ${num(wait.length)}?`, body: `This includes ${what}. Each one is in the list.`, ok: "Approve all" }))) return;
+      const shared = wait.filter(sharedWith).length;
+      if (yes && (large || merges || shared)) {
+        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : "", shared ? `${num(shared)} that ${shared === 1 ? "puts" : "put"} items in an album other people can see` : ""].filter(Boolean);
+        if (!(await confirmDialog({ title: `Approve all ${num(wait.length)}?`, body: `This includes ${list(what, "and")}. Each one is in the list.`, ok: "Approve all" }))) return;
       }
       const r = await api("ai/changes", { ids: wait.map((c) => c.id), yes });
       paint(r, "changes", yes ? allLine(r, "approved", "Siftar makes the changes now. Merges queue a dry run for you to write, on Jobs.") : allLine(r, "denied"));
@@ -174,6 +176,7 @@
         return h("div.wait.airq", h("span.dot.warn"),
           h("div.t", h("b", `${sentence(c.body)}.`, c.large ? [" ", pill("Large change", "warn")] : null),
             h("span", `${c.connection} asks, ${when(c.at)}. ${byItem(c.body) ? `${num(c.items)} ${c.items === 1 ? "item changes" : "items change"} on ${c.instance}.` : c.body.op === "merge" ? "For all your servers." : `On ${c.instance}.`}`),
+            sharedWith(c) ? h("span.meta.warn", sharedWith(c)) : null,
             c.reason ? h("span.meta", "Reason, written by the AI: ", h("q", c.reason)) : null),
           h("div.acts", yes, no));
       }),

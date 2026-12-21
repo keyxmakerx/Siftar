@@ -780,3 +780,77 @@ def test_all_permissions_at_once_need_the_password_only_for_more(sky):
     sky.post(path, {"permissions": all_, "password": PW}, 200)
     r = sky.post(path, {"permissions": dict.fromkeys(all_, "denied")}, 200)
     assert set(r["connections"][0]["permissions"].values()) == {"denied"}
+
+
+# -- albums other people can see ----------------------------------------------------
+
+
+def _fill(e, title="Days"):
+    args = {"with": ["Scene/Sky"], "album": title, "do": "add"}
+    return e.call(e.key, "change_album_items", **args)
+
+
+@pytest.mark.parametrize(
+    ("how", "people", "link"),
+    [
+        ({}, False, False),
+        ({"people": True}, True, False),
+        ({"link": True}, False, True),
+        ({"people": True, "link": True}, True, True),
+        ({"says": {"shared": None}}, True, True),
+        ({"says": {"hasSharedLink": "?"}}, True, True),
+    ],
+)
+@pytest.mark.parametrize("version", [(2, 7, 5), (4, 0, 0)])
+def test_filling_a_shared_album_always_waits_and_says_so(sky, how, people, link, version):
+    sky.immich.version = version
+    aid, client = album(sky, "Days")
+    sky.immich.albums[aid].update(how)
+    _, sky.key = sky.connect(ALL_CHANGES)
+    _fill(sky)
+    work(sky)
+    c = last(sky)
+    assert (c["shared_people"], c["shared_link"]) == (people, link)
+    assert c["state"] == ("waiting" if people or link else "done")
+    assert bool(_members(client, aid)) is not (people or link)
+    if people or link:
+        yes(sky)
+        work(sky)
+        assert last(sky)["state"] == "done" and len(_members(client, aid)) == 3
+
+
+@pytest.mark.parametrize("batches", [0, 1])
+@pytest.mark.parametrize(("before", "after"), [({}, "people"), ({"people": True}, "link")])
+def test_an_album_shared_more_widely_after_the_yes_stops_it(
+    sky, monkeypatch, batches, before, after
+):
+    raw = sky.cfg.model_dump(mode="json")
+    raw["siftar"]["batch_size"] = 1
+    sky.cfg = type(sky.cfg).model_validate(raw)
+    aid, client = album(sky, "Days")
+    sky.immich.albums[aid].update(before)
+    _fill(sky)
+    work(sky)
+    yes(sky)
+    if not batches:
+        sky.immich.albums[aid][after] = True
+    else:
+        real = changes._Run.item
+
+        def item(self, asset_id, batch):
+            real(self, asset_id, batch)
+            sky.immich.albums[aid][after] = True
+
+        monkeypatch.setattr(changes._Run, "item", item)
+    work(sky)
+    assert len(_members(client, aid)) == batches and last(sky)["state"] == "stopped"
+
+
+def test_taking_items_out_of_a_shared_album_shows_nobody_anything(sky):
+    aid, client = _put_in(sky, "Days")
+    sky.immich.albums[aid]["people"] = True
+    _, sky.key = sky.connect(ALL_CHANGES)
+    args = {"with": ["Scene/Sky"], "album": "Days", "do": "remove"}
+    sky.call(sky.key, "change_album_items", **args)
+    work(sky)
+    assert last(sky)["state"] == "done" and _members(client, aid) == set()

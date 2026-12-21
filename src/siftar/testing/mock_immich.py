@@ -128,12 +128,14 @@ class MockImmich:
         # Immich's own duplicate groups (lists of asset ids), set by tests.
         self.duplicate_groups: list[list[str]] = []
 
-    def _owner(self, user_id: str) -> dict[str, Any]:
-        """How an album names its owner: v3 moved it into the album's users."""
-        if self.version[0] < 3:
-            return {"ownerId": user_id}
+    def _owner(self, user_id: str, people: bool = False) -> dict[str, Any]:
+        """How an album names its owner: v3 moved it into the album's users.
+        ``people``: it is shared with someone."""
         other = {"user": {"id": str(uuid.uuid4()), "name": CANARY}, "role": "editor"}
-        return {"albumUsers": [other, {"user": {"id": user_id, "name": CANARY}, "role": "owner"}]}
+        others = [other] if people else []
+        if self.version[0] < 3:
+            return {"ownerId": user_id, "albumUsers": others}
+        return {"albumUsers": [{"user": {"id": user_id, "name": CANARY}, "role": "owner"}, *others]}
 
     def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
         """An album the user made (tests), named with the canary."""
@@ -427,7 +429,10 @@ class MockImmich:
                 json={
                     "id": alb["id"],
                     "albumName": alb["albumName"],
-                    **self._owner(alb.get("ownerId", self.owner_id)),
+                    **self._owner(alb.get("ownerId", self.owner_id), alb.get("people", False)),
+                    "shared": bool(alb.get("people") or alb.get("link")),
+                    "hasSharedLink": bool(alb.get("link")),
+                    **alb.get("says", {}),
                     "assetCount": len(alb["assets"]),
                 },
             )

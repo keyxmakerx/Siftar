@@ -697,6 +697,7 @@ MIGRATIONS: list[str] = [
         reason      TEXT NOT NULL DEFAULT '',       -- written by the AI app
         state       TEXT NOT NULL,
         items       INTEGER,
+        shared      INTEGER,                        -- who else sees the album (Sharing)
         dry_job     INTEGER REFERENCES jobs(id),
         live_job    INTEGER REFERENCES jobs(id),
         save_id     INTEGER,                        -- merges: the saved mapping change
