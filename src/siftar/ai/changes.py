@@ -74,7 +74,7 @@ from ..rules.model import Rules, load_rules
 from ..tagging import layer as tag_layer
 from ..tagging import registry
 from ..tagging.job import model_versions
-from ..tagging.safety import indicates_minor
+from ..tagging.safety import text_flagged
 from ..tagging.vocab import load_mapping
 from . import marks, names, own, store
 from .counts import hidden_items
@@ -149,7 +149,7 @@ def _tag(raw: object, seen: Mapping[str, str], cfg: Config, h: Hidden, *, new: b
     if (
         not _TAG.fullmatch(text)
         or fold(text.split("/", 1)[0]) == fold(LEARNED_FAMILY)
-        or indicates_minor(text)
+        or text_flagged(text)
         or h.name(text)
         or h.name(f"{parent}/{text}")
     ):
@@ -188,7 +188,7 @@ def _new_album(raw: object, conn: sqlite3.Connection, cfg: Config, c: Connection
         title = title[len(prefix) :]
     if (
         not _TITLE.fullmatch(title)
-        or indicates_minor(title)
+        or text_flagged(title)
         or h.in_title(title)
         or album_steps.find(album_steps.cached(conn, c.instance), title) is not None
         or title.casefold() in _rule_titles(cfg)
@@ -294,7 +294,7 @@ def _names_ok(conn: sqlite3.Connection, cfg: Config, body: Mapping[str, Any]) ->
     titles = [body[k] for k in ("album", "to") if k in body]
     if "into" in body:
         tags.append(body["into"])
-    if any(h.name(t) or indicates_minor(t) for t in tags):
+    if any(h.name(t) or text_flagged(t) for t in tags):
         return False
     ok = names.album_filter(conn, cfg) if titles else None
     return ok is None or all(ok(t) for t in titles)
@@ -385,6 +385,12 @@ def state(conn: sqlite3.Connection, r: sqlite3.Row) -> State:
     job = {State.COUNTING: r["dry_job"], State.WRITING: r["live_job"]}.get(s)
     if job is not None and job_row(conn, job)["state"] == JobState.FAILED.value:
         return State.STOPPED
+    if s is State.DONE and r["save_id"] is not None:
+        save = conn.execute(
+            "SELECT undone_by FROM mapping_saves WHERE id = ?", (r["save_id"],)
+        ).fetchone()
+        if save is not None and save["undone_by"] is not None:
+            return State.UNDONE  # taken back on the Tag map
     return s
 
 
@@ -419,6 +425,7 @@ def _large(conn: sqlite3.Connection, cfg: Config, instance: str, changed: int) -
 
 def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
     """For the signed-in page: what each change would do, in full."""
+    open_saves = {s["id"] for s in tag_layer.saves(conn) if s["can_undo"]}
     return [
         {
             "id": r["id"],
@@ -435,7 +442,7 @@ def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
             "large": s is State.WAITING and _large(conn, cfg, r["instance"], r["items"] or 0),
             "job": r["live_job"] or r["dry_job"],
             "at": r["at"],
-            "can_undo": s is State.DONE and r["save_id"] is not None,
+            "can_undo": s is State.DONE and r["save_id"] in open_saves,
         }
         for r, s in recent(conn)
         if s is not State.WAITING or r["revoked_at"] is None

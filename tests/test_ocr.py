@@ -517,8 +517,12 @@ def test_text_too_long_to_write_is_still_checked(env, conn, clock, monkeypatch, 
     assert safety.held(conn, "main", aid) and immich.description(aid) == before
 
 
+@pytest.mark.parametrize("text", [["Hello kid"], ["I am 15", "years old"]])
 @pytest.mark.parametrize("model_too", [False, True])
-def test_a_safety_hit_takes_off_what_an_ai_app_put_on(env, conn, clock, model_too):
+def test_a_safety_hit_takes_off_what_an_ai_app_put_on(
+    env, conn, clock, monkeypatch, model_too, text
+):
+    monkeypatch.setitem(TEXTS, 5, text)
     from ai_helpers import ai_app_put
 
     from siftar.ai import marks

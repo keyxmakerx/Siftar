@@ -25,7 +25,7 @@ from ..db import kv_get, kv_set, tx, utcnow
 from ..immich.client import ImmichClient
 from ..instances import verify
 from ..safelog import Event, Ref
-from ..tagging.safety import indicates_minor
+from ..tagging.safety import text_flagged
 from . import names
 from .hidden import fold
 from .permissions import Permission, Setting, read
@@ -87,7 +87,7 @@ def stored(conn: sqlite3.Connection, cfg: Config, instance: str) -> Own | None:
     tags = {r["title"]: r["object_id"] for r in rows if r["kind"] == "tag"}
     albums = {r["title"]: r["object_id"] for r in rows if r["kind"] == "album"}
     return Own(
-        {t: i for t, i in sorted(tags.items()) if not h.name(t) and not indicates_minor(t)},
+        {t: i for t, i in sorted(tags.items()) if not h.name(t) and not text_flagged(t)},
         {t: i for t, i in sorted(albums.items()) if ok(t)},
     )
 

@@ -434,6 +434,37 @@ def test_merging_saves_the_merge_and_queues_a_dry_run_only(sky):
     assert layer.load(sky.conn).merges == {} and last(sky)["state"] == "undone"
 
 
+def test_a_merge_undone_on_the_tag_map_shows_as_undone(sky):
+    sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/Heaven")
+    yes(sky)
+    assert last(sky)["can_undo"]
+    save = layer.saves(sky.conn)[0]["id"]
+    layer.undo(sky.conn, save)
+    assert last(sky)["state"] == "undone" and not last(sky)["can_undo"]
+
+
+def test_a_merge_is_not_offered_for_undo_once_the_mapping_changed_again(sky):
+    sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/Heaven")
+    yes(sky)
+    base = layer.version(layer.load(sky.conn))
+    more = {"op": "merge", "tags": ["Scene/Sun"], "into": "Scene/Star"}
+    layer.save(sky.conn, sky.cfg, {"base": base, "changes": [more]})
+    assert last(sky)["state"] == "done" and not last(sky)["can_undo"]
+
+
+def test_an_app_cannot_make_a_name_with_an_age_under_18(sky):
+    no = sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/No Such/Tag")
+    refused = [
+        sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/15 years old"),
+        sky.call(sky.key, "edit_album", to="15 years old"),
+        sky.call(
+            sky.key, "change_item_tags", **{"with": ["Scene/Sky"]}, add=["Scene/15 years old"]
+        ),
+    ]
+    assert no["status"] == "waiting" and all(r["status"] == "refused" for r in refused)
+    assert last(sky)["body"]["into"].endswith("No Such/Tag")
+
+
 def test_a_name_hidden_after_asking_is_not_merged(sky):
     sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/Heaven")
     sky.post("/hidden", {"tag": "Scene/Heaven"}, 200)

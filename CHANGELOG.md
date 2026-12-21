@@ -74,7 +74,10 @@ first). The accuracy check and second opinions each need a small change to
   kind of change. History can undo it. What an app changes never makes a rule
   send anything to the trash. Database version 22.
   A change that puts items in an album other people can see (shared, or with
-  a public link) always waits for you and says so.
+  a public link) always waits for you and says so. The Immich API key
+  permissions it needs are listed in
+  [docs/install.md](docs/install.md#which-permissions-each-feature-needs);
+  renaming an album needs `album.update`.
 - Settings > AI access works on many things at once: set all of an app's
   permissions, answer all waiting requests or changes, and hide or stop hiding
   many tags. [docs/ai.md](docs/ai.md) has examples of what to ask for, and how

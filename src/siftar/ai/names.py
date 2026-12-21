@@ -5,7 +5,8 @@ merges, tags Siftar made on the server, and albums Siftar made. The operator's
 own Immich tags and albums are not in Siftar's database, so they can't appear.
 
 This is the one place names go through on their way out. Hidden tags are
-dropped first. Names that suggest a minor are dropped too, always.
+dropped first. Names that suggest a minor, or give an
+age under 18, are dropped too, always.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from collections.abc import Callable
 from ..config import Config
 from ..rules.model import load_rules
 from ..tagging import layer as tag_layer
-from ..tagging.safety import indicates_minor
+from ..tagging.safety import text_flagged
 from ..tagging.vocab import load_mapping
 from . import hidden
 from .hidden import Hidden
@@ -55,7 +56,7 @@ def tags(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:
             if mapping.family(r.tag.split("/", 1)[0]).enabled
         }
     h = filters(conn, cfg)
-    return sorted(t for t in found if not h.name(t) and not indicates_minor(t))
+    return sorted(t for t in found if not h.name(t) and not text_flagged(t))
 
 
 def album_filter(conn: sqlite3.Connection, cfg: Config) -> Callable[[str], bool]:
@@ -78,7 +79,7 @@ def album_filter(conn: sqlite3.Connection, cfg: Config) -> Callable[[str], bool]
             if any(h.name(t) for t in (*r.when.all, *r.when.any)):
                 for title in (r.then.album, rules.resolve(r.then.album)):
                     drop |= {title.casefold(), (rules.album_prefix + title).casefold()}
-    return lambda t: t.casefold() not in drop and not h.in_title(t) and not indicates_minor(t)
+    return lambda t: t.casefold() not in drop and not h.in_title(t) and not text_flagged(t)
 
 
 def albums(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:

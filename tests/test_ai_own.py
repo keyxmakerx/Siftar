@@ -98,10 +98,13 @@ def test_others_albums_siftars_and_doubles_are_left_out(mine):
 
 def test_hidden_and_minor_names_are_never_given(mine):
     mine.by_hand(mine.ids[3], "Family/Kids")
+    mine.by_hand(mine.ids[3], "Family/15 years old")
+    my_album(mine, "15 years old")
     my_album(mine, "Rome 2020")
     with tx(mine.conn):
         mine.conn.execute("DELETE FROM ai_own")
     assert TRIPS in names(mine)["tags"] and "Family/Kids" not in names(mine)["tags"]
+    assert not any("15" in n for n in names(mine)["tags"] + names(mine, "albums")["albums"])
     mine.post("/hidden", {"tag": TRIPS}, 200)
     assert TRIPS not in names(mine)["tags"]  # at once, from the kept names too
     assert "Rome 2020" not in names(mine, "albums")["albums"]

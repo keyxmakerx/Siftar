@@ -99,8 +99,9 @@ off stays off.
 **Merging or renaming a tag** works like the tag mapping's own merges
 ([tagging.md](tagging.md)). Once you approve, Siftar saves the merge and queues
 a tag dry run. Items change when you write that dry run. A tag that an AI app
-put on an item itself keeps its old name. **Undo** next to the merge takes it
-back, as long as nothing was saved to the mapping after it.
+put on an item itself keeps its old name. The merge shows on the
+[Tag map](tagging.md#the-tag-map) like your own. **Undo** next to it here takes
+it back, as long as nothing was saved to the mapping after it.
 
 An app can have five changes open at a time. If a name can't be used, the app
 gets the same answer whether it is hidden, unknown or not allowed.
@@ -269,6 +270,6 @@ Siftar's tags until the next check.
   for each connection.
 - A permission Siftar doesn't know, or can't read, counts as denied.
 - Every name goes through one filter that leaves out hidden tags. It also
-  leaves out every name that suggests a minor, which no setting changes.
+  leaves out every name that suggests a minor or gives an age under 18, which no setting changes.
 - **What AI apps did** on the same page lists the last calls. Logs hold codes
   and counts only, never a name or a reason.
