@@ -7,6 +7,25 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.6] - 2026-12-21
+
+A fix for beta 5's **Add** button for Hydra. No compose or database change.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.6/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.6` (CPU),
+`0.1.0-beta.6-vulkan`, `0.1.0-beta.6-rocm`, and the model converter
+`0.1.0-beta.6-converter`.
+
+### Fixed
+
+- Converting from the Models page finished the conversion and then reported
+  "The converter stopped with an error" and threw the result away. The
+  converter service read the conversion's answer as single-line JSON, but it
+  is printed indented over several lines. It now reads it as printed, and a
+  clean exit with the finished manifest counts as done (the fetcher still
+  checks every file when it stores them).
+
 ## [0.1.0-beta.5] - 2026-12-21
 
 The fifth public beta: add Hydra from the Models page, with no commands.
@@ -356,7 +375,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.5...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.6...HEAD
+[0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.3
