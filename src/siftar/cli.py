@@ -622,6 +622,55 @@ def cmd_captions(cfg: Config, args: argparse.Namespace) -> int:
     return _job_out(job_id, result)
 
 
+def cmd_judge(cfg: Config, args: argparse.Namespace) -> int:
+    from .api.judge_routes import refusal, view
+    from .describe.job import DryRunRequired as JudgeDryRunRequired
+    from .judge import state
+    from .judge.job import run_judge_job
+
+    conn = _open(cfg)
+    verb = args.judge_command
+    if verb in ("on", "off", "status", "nightly", "allday"):
+        action = None
+        if verb in ("on", "off"):
+            if verb == "on" and mstore.active_version(conn, args.model) is None:
+                _out({"error": "judge_model_missing"})
+                return 2
+            state.set_on(conn, args.model, verb == "on")
+            action = f"judge.{verb}"
+        elif verb in ("nightly", "allday"):
+            if args.state == "on" and not state.switched_on(conn):
+                _out({"error": "judge_off"})
+                return 2
+            key = state.NIGHTLY_KV if verb == "nightly" else state.ALLDAY_KV
+            state.set_flag(conn, key, args.state == "on")
+            action = f"judge.{verb}_{args.state}"
+        if action:
+            with tx(conn):
+                conn.execute(
+                    "INSERT INTO audit(at, actor, action) VALUES (?, 'cli', ?)", (utcnow(), action)
+                )
+        _out(view(conn, cfg))
+        return 0
+    inst = cfg.instance(args.instance)
+    with make_client(cfg, inst) as client:
+        if verb == "undo":
+            job_id, result = run_undo(conn, cfg, inst.name, client, args.job, live=args.live)
+            return _job_out(job_id, result)
+        no = refusal(conn, cfg, args.model)
+        if no is not None:
+            _out({"error": no[0]})
+            return 2
+        try:
+            job_id, result = run_judge_job(
+                conn, cfg, inst.name, client, args.model, live=verb == "apply", job_id=args.resume
+            )
+        except JudgeDryRunRequired:
+            _out({"error": "dry_run_required"})
+            return 2
+    return _job_out(job_id, result)
+
+
 def cmd_speech(cfg: Config, args: argparse.Namespace) -> int:
     from .describe import state as dstate
     from .describe.blocks import Kind
@@ -1008,6 +1057,33 @@ def build_parser() -> argparse.ArgumentParser:
     cu.add_argument("job", type=int)
     cu.add_argument("--instance", required=True)
     cu.add_argument("--live", action="store_true")
+    sjd = sub.add_parser("judge", help="second opinions on tags from a large picture model")
+    jsub = sjd.add_subparsers(dest="judge_command", required=True)
+    jsub.add_parser("status", help="which models are on, and how many pictures each has seen")
+    for name, text in (
+        ("on", "let a model's answers count (tag jobs then need a new dry run)"),
+        ("off", "stop a model's answers counting"),
+    ):
+        jx = jsub.add_parser(name, help=text)
+        jx.add_argument("--model", required=True)
+    for name, text in (
+        ("nightly", "start a run every night (needs a dry run)"),
+        ("allday", "run in the daytime too, giving way to other jobs"),
+    ):
+        jx = jsub.add_parser(name, help=text)
+        jx.add_argument("state", choices=["on", "off"])
+    for name, text in (
+        ("plan", "dry run: ask about a sample and keep only counts"),
+        ("apply", "ask about every cleared picture (needs a dry run)"),
+    ):
+        jx = jsub.add_parser(name, help=text)
+        jx.add_argument("--model", required=True)
+        jx.add_argument("--instance", required=True)
+        jx.add_argument("--resume", type=int, default=None, help="job id to resume")
+    jx = jsub.add_parser("undo", help="undo what a run changed (dry run unless --live)")
+    jx.add_argument("job", type=int)
+    jx.add_argument("--instance", required=True)
+    jx.add_argument("--live", action="store_true")
     sub.add_parser("captioner", help="the captioner service (runs the model with no network)")
     scv = sub.add_parser(
         "convert", help="convert a safetensors model to ONNX once (converter image, no network)"
@@ -1088,6 +1164,7 @@ _COMMANDS = {
     "autotag": cmd_autotag,
     "ocr": cmd_ocr,
     "captions": cmd_captions,
+    "judge": cmd_judge,
     "captioner": cmd_captioner,
     "speech": cmd_speech,
     "convert": cmd_convert,

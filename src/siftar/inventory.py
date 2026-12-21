@@ -14,7 +14,7 @@ from .config import Config
 from .db import tx, utcnow
 from .immich.client import AssetRef, ImmichClient
 from .instances import ensure_row, verify
-from .jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
+from .jobs import JobKind, JobMode, JobResult, JobRunner, JobState, RunnerLimits, create_job
 from .rails import KillSwitch
 
 
@@ -76,3 +76,15 @@ def run_inventory(
         **kwargs,
     )
     return job_id, runner.run(fetch, work)
+
+
+def seen_since(conn: sqlite3.Connection, instance: str) -> str:
+    """When the last finished library check began ("" if there was none). An
+    item whose ``seen_at`` is older has left the library, or is in Immich's
+    trash or Locked folder."""
+    row = conn.execute(
+        "SELECT created_at FROM jobs WHERE kind = ? AND instance = ? AND state = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (JobKind.INVENTORY.value, instance, JobState.DONE.value),
+    ).fetchone()
+    return str(row["created_at"]) if row else ""

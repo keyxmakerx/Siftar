@@ -27,11 +27,12 @@ from .immich.client import ImmichClient
 from .instances import make_client
 from .jobs import JobKind, JobMode, JobState, set_state
 from .keyring import Keyring
-from .rails import PauseReason
+from .rails import PauseReason, RailTripped
 from .safelog import Event, Level, Ref
 from .secrets import SecretMissing
 
 WORKER_CLAIMED = Event("worker.claimed")
+AI_FAILED = Event("ai.failed", Level.ERROR)
 WORKER_FAILED = Event("worker.failed", Level.ERROR)
 
 ClientFactory = Callable[[Config, str], ImmichClient]
@@ -145,6 +146,9 @@ def _run_claimed(
         if kind in DESCRIBE_KINDS and _describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
+        if kind is JobKind.JUDGE and _judge_stale(conn, cfg, row, str(params["model"]), live):
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+            return job_id
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(conn, cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
@@ -218,6 +222,10 @@ def _run_claimed(
                 from .learned.job import run_learn_job
 
                 run_learn_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.CHECK:
+                from .check.job import run_check_job
+
+                run_check_job(conn, cfg, instance, client, job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 
@@ -230,6 +238,20 @@ def _run_claimed(
                 from .captions.job import run_caption_job
 
                 run_caption_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
+            elif kind is JobKind.JUDGE:
+                from .judge.job import run_judge_job
+
+                run_judge_job(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    str(params["model"]),
+                    live=live,
+                    job_id=job_id,
+                    confirm=bool(params.get("confirm")),
+                    **kw,
+                )
             elif kind is JobKind.TRANSFER:
                 from .transfer import TransferSpec, run_transfer_job
 
@@ -287,6 +309,24 @@ def _describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, liv
     try:
         return version(conn, cfg) != row["rules_version"]
     except ModelError:
+        return True
+
+
+def _judge_stale(
+    conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, model: str, live: bool
+) -> bool:
+    """A second-opinion job waits if its model was switched off, or (live) the
+    model, the tags or the settings changed since its dry run."""
+    from .judge.job import version
+    from .judge.state import is_on
+
+    if not is_on(conn, model):
+        return True
+    if not live:
+        return False
+    try:
+        return version(conn, cfg, model) != row["rules_version"]
+    except SiftarError:
         return True
 
 
@@ -435,6 +475,17 @@ def tend_speech(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(CAPTIONS_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_judge(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Second opinions: go on with a run that gave way, or start one. Last, so
+    everything else that waits for an idle worker comes first."""
+    from .judge.nightly import JUDGE_FAILED, tend
+
+    try:
+        tend(conn, cfg)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(JUDGE_FAILED, **safelog.exc_fields(exc))
+
+
 def tend_learned(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
@@ -446,6 +497,30 @@ def tend_learned(
         run_checks(conn, effective(cfg, conn), client_factory)
     except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
         safelog.emit(LEARNED_CHECK_FAILED, **safelog.exc_fields(exc))
+
+
+def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Accuracy check: delete pictures nobody needs any more, close rounds
+    whose job ended badly."""
+    from .check.store import tidy
+
+    try:
+        tidy(conn, cfg, between_jobs=True)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
+
+
+def tend_ai(
+    conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
+) -> None:
+    """AI access: count items per tag when an AI app that may see it asked."""
+    from .ai.counts import tend
+    from .server_settings import effective
+
+    try:
+        tend(conn, effective(cfg, conn), client_factory)
+    except (SiftarError, RailTripped, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(AI_FAILED, **safelog.exc_fields(exc))
 
 
 def loop(
@@ -462,6 +537,8 @@ def loop(
             tend_disk(conn, cfg)
         tend_servers(conn, cfg, keyring, ping=due)
         tend_learned(conn, cfg)
+        tend_check(conn, cfg)
+        tend_ai(conn, cfg)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()
@@ -469,4 +546,5 @@ def loop(
             tend_autotag(conn, cfg)
             tend_captions(conn, cfg)
             tend_speech(conn, cfg)
+            tend_judge(conn, cfg)
             time.sleep(poll_s)

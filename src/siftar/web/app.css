@@ -247,3 +247,43 @@ label.cb .note{display:block}
 /* settings: security */
 .sec{display:flex;flex-direction:column;gap:14px;max-width:820px}
 dialog .qr-box{width:fit-content;margin:10px auto}
+
+/* accuracy check */
+.acc td.n,.acc th{white-space:nowrap}
+.rng{position:relative;height:8px;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,var(--gray));min-width:120px}
+.rng i{position:absolute;top:0;bottom:0;border-radius:99px;background:color-mix(in srgb,var(--pr) 50%,var(--gray))}
+.rng b{position:absolute;top:-3px;bottom:-3px;width:4px;margin-left:-2px;border-radius:2px;background:var(--pr)}
+.mark{display:flex;flex-direction:column;gap:14px}
+.mark .line{display:flex;gap:6px;align-items:baseline}
+.mark .line b{color:var(--ink);font-size:14px}
+.mark .line span{margin-left:10px}
+.mark-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:20px;align-items:start}
+.shot{position:relative;overflow:hidden;border-radius:20px;background:var(--gray);height:calc(100vh - 230px);min-height:260px;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center}
+.shot img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.shot img.blur{filter:blur(40px)}
+.shot .show{position:absolute;inset:0;width:100%;border:0;background:none;cursor:pointer;font:inherit}
+.ask{display:flex;flex-direction:column;gap:10px}
+.ask h2{margin:0;font-size:20px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.ask h2 em{font-style:normal;color:var(--pr)}
+.ask .ans{justify-content:space-between;min-height:48px;font-size:15px;padding:7px 18px}
+.ask kbd{font:inherit;font-size:12px;opacity:.75}
+.ask .why{display:flex;gap:8px}
+@media (max-width:720px){
+  .acc .w{display:none}
+  .mark-g{grid-template-columns:minmax(0,1fr);gap:12px}
+  .shot{height:46vh;min-height:220px;border-radius:16px}
+  .ask kbd,.ask .why{display:none}
+  .ask .ans{min-height:44px}
+}
+
+/* settings: AI access */
+.perms{display:flex;flex-direction:column}
+.perm{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:4px 14px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.perm:last-child{border-bottom:0}
+.perm label b{display:block;font-weight:600}
+.perm label .note{display:block}
+.wait.airq{flex-wrap:wrap}
+.wait.airq .t{flex:1 1 260px}
+.wait.airq .acts{display:flex;gap:8px;flex-wrap:wrap}
+.wait.airq q{overflow-wrap:anywhere}
+@media (max-width:720px){.perm{grid-template-columns:minmax(0,1fr)}}

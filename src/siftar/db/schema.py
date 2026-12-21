@@ -546,4 +546,104 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, from_tag, into_tag)
     )
     """,
+    # 19: the accuracy check (see check/): rounds of "does this tag fit this
+    # picture?" and the operator's answers. Answers are per-asset results and
+    # tags are the operator's vocabulary: both stay in this database, never in
+    # logs, reports, job params or audit rows. "safety" lists the models with
+    # child-safety labels that had cleared every picture of the round, "models"
+    # is the fingerprint of all model versions then. "info" holds counts and
+    # thresholds. "parts" on an item: the tags merged into the one asked about,
+    # itself included. "token" names the picture's file in the RAM disk.
+    """
+    CREATE TABLE check_rounds (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        kind        TEXT NOT NULL,                  -- quick or tag
+        tag         TEXT,                           -- tag rounds: relative to the parent tag
+        state       TEXT NOT NULL,                  -- sampling, fetching, ready, closed
+        code        TEXT,                           -- why it closed, when not finished
+        job_id      INTEGER REFERENCES jobs(id),
+        models      TEXT,
+        safety      TEXT,                           -- JSON {model: version}
+        info        TEXT NOT NULL DEFAULT '{}',     -- JSON
+        created_at  TEXT NOT NULL,
+        ready_at    TEXT,
+        closed_at   TEXT
+    );
+    CREATE TABLE check_items (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id    INTEGER NOT NULL REFERENCES check_rounds(id),
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        tag         TEXT NOT NULL,
+        parts       TEXT NOT NULL,                  -- JSON list of tags
+        ord         INTEGER NOT NULL,
+        weight      REAL NOT NULL DEFAULT 1,        -- 1 / chance of being drawn
+        by_model    TEXT NOT NULL,                  -- JSON: models (quick), scores (tag)
+        state       TEXT NOT NULL,                  -- wait, ready, done, dropped
+        token       TEXT,
+        answer      TEXT,                           -- yes, no, unsure
+        answered_at TEXT,
+        carried     INTEGER NOT NULL DEFAULT 0      -- 1: the answer is from an earlier round
+    );
+    CREATE INDEX check_items_round ON check_items(round_id, ord);
+    CREATE INDEX check_items_asset ON check_items(instance, asset_id)
+    """,
+    # 20: AI access (see ai/): apps that may use Siftar over MCP. A connection
+    # sees one server. Its key is a SHA-256 hash; "permissions" is JSON of
+    # allowed/ask/denied words, and anything missing or unknown is denied.
+    # Names of connections, hidden tags and the reason an AI app gives are
+    # shown to the signed-in page only, never logged or audited. ai_requests:
+    # what an app asked for and the answer. ai_log: which tool, how it ended
+    # and how many entries it returned, never which. ai_counts: items per tag
+    # as the worker last counted them, with the version of everything the count
+    # depends on. "matched" on a hidden tag: Immich tags it covers on the
+    # server last counted (NULL: not looked up yet).
+    """
+    CREATE TABLE ai_connections (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        key_hash    TEXT NOT NULL UNIQUE,
+        permissions TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        last_used   TEXT,
+        revoked_at  TEXT
+    );
+    CREATE TABLE ai_requests (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        kind        TEXT NOT NULL,                  -- use (once) or permission
+        permission  TEXT NOT NULL,
+        args        TEXT NOT NULL,                  -- JSON of the exact arguments
+        reason      TEXT NOT NULL DEFAULT '',       -- written by the AI app
+        state       TEXT NOT NULL,                  -- waiting, approved, denied
+        at          TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        decided_at  TEXT
+    );
+    CREATE INDEX ai_requests_conn ON ai_requests(conn_id, state);
+    CREATE TABLE ai_hidden (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tag         TEXT NOT NULL,
+        tag_key     TEXT NOT NULL UNIQUE,           -- the tag, folded for comparing
+        scope       TEXT NOT NULL,                  -- items (and the name) or name
+        matched     INTEGER,
+        at          TEXT NOT NULL
+    );
+    CREATE TABLE ai_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        at          TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        outcome     TEXT NOT NULL,
+        n           INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE ai_counts (
+        instance    TEXT PRIMARY KEY,
+        version     TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        body        TEXT NOT NULL                   -- JSON {tag: items}
+    )
+    """,
 ]

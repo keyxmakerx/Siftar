@@ -60,6 +60,19 @@ meet, because fewer models map to that tag or family than asked for
 (`agreement_settings_unreachable`). Those tags are never planned; nothing
 stops.
 
+A large picture model can be the second model for tags like these, see
+[Second opinions](judge.md). It counts towards `min_sources`, but a tag that
+only second opinions back is left out (`tags_only_second_opinion`) unless you
+allow it for that tag. Two optional tables belong to it:
+
+```toml
+[questions]                        # how to ask about a tag, in plain words
+"Scene/Beach" = "a sandy beach by the sea or a lake"
+
+[judge_alone]                      # tags it may add with no other model
+"Object/Red Kite" = true
+```
+
 ### How much of a video
 
 A video is scored from several frames (see
@@ -342,6 +355,32 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   batches into one row, with **Undo this day** (dry run first).
 - Polling is the only source. Siftar keeps the last check time, the cursor
   (an Immich time), counts and item ids; nothing else.
+
+## How good are the tags
+
+The **Accuracy** page measures it on your own pictures (videos aren't part of
+it yet). It writes nothing to Immich.
+
+- **Quick check**: 100 (picture, tag) pairs drawn at random from everything a
+  dry run would tag now, limits and agreement included. The share you mark
+  right is how often Siftar's tags are right. Per model, it counts every pair
+  the model backed.
+- **One tag**: for each model label that feeds the tag, 10 pictures from each
+  of four bands of scores above the cutoff and 10 from just under it (fewer
+  each when several labels feed it). Pictures are weighed by how likely they
+  were to be drawn, so the figure stands for all pictures with the tag. It is
+  shown at the cutoff in use now, so a cutoff changed later is judged from the
+  same answers.
+
+"Not sure" isn't counted. The range beside a figure is a 95% range: 82 right
+out of 100 means the true figure is most likely between 73 and 88. A half-done
+check gives a fair, wider range. An answer belongs to the picture and the tag,
+so it is used again in later checks, by other models too, and carried over
+when tags are merged.
+
+It is good at finding wrong tags. It says little about missing ones: scores
+under 0.05 are never kept, and only pictures just under the cutoff are asked
+about.
 
 ## Content that is never tagged
 

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from siftar.api.app import WEB_DIR
 
-JS = (WEB_DIR / "app.js").read_text()
+APP_JS = (WEB_DIR / "app.js").read_text()
+ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
+AI_JS = (WEB_DIR / "ai.js").read_text()
+JS = APP_JS + ACCURACY_JS + AI_JS
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text()
 
@@ -58,3 +62,22 @@ def test_every_rule_problem_has_plain_words():
     block = JS[JS.index("const PROBLEMS = {") : JS.index("const problemWords")]
     for code in CODES:
         assert f"\n    {code}: " in block, code
+
+
+def test_every_reason_an_accuracy_check_ends_has_plain_words():
+    from siftar.check import job, store
+
+    src = Path(job.__file__).read_text() + Path(store.__file__).read_text()
+    ended = ACCURACY_JS[ACCURACY_JS.index("const ENDED = {") :]
+    codes = set(re.findall(r'self\.code = "([a-z_]+)"', src)) | {"failed", "stopped"}
+    assert "no_safety_model" in codes
+    for code in codes:
+        assert f"\n    {code}: " in ended, code
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    for code in set(re.findall(r'CheckRefused\("([a-z_]+)"\)', src)):
+        assert f"\n    {code}: " in errors, code
+
+
+def test_only_the_marking_screen_shows_a_picture():
+    assert 'h("img"' not in APP_JS
+    assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS
