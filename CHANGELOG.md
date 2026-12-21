@@ -29,6 +29,16 @@ notes on the GitHub releases page.
 - Agreement: `min_sources` per family and a `[min_sources]` table per tag ask
   for that many different models to agree before a tag is added (default 1,
   as before). The dry run counts tags left out and settings no mapping can meet.
+- **Describe your own tags in words.** A learned tag can have a short
+  description; Siftar starts learning from the words (Immich's CLIP text
+  embedding) and then from your examples, so fewer examples go further.
+  The page shows how the words alone would have done. At least 20 examples
+  are still needed. Words that suggest a minor are refused. See
+  [docs/tagging.md](docs/tagging.md#describe-it-in-words).
+
+### Changed
+
+- The database moves to version 15 (two new columns for learned tags).
 
 ## [0.1.0-beta.3] - 2026-12-20
 

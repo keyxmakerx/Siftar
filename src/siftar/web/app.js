@@ -180,6 +180,7 @@
     assets_sorted: "Items sorted by style",
     examples_used: "Examples learned from",
     others_used: "Other items compared",
+    seeded_by_words: "Versions started from your words",
     examples_not_checked_yet: "Examples the library check hasn't seen yet",
     embeddings_fetched: "Items read by Immich's picture model",
     embeddings_reused: "Items already read before",
@@ -390,6 +391,8 @@
     name_safety: "Siftar never makes tags about children or young people, so it can't use that name.",
     source_invalid: "Type the tag or album name exactly as it appears in Immich.",
     source_safety: "Siftar never learns from tags or albums about children or young people.",
+    phrase_invalid: "Use up to 120 letters, numbers, spaces or simple punctuation.",
+    phrase_safety: "Siftar never makes tags about children or young people, so it can't use those words.",
     source_is_siftar: "That's one of Siftar's own tags. Pick a tag you made yourself.",
     no_such_version: "That version isn't there.",
     threshold_step: "Pick one of the steps on the slider.",
@@ -2706,6 +2709,7 @@
         h("option", { value: "tag" }, "One of my Immich tags"),
         h("option", { value: "album" }, "One of my Immich albums"));
       const source = h("input.in", { id: "lt-src", type: "text", maxlength: 200, autocomplete: "off", spellcheck: "false", "aria-describedby": "lt-src-note" });
+      const words = h("input.in", { id: "lt-words", type: "text", maxlength: data.phrase_max, autocomplete: "off", "aria-describedby": "lt-words-note" });
       const srcNote = h("p.note", { id: "lt-src-note" });
       const srcLabel = h("span", "Tag");
       const sayKind = () => {
@@ -2721,7 +2725,7 @@
       const close = (v) => { d.close(); d.remove(); resolve(v); };
       const go = btn("Check examples", { icon: "search" });
       go.addEventListener("click", () => act(go, slot, async () => {
-        const r = await api("learned", { instance: inst.value, name: name.value, kind: kind.value, source: source.value });
+        const r = await api("learned", { instance: inst.value, name: name.value, kind: kind.value, source: source.value, phrase: words.value.trim() || null });
         close(r.id);
       }));
       add(d, [
@@ -2733,6 +2737,8 @@
         h("label.f", { for: "lt-kind" }, "Examples", kind),
         h("label.f", { for: "lt-src" }, srcLabel, source),
         srcNote,
+        h("label.f", { for: "lt-words" }, "Describe it in words (optional)", words),
+        h("p.note", { id: "lt-words-note" }, `Like “a red kite flying over a beach”. The words only help Siftar’s first guess. It still needs at least ${data.min_examples} examples before you can switch the tag on.`),
         slot,
         h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
       ]);
@@ -2740,6 +2746,33 @@
       document.body.appendChild(d);
       d.showModal();
       name.focus();
+    });
+  }
+
+  function learnedWordsDialog(t, data) {
+    return new Promise((resolve) => {
+      const words = h("input.in", { id: "lw-words", type: "text", maxlength: data.phrase_max, autocomplete: "off", value: t.phrase || "", "aria-describedby": "lw-note" });
+      const slot = h("div");
+      const d = h("dialog", { "aria-labelledby": "lw-t" });
+      const close = (v) => { d.close(); d.remove(); resolve(v); };
+      const go = btn("Save words");
+      go.addEventListener("click", () => act(go, slot, async () => {
+        const r = await api(`learned/${t.id}/phrase`, { phrase: words.value.trim() || null });
+        close(r);
+      }));
+      add(d, [
+        h("h2", { id: "lw-t" }, `Words for ${t.name}`),
+        h("label.f", { for: "lw-words" }, "Describe it in words", words),
+        h("p.note", { id: "lw-note" }, t.versions.length
+          ? "Siftar learns again with the new words. That makes a new version: what is on now stays on until you switch the new one on and look at a dry run. Leave it empty to learn from examples only."
+          : "Siftar uses them the first time it learns. Leave it empty to learn from examples only."),
+        slot,
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
+      ]);
+      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+      document.body.appendChild(d);
+      d.showModal();
+      words.focus();
     });
   }
 
@@ -2756,13 +2789,16 @@
       // The others were a sample: scale its wrong picks to the whole library.
       const guess = oth ? Math.round((s.wrong / oth) * Math.max(others, oth)) : 0;
       const right = s.found ? s.found / (s.found + (s.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
+      const ws = v.curve.words ? v.curve.words[i] : null;
+      const wRight = ws && ws.found ? ws.found / (ws.found + (ws.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
       sum.replaceChildren(
         h("div.g4",
           stat("Found", s.found, `of ${num(ex)} held-back examples`),
           stat("Missed", s.missed, `${pctOf(s.missed, ex)} of them`),
           stat("Wrongly picked", s.wrong, `of ${num(oth)} other items tested`),
           h("div.card.stat", h("i", "When it says yes"), h("b", `${Math.round(100 * right)}%`), h("span.note", "it's right about this often, across your library"))),
-        h("p.note", `Tested on items it didn't learn from. At this strictness, about ${num(guess)} of your other ${num(others)} items may get the tag too.`));
+        h("p.note", `Tested on items it didn't learn from. At this strictness, about ${num(guess)} of your other ${num(others)} items may get the tag too.`),
+        ws ? h("p.note", `Your words alone, at the same strictness, would have found ${num(ws.found)} of ${num(ex)} and been right ${Math.round(100 * wRight)}% of the time. This version starts from them and learns from your examples.`) : null);
     };
     const range = h("input", {
       id: `lt-r-${t.id}`, type: "range", min: 0, max: steps.length - 1, step: 1, value: i,
@@ -2809,9 +2845,15 @@
     else state = pill("Not learned yet");
 
     const lines = [];
+    lines.push(t.phrase
+      ? h("p.say", `Words: “${t.phrase}”.`)
+      : h("p.note", `No words yet. Words only help Siftar’s first guess; it still needs at least ${data.min_examples} examples.`));
     if (t.check.state === "passed") lines.push(h("p.say", `Examples: ${src}, ${num(t.check.items)} photos.`));
     else if (t.check.state === "failed") lines.push(checkLine("err", `Examples: ${src}`, CHECK_WORDS[t.check.code] || "Siftar couldn't reach Immich to look. Check again in a moment."));
     else lines.push(h("p.say", `Examples: ${src}. Siftar is looking for them in Immich…`));
+    if (t.phrase && t.check.state === "failed" && t.check.code !== "ambiguous") {
+      lines.push(h("p.note", "To find examples, search Immich with these words (smart search), tag the photos that fit, then use that tag here."));
+    }
     if (data.servers[t.instance] && !data.servers[t.instance].safety_model) {
       lines.push(checkLine("warn", "Needs a model with the child-safety labels",
         "Siftar adds your own tags only to photos such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."));
@@ -2830,6 +2872,9 @@
     const learn = btn(latest ? "Learn again" : "Learn", { icon: "spark", disabled: running || !ml || t.check.state !== "passed" });
     learn.addEventListener("click", () => act(learn, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); }));
     acts.push(learn);
+    const wordsBtn = btn(t.phrase ? "Change words…" : "Add words…", { kind: "g", disabled: running });
+    wordsBtn.addEventListener("click", () => act(wordsBtn, slot, async () => { if (await learnedWordsDialog(t, data)) render(true); }));
+    acts.push(wordsBtn);
     if (t.check.state !== "passed" && !["pending", "running"].includes(t.check.state)) {
       const again = btn("Check again", { kind: "g", icon: "refresh" });
       again.addEventListener("click", () => act(again, slot, async () => { await api(`learned/${t.id}/check`, {}); render(true); }));
@@ -2881,12 +2926,13 @@
     if (shown && !running) {
       add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
       if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
+      if (shown.words_changed) add(wide, [checkLine("warn", "Your words changed since this version", "Learn again to use the new words. It makes a new version; this one stays as it is.")]);
       add(wide, learnedVersion(t, shown, slot));
       if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
     add(wide, [slot]);
     parts.push(wide);
-    return h("section.card.job", ...parts);
+    return h("section.card.job.lt", ...parts);
   }
 
   SCREENS.learned = async () => {

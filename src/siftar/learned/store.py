@@ -5,8 +5,13 @@ like their rules. They are returned to the signed-in page and used to make
 the tag path, and nothing else: logs, reports, audit rows and errors carry
 the learned tag's number and codes only.
 
-A name that suggests a minor is refused, for the tag and for the examples.
-That check is fixed in code with no setting, like the tag filter it reuses.
+The words that describe a tag (its phrase, optional) are the same kind of
+setting: they are sent only to the server's own Immich machine-learning
+service, to make a starting point for learning.
+
+A name or phrase that suggests a minor is refused, for the tag, its words and
+its examples. That check is fixed in code with no setting, like the tag
+filter it reuses.
 """
 
 from __future__ import annotations
@@ -29,12 +34,15 @@ from . import LEARNED_FAMILY, model_name
 
 MAX_PER_SERVER = 50
 SOURCE_MAX = 200
+PHRASE_MAX = 120
 
 
 class Refused(enum.StrEnum):
     NAME = "name_invalid"
     NAME_SAFETY = "name_safety"  # the name suggests a minor: never allowed
     NAME_TAKEN = "learned_name_taken"
+    PHRASE = "phrase_invalid"
+    PHRASE_SAFETY = "phrase_safety"  # the words suggest a minor: never allowed
     SOURCE = "source_invalid"
     SOURCE_SAFETY = "source_safety"
     SOURCE_SIFTAR = "source_is_siftar"  # Siftar's own tags can't be examples
@@ -104,6 +112,28 @@ def clean_name(raw: str) -> str:
     return name
 
 
+def clean_phrase(raw: str | None) -> str | None:
+    """The operator's words for a tag, tidied; None (or blank) means no words."""
+    if raw is None:
+        return None
+    phrase = " ".join(str(raw).split())
+    if not phrase:
+        return None
+    if len(phrase) > PHRASE_MAX or _CTRL.search(phrase):
+        raise LearnedRefused(Refused.PHRASE)
+    if indicates_minor(phrase):
+        raise LearnedRefused(Refused.PHRASE_SAFETY)
+    return phrase
+
+
+def phrase_mark(phrase: str | None) -> str | None:
+    """What a version keeps of the words that seeded it: a short hash, to tell
+    whether they have changed since. NULL when no words were used."""
+    if not phrase:
+        return None
+    return hashlib.sha256(phrase.encode()).hexdigest()[:16]
+
+
 def clean_source(kind: str, raw: str, parent: str) -> tuple[SourceKind, str]:
     try:
         k = SourceKind(kind)
@@ -131,11 +161,18 @@ def _busy(conn: sqlite3.Connection, learned_id: int) -> bool:
 
 
 def create(
-    conn: sqlite3.Connection, instance: str, name: str, kind: str, source: str, parent: str
+    conn: sqlite3.Connection,
+    instance: str,
+    name: str,
+    kind: str,
+    source: str,
+    parent: str,
+    phrase: str | None = None,
 ) -> int:
     """A new learned tag, off, with its example check waiting for the worker."""
     name = clean_name(name)
     k, src = clean_source(kind, source, parent)
+    words = clean_phrase(phrase)
     now = utcnow()
     with tx(conn):
         n = conn.execute(
@@ -150,9 +187,9 @@ def create(
         if taken:
             raise LearnedRefused(Refused.NAME_TAKEN)
         cur = conn.execute(
-            "INSERT INTO learned_tags(instance, name, source_kind, source_name, check_state,"
-            " created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
-            (instance, name, k.value, src, now, now),
+            "INSERT INTO learned_tags(instance, name, source_kind, source_name, phrase,"
+            " check_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+            (instance, name, k.value, src, words, now, now),
         )
         lid = int(cur.lastrowid or 0)
         _audit(conn, "learned.create")
@@ -175,6 +212,25 @@ def change_source(
             (k.value, src, utcnow(), learned_id),
         )
         _audit(conn, "learned.source")
+
+
+def set_phrase(conn: sqlite3.Connection, learned_id: int, phrase: str | None) -> bool:
+    """Change (or clear, with None) the words. What is on does not change: the
+    next learn uses them and makes a new version, which needs switching on and
+    a new dry run like any other. Returns True if the words changed."""
+    words = clean_phrase(phrase)
+    with tx(conn):
+        t = row(conn, learned_id)
+        if _busy(conn, learned_id):
+            raise LearnedRefused(Refused.BUSY)
+        if t["phrase"] == words:
+            return False
+        conn.execute(
+            "UPDATE learned_tags SET phrase = ?, updated_at = ? WHERE id = ?",
+            (words, utcnow(), learned_id),
+        )
+        _audit(conn, "learned.phrase")
+    return True
 
 
 def recheck(conn: sqlite3.Connection, learned_id: int) -> None:
@@ -261,8 +317,9 @@ def nudge(conn: sqlite3.Connection, learned_id: int, threshold: float, *, actor:
         v = next_version(conn, learned_id)
         conn.execute(
             "INSERT INTO learned_versions(learned_id, version, weights, job_id, clip, probe,"
-            " threshold, curve, examples, others, created_at)"
-            " SELECT learned_id, ?, weights, job_id, clip, probe, ?, curve, examples, others, ?"
+            " threshold, curve, examples, others, seeded, created_at)"
+            " SELECT learned_id, ?, weights, job_id, clip, probe, ?, curve, examples, others,"
+            " seeded, ?"
             " FROM learned_versions WHERE learned_id = ? AND version = ?",
             (v, threshold, utcnow(), learned_id, int(base_v)),
         )
@@ -402,9 +459,11 @@ def _audit(
 # -- what the page shows ------------------------------------------------------------
 
 
-def _version_view(r: sqlite3.Row) -> dict[str, Any]:
+def _version_view(r: sqlite3.Row, phrase: str | None) -> dict[str, Any]:
     curve = json.loads(r["curve"])
     return {
+        "seeded": r["seeded"] is not None,
+        "words_changed": r["seeded"] != phrase_mark(phrase),
         "version": int(r["version"]),
         "weights": int(r["weights"]),
         "threshold": float(r["threshold"]),
@@ -425,7 +484,7 @@ def listing(conn: sqlite3.Connection, instance: str | None = None) -> list[dict[
         args,
     ):
         versions = [
-            _version_view(v)
+            _version_view(v, t["phrase"])
             for v in conn.execute(
                 "SELECT * FROM learned_versions WHERE learned_id = ? ORDER BY version",
                 (t["id"],),
@@ -452,6 +511,7 @@ def listing(conn: sqlite3.Connection, instance: str | None = None) -> list[dict[
                 "id": int(t["id"]),
                 "instance": t["instance"],
                 "name": t["name"],
+                "phrase": t["phrase"],
                 "family": LEARNED_FAMILY,
                 "source": {"kind": t["source_kind"], "name": t["source_name"]},
                 "check": {
