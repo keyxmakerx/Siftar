@@ -234,6 +234,19 @@ class ModelStore:
             shutil.copyfile(src, dest)
         return m, self.promote(m)
 
+    def write_receipt(self, m: Manifest, *, files: int, nbytes: int) -> None:
+        """Tell the controller a model is in the store (counts only).
+
+        The fetcher role writes these; it has no database. The worker (or
+        ``siftar models sync``/``test``) re-verifies the files and records them.
+        """
+        self.receipts.mkdir(parents=True, exist_ok=True, mode=0o755)
+        receipt = {"name": m.name, "version": m.version, "files": files, "bytes": nbytes}
+        path = self.receipts / f"{m.key}.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(receipt, sort_keys=True))
+        os.replace(tmp, path)
+
     def model_path(self, m: Manifest) -> Path:
         return self.final_dir(m) / m.model_file().path
 

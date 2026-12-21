@@ -302,12 +302,20 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
             path = f.fetch_source(recipe)
         _out({"fetched": recipe.filename, "next": f"convert {args.recipe}"})
         return 0 if path is not None else 2
-    conn = _open(cfg)
     if sub == "import":
-        # No network: a converter output folder -> the store, then "verified".
-        m, res = store.import_converted(args.folder)
+        # Run in the fetcher role: it is the only one that may write the store.
+        # Never opens the database (the fetcher has none): it leaves a receipt,
+        # and the worker or "models test" re-verifies and records the model.
+        try:
+            m, res = store.import_converted(args.folder)
+        except mstore.ModelError as e:
+            _out({"error": "import_refused", "code": e.code.value})
+            return 2
+        except OSError:
+            _out({"error": "io", "hint": "run it in the fetcher: the store is read-only elsewhere"})
+            return 2
         if res.ok:
-            mstore.record(conn, m, mstore.ModelStatus.VERIFIED)
+            store.write_receipt(m, files=res.files, nbytes=res.bytes)
         _out(
             {
                 "imported": m.key,
@@ -317,6 +325,7 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
             }
         )
         return 0 if res.ok else 2
+    conn = _open(cfg)
     if sub == "sync":
         _out(mstore.sync_receipts(conn, store))
         return 0
@@ -337,6 +346,12 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         from .scoring.scorer import pick_backend
         from .scoring.selftest import run_self_test
 
+        # Record anything the fetcher stored since the worker last looked
+        # (a fresh import or download), so it can be tested straight away.
+        mstore.sync_receipts(conn, store)
+        if not store.manifest_path(name, version).is_file():
+            _out({"error": "not_in_store", "next": "siftar models import <folder> (fetcher)"})
+            return 2
         m = store.get_manifest(name, version)
         if m.task.value in ("caption", "speech"):
             from .models.switch import _test_caption
@@ -695,7 +710,7 @@ def cmd_convert(cfg: Config | None, args: argparse.Namespace) -> int:
         {
             "converted": f"{recipe.name}@{recipe.version}",
             **res,
-            "next": f"siftar models import <models>/converted/{out.name}",
+            "next": f"siftar models import /models/converted/{out.name} (in the fetcher)",
         }
     )
     return 0

@@ -9,6 +9,10 @@ notes on the GitHub releases page.
 
 ### Fixed
 
+- `models import` for a converted model (Hydra) failed in the worker, whose
+  model store is read-only. It now runs in the fetcher, which leaves a receipt
+  instead of opening the database, and `models test` records that receipt
+  first. Both say what went wrong as a code instead of a traceback.
 - **Add from catalogue** now shows a download as it happens. Before, once the
   downloader picked a model up, the Models page kept showing what it knew
   before the click (often "Download failed" from an earlier try, or the Add

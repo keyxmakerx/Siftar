@@ -185,8 +185,10 @@ docker compose run --rm fetcher models fetch-source hydra-3.5
 # 2. Converter (no network, read-only source): rebuild the network with
 #    Siftar's own code, export ONNX, compare the two, write labels + manifest.
 docker compose --profile convert run --rm converter convert hydra-3.5
-# 3. Import (no network): verify the files and store them.
-docker compose run --rm siftar models import /models/converted/hydra-3.5.0
+# 3. Import: verify the files and store them. This runs in the fetcher,
+#    the only service that may write the model store (it uses no network
+#    for this). Then test it in the worker's sandbox.
+docker compose run --rm fetcher models import /models/converted/hydra-3.5.0
 docker compose run --rm siftar models test hydra@3.5.0
 ```
 

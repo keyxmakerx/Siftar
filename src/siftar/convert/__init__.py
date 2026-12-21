@@ -11,7 +11,7 @@ in its own sandbox (docs/models.md):
    again, rebuilds the network with Siftar's own code (no code from the model's
    repository is run), exports ONNX, compares the two, and writes the labels
    and a locked manifest with ``[source] kind = "converted"``.
-3. ``siftar models import <folder>`` (no network): verifies and stores it.
+3. ``siftar models import <folder>`` (fetcher role, no network): verifies and stores it.
 
 Safetensors is plain tensors plus a JSON header; it cannot run code. Pickle-based
 formats (.bin, .pt, .ckpt...) are refused here as everywhere else.
