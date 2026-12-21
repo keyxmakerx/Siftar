@@ -155,6 +155,7 @@
     captioner_not_ready: "The captioner isn't running (start the captioner service)",
     judge_turn: "Letting other jobs go first. It goes on by itself",
     judge_holds: "The second opinion stopped far more pictures than expected",
+    caption_answers: "The describing model's answers can't be used",
     judge_answers: "The model's answers can't be used",
     whisper_missing: "This Siftar image has no speech tools (whisper-cli and ffmpeg)",
     autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
@@ -1663,6 +1664,7 @@
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
     if (j.reason === "rules_changed") return "The tag mapping, rules or models changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
     return null;
