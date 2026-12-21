@@ -1,0 +1,43 @@
+name = "wd-eva02-tagger"
+version = "3.0.0"
+task = "tag"
+format = "onnx"
+output = "multilabel"
+license = "apache-2.0"
+max_total_bytes = 21474836480
+min_ram_mb = 4096
+styles = ["drawing", "3d"]
+
+[source]
+kind = "hf"
+repo = "SmilingWolf/wd-eva02-large-tagger-v3"
+revision = "b25b82a03f7282e41aa2f257a52c7583b710bd1c"
+track = "main"
+
+[[files]]
+path = "model.onnx"
+role = "model"
+sha256 = "9e768793060c7939b277ccb382783e8670e8a042d29d77aa736be0c8cc898bfc"
+bytes = 1260435999
+
+[[files]]
+path = "selected_tags.csv"
+role = "labels"
+sha256 = "298633d94d0031d2081c0893f29c82eab7f0df00b08483ba8f29d1e979441217"
+bytes = 308468
+
+[input]
+size = 448
+layout = "nhwc"
+channels = "bgr"
+scale = 1.0
+mean = [0.0, 0.0, 0.0]
+std = [1.0, 1.0, 1.0]
+resize = "pad"
+pad = [255, 255, 255]
+activation = "none"
+
+[labels]
+name = "name"
+category = "category"
+category_names = { "0" = "general", "4" = "character", "9" = "rating" }

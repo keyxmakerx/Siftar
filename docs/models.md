@@ -19,6 +19,7 @@ Face and are checked against those fingerprints like any other model.
 |---|---|---|---|---|
 | `vit-photo-tagger` | Everyday things, animals and places in photos (1,000 ImageNet classes) | photo | Apache-2.0 | google/vit-base-patch16-224, ONNX export by Xenova |
 | `wd-vit-tagger` | Booru-style tags for drawings, illustrations and 3D renders (WD ViT v3) | drawing, 3d | Apache-2.0 | SmilingWolf/wd-vit-tagger-v3 |
+| `wd-eva02-tagger` | The same labels as `wd-vit-tagger`, larger and more accurate but slower, about 2 s a picture on 4 CPU cores (WD EVA02 Large v3) | drawing, 3d | Apache-2.0 | SmilingWolf/wd-eva02-large-tagger-v3 |
 | `paddle-ocr-en` | Reads printed text in pictures into the description, see [text.md](text.md) | text | Apache-2.0 | PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt/paddleocr-onnx |
 | `whisper-base` | Writes down what is said in videos (many languages), overnight, see [speech.md](speech.md) | videos | MIT | OpenAI Whisper base, ggml conversion by the whisper.cpp project |
 | `smolvlm2-2b` | Writes a short description of each picture, overnight in the captioner service, see [captions.md](captions.md) | all | Apache-2.0 | HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF (Q4_K_M + Q8_0 projector) by ggml-org |
@@ -98,6 +99,9 @@ A manifest can follow a branch of its Hugging Face repository:
 [source]
 repo = "example-org/example-tagger"
 revision = "<40-character commit id>"
+# kind = "converted"               # made by the converter; then also:
+# path = "models/x.safetensors"    # the source file it was made from
+# sha256 = "<the source file's SHA-256>"
 track = "main"                     # look for newer commits here
 ```
 
@@ -156,6 +160,74 @@ In the example compose file the web service mounts `./models/requests` so it
 can leave a "check now" note for the fetcher. Create that folder owned by
 the user Siftar runs as (1000 by default) before the first start.
 
+## Converted models (Hydra)
+
+Some taggers are published only as safetensors, a plain tensor format that
+can't run code but that Siftar's runtime can't load either. Siftar converts
+those to ONNX **once, on your machine**, in a separate converter image that
+has no network. Torch is only in that image, never in the runtime images.
+The repository ships a pinned recipe for each one (`src/siftar/convert/recipes/`).
+
+| Recipe | Model | Labels | Licence | Upstream |
+|---|---|---|---|---|
+| `hydra-3.5` | `hydra@3.5.0`: SigLIP2 so400m NaFlex tagger | about 8,900, read from the model file | Apache-2.0 | RedRocket/Hydra (commit cfa9b0a1, `models/hydra-3.5.safetensors`) |
+
+Three steps, each in its own sandbox:
+
+```sh
+mkdir -p models/converted
+# 1. Fetcher (network): download the pinned file, check size and SHA-256.
+docker compose run --rm fetcher models fetch-source hydra-3.5
+# 2. Converter (no network, read-only source): rebuild the network with
+#    Siftar's own code, export ONNX, compare the two, write labels + manifest.
+docker compose --profile convert run --rm converter convert hydra-3.5
+# 3. Import (no network): verify the files and store them.
+docker compose run --rm siftar models import /models/converted/hydra-3.5.0
+docker compose run --rm siftar models test hydra@3.5.0
+```
+
+Then switch it on from the Models page (dry run first) like any other model,
+and map the labels you want in your own mapping file.
+
+- **No code from the model's repository is run.** The converter rebuilds the
+  network from the published architecture. Before it writes anything, it
+  checks that the export gives the same scores as its torch network, and
+  then checks them against reference scores from the publisher's own code,
+  which are stored in the recipe by label number only. If either check
+  misses, nothing is written. For Hydra 3.5, the published code and
+  Siftar's network differ by at most 0.000002 in logit.
+- **Pictures go in as patches.** A NaFlex model keeps each picture's shape:
+  Siftar cuts it into 16 x 16 patches, at most 1,024 of them, resized in
+  linear light as the model was trained (`resize = "naflex"` in the
+  manifest reference below).
+- **Labels stay on your machine.** The labels file is written from the model
+  file into `models/converted`. It is never in the repository, the logs or
+  the web page. Hydra's labels include some on the minor-safety list, so
+  Hydra runs on every item, whatever styles are set.
+- **Converted manifests** have `[source] kind = "converted"`. `fetch`,
+  `lock` and update checks skip them: there's nothing to download, and a
+  new version needs a new recipe.
+- **Resources.** The conversion takes about 2 minutes and needs about 10 GB
+  of RAM while it runs. The result is about 2.1 GB on disk. Scoring needs
+  about 3 GB of RAM. In a 4-core cloud sandbox, Hydra took about 4.7 seconds
+  per picture on the CPU (median of 12 generated and public pictures, worst
+  8 seconds), roughly twice as long as `wd-eva02-tagger`. The GPU images
+  (`vulkan`, `rocm`) should help a lot on a supported GPU (not measured
+  here); see [hardware.md](hardware.md).
+
+The converter image is `ghcr.io/keyxmakerx/siftar:converter`. Its torch is
+the CPU build, pinned with hashes in `requirements/converter.lock`.
+
+### Immich smart search with SigLIP2
+
+Style sorting and learned tags use Immich's own CLIP model. If you have
+the memory for it, Immich's `ViT-SO400M-16-SigLIP2-384__webli` (Immich
+**Administration > Settings > Machine Learning > Smart Search**) tells
+styles apart better than the default. This is an Immich setting, not a
+Siftar one: Immich then embeds your library again once. Set `[routing]
+clip_model` to the same name. Siftar notices the change, sorts styles again,
+and drops its kept embeddings for learned tags, which you then train again.
+
 ## Manifest reference
 
 ```toml
@@ -170,6 +242,9 @@ styles = ["photo"]                 # optional: photo, drawing, 3d, text (see tag
 [source]
 repo = "example-org/example-tagger"
 revision = "<40-character commit id>"
+# kind = "converted"               # made by the converter; then also:
+# path = "models/x.safetensors"    # the source file it was made from
+# sha256 = "<the source file's SHA-256>"
 
 [[files]]
 path = "model.onnx"
@@ -192,6 +267,13 @@ std = [1.0, 1.0, 1.0]
 resize = "pad"                     # pad (keep shape, pad to square), squash or crop
 pad = [255, 255, 255]
 activation = "none"                # none, sigmoid or softmax
+# Patch-based (NaFlex) models instead: resize = "naflex" keeps the picture's
+# shape and gives the model [1, rows, cols, patch * patch * 3]; size, layout
+# and pad are then not used.
+# resize = "naflex"
+# patch = 16                       # patch side in pixels
+# max_patches = 1024               # the picture is scaled down to fit
+# linear_resize = true             # resize in linear light
 
 # How the labels file is read. A json labels file may also be a Hugging Face
 # config.json with an "id2label" table.

@@ -30,6 +30,7 @@ from .tagging.undo import run_undo
 from .tagging.vocab import load_mapping
 
 CLI_ERROR = Event("cli.error", Level.ERROR)
+CONVERT_STEP = Event("convert.step")
 
 
 def _out(obj: Any) -> None:
@@ -229,7 +230,12 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         return 0
     if sub == "fetch":
         # Network: run in the fetcher role. Never opens the database.
-        todo = [m for m in store.list_manifests() if args.key in (None, m.key)]
+        # Converted models are made locally (siftar models import), never downloaded.
+        todo = [
+            m
+            for m in store.list_manifests()
+            if args.key in (None, m.key) and not m.source.converted
+        ]
         results = {}
         with Fetcher(store) as f:
             for m in todo:
@@ -282,7 +288,35 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
             }
         )
         return 0 if not rep.failed else 2
+    if sub == "fetch-source":
+        # Network: run in the fetcher role. Downloads a converter recipe's one
+        # pinned safetensors file into <models>/sources; never opens the database.
+        from .convert import ConvertError, load_recipe
+
+        try:
+            recipe = load_recipe(args.recipe)
+        except ConvertError:
+            _out({"error": "unknown_recipe"})
+            return 2
+        with Fetcher(store) as f:
+            path = f.fetch_source(recipe)
+        _out({"fetched": recipe.filename, "next": f"convert {args.recipe}"})
+        return 0 if path is not None else 2
     conn = _open(cfg)
+    if sub == "import":
+        # No network: a converter output folder -> the store, then "verified".
+        m, res = store.import_converted(args.folder)
+        if res.ok:
+            mstore.record(conn, m, mstore.ModelStatus.VERIFIED)
+        _out(
+            {
+                "imported": m.key,
+                "ok": res.ok,
+                "problems": len(res.problems),
+                "next": f"siftar models test {m.key}" if res.ok else None,
+            }
+        )
+        return 0 if res.ok else 2
     if sub == "sync":
         _out(mstore.sync_receipts(conn, store))
         return 0
@@ -634,6 +668,38 @@ def cmd_captioner(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_convert(cfg: Config | None, args: argparse.Namespace) -> int:
+    """The converter image only: safetensors -> ONNX, no network, no database."""
+    from .convert import ConvertError, load_recipe
+    from .convert import hydra as hconv
+
+    try:
+        recipe = load_recipe(args.recipe)
+    except ConvertError:
+        _out({"error": "unknown_recipe"})
+        return 2
+    source = args.sources / recipe.filename
+    out = args.out / f"{recipe.name}-{recipe.version}"
+    if not source.is_file():
+        _out({"error": "source_missing", "next": f"siftar models fetch-source {args.recipe}"})
+        return 2
+    res = hconv.convert(
+        source,
+        out,
+        recipe,
+        reference=hconv.load_reference(recipe),
+        progress=lambda step: safelog.emit(CONVERT_STEP, step=step),
+    )
+    _out(
+        {
+            "converted": f"{recipe.name}@{recipe.version}",
+            **res,
+            "next": f"siftar models import <models>/converted/{out.name}",
+        }
+    )
+    return 0
+
+
 def cmd_api(cfg: Config, args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -775,6 +841,12 @@ def build_parser() -> argparse.ArgumentParser:
     mf = msub.add_parser("fetch", help="download and verify models (network)")
     mf.add_argument("key", nargs="?", default=None, help="name@version, or all")
     msub.add_parser("sync", help="record fetched models after re-verifying them")
+    mfs = msub.add_parser(
+        "fetch-source", help="download a converter recipe's pinned safetensors file (network)"
+    )
+    mfs.add_argument("recipe", help="a recipe name, e.g. hydra-3.5")
+    mi = msub.add_parser("import", help="store a converted model's folder (no network)")
+    mi.add_argument("folder", type=Path)
     mc = msub.add_parser("catalogue", help="ready-to-use models that ship with Siftar")
     mc.add_argument("action", nargs="?", choices=["list", "add"], default="list")
     mc.add_argument("name", nargs="?", default=None, help="the entry to add")
@@ -902,6 +974,12 @@ def build_parser() -> argparse.ArgumentParser:
     cu.add_argument("--instance", required=True)
     cu.add_argument("--live", action="store_true")
     sub.add_parser("captioner", help="the captioner service (runs the model with no network)")
+    scv = sub.add_parser(
+        "convert", help="convert a safetensors model to ONNX once (converter image, no network)"
+    )
+    scv.add_argument("recipe", help="a recipe name, e.g. hydra-3.5")
+    scv.add_argument("--sources", type=Path, default=Path("/models/sources"))
+    scv.add_argument("--out", type=Path, default=Path("/models/converted"))
     ssp = sub.add_parser("speech", help="write down speech in videos overnight (off by default)")
     spsub = ssp.add_subparsers(dest="speech_command", required=True)
     spsub.add_parser("status", help="switched on or not, and how many videos have Siftar text")
@@ -973,6 +1051,7 @@ _COMMANDS = {
     "captions": cmd_captions,
     "captioner": cmd_captioner,
     "speech": cmd_speech,
+    "convert": cmd_convert,
 }
 
 
@@ -980,6 +1059,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     safelog.configure(stream=sys.stderr)
     try:
+        if args.command == "convert":
+            # The converter image has no config, database or library: only its folders.
+            return cmd_convert(None, args)
         cfg = load(args.config)
         if args.command not in ("api", "worker", "migrate", "captioner"):
             # The API and the worker read the saved servers afresh for each job.

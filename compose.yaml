@@ -135,6 +135,29 @@ services:
       - captioner-run:/run/siftar-captioner
     restart: unless-stopped
 
+  # Converts a model published only as safetensors (Hydra) into ONNX, once
+  # (docs/models.md, "Converted models"). Not a service: run it by hand with
+  #   docker compose --profile convert run --rm converter convert hydra-3.5
+  # No network at all. It reads the downloaded source read-only and writes only
+  # to ./models/converted (create that folder first). Needs about 10 GB of RAM
+  # for a few minutes. Never part of the runtime images: it carries torch.
+  converter:
+    image: ghcr.io/keyxmakerx/siftar:converter
+    profiles: ["convert"]
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    cpus: 4
+    mem_limit: 12g
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    volumes:
+      - ./models/sources:/models/sources:ro
+      - ./models/converted:/models/converted
+
 volumes:
   captioner-run:
     driver: local

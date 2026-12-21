@@ -135,11 +135,41 @@ class _Strict(BaseModel):
 
 
 class Source(_Strict):
-    kind: str = Field("hf", pattern=r"^hf$")
+    """Where a model's files come from.
+
+    ``hf``: downloaded by the fetcher from this repository at this commit.
+    ``converted``: made on this machine by the converter (docs/models.md) from
+    one safetensors file of this repository at this commit, whose SHA-256 is
+    ``sha256``. Nothing is downloaded for it and it is never followed for
+    updates; ``siftar models import`` brings its files into the store.
+    """
+
+    kind: str = Field("hf", pattern=r"^(hf|converted)$")
     repo: HfRepo
     revision: Commit
     # Follow this branch for new versions (see models/update.py). None: pinned for good.
     track: Branch | None = None
+    path: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./-]{0,199}$")] | None
+    ) = None
+    sha256: Sha256 | None = None
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> Source:
+        if self.kind == "converted":
+            if self.track is not None:
+                raise ManifestError("a converted model is never followed for updates")
+            if self.path is None or self.sha256 is None or ".." in self.path.split("/"):
+                raise ManifestError("a converted model names its source file and its SHA-256")
+            if not self.path.endswith(".safetensors"):
+                raise ManifestError("models are converted from safetensors only")
+        elif self.path is not None or self.sha256 is not None:
+            raise ManifestError("path and sha256 are for converted models")
+        return self
+
+    @property
+    def converted(self) -> bool:
+        return self.kind == "converted"
 
 
 class ModelFile(_Strict):
@@ -172,6 +202,10 @@ class Resize(enum.StrEnum):
     PAD = "pad"  # keep the aspect ratio, pad to a square
     SQUASH = "squash"  # stretch to the square
     CROP = "crop"  # keep the aspect ratio, cut the centre square
+    # Patch-based (NaFlex) models: keep the aspect ratio, cut the picture into
+    # a grid of patch x patch squares with at most max_patches of them. The
+    # model gets a [1, rows, cols, patch * patch * 3] tensor (scoring/imaging.py).
+    NAFLEX = "naflex"
 
 
 class Activation(enum.StrEnum):
@@ -192,11 +226,23 @@ class InputSpec(_Strict):
     resize: Resize = Resize.PAD
     pad: tuple[int, int, int] = (255, 255, 255)
     activation: Activation = Activation.NONE
+    # NaFlex only (resize = "naflex"): the patch side in pixels and the most
+    # patches a picture may become. size and layout are not used then.
+    patch: int | None = Field(None, ge=8, le=32)
+    max_patches: int | None = Field(None, ge=64, le=4096)
+    # NaFlex only: resize in linear light (as models trained that way expect),
+    # rather than on the sRGB values. Off by default.
+    linear_resize: bool = False
 
     @model_validator(mode="after")
     def _std_nonzero(self) -> InputSpec:
         if any(v == 0 for v in self.std):
             raise ManifestError("std must not be zero")
+        if self.resize is Resize.NAFLEX:
+            if self.patch is None or self.max_patches is None:
+                raise ManifestError("naflex input needs patch and max_patches")
+        elif self.patch is not None or self.max_patches is not None or self.linear_resize:
+            raise ManifestError("patch, max_patches and linear_resize are for naflex input")
         return self
 
 
@@ -344,6 +390,10 @@ def dump_manifest(m: Manifest) -> str:
     ]
     if m.source.track is not None:
         out.append(f"track = {q(m.source.track)}")
+    if m.source.path is not None:
+        out.append(f"path = {q(m.source.path)}")
+    if m.source.sha256 is not None:
+        out.append(f"sha256 = {q(m.source.sha256)}")
     for f in m.files:
         out += ["", "[[files]]", f"path = {q(f.path)}", f"role = {q(f.role.value)}"]
         if f.sha256:
@@ -355,6 +405,8 @@ def dump_manifest(m: Manifest) -> str:
             continue
         out += ["", f"[{section}]"]
         for k, v in spec.model_dump().items():
+            if k == "linear_resize" and not v:
+                continue  # the default; older manifests stay byte for byte the same
             if v is not None and v != {}:
                 out.append(f"{k} = {q(v)}")
     return "\n".join(out) + "\n"
