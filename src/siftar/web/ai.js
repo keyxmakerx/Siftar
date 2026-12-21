@@ -209,7 +209,7 @@
       const permissions = Object.fromEntries(v.permissions.map((p) => [p, to]));
       const save = async (password) => paint(await api(`ai/connections/${c.id}/permissions`, { permissions, password }), key, checkLine("ok", "Saved.", "It works from the app's next question on."));
       if (v.permissions.every((p) => RANK[to] <= RANK[c.permissions[p]])) return save();
-      return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking. Large changes still ask you first.` : `${c.name}: every permission becomes "${label}".`, ok: "Save" }, save);
+      return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking. Large changes, and adding to an album other people can see, still ask you first.` : `${c.name}: every permission becomes "${label}".`, ok: "Save" }, save);
     });
     const off = btn("Disconnect", { kind: "x", onclick: () => act(off, slot, async () => {
       const yes = await confirmDialog({ title: `Disconnect ${c.name}?`, body: "Its key stops working at once. To use the app again, add a new connection.", ok: "Disconnect", danger: true });
