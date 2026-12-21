@@ -142,6 +142,16 @@ min_loudness = 200                      # quieter counts as silence (0..32767)
 timeout_s = 1800                        # for ffmpeg, and again for whisper-cli
 threads = 4
 
+[sound]
+# Hear sounds in videos with a sound model (docs/models.md, "Sounds"). Nothing
+# runs until you add one (the catalogue's yamnet-sounds) and use its labels in
+# your tag mapping. Videos only.
+max_seconds = 600                       # of each video's sound
+max_bytes = 2147483648                  # of video read from Immich, per video
+window_s = 10                           # the sound is scored in windows this long
+min_windows = 2                         # a sound must be in this many windows
+timeout_s = 600                         # for ffmpeg, per video
+
 [rules]
 file = "/etc/siftar/rules/rules.toml"   # your own rules (see rules.example.toml)
 allow_trash = false                     # let rules send items to Immich's trash

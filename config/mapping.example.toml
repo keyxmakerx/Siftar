@@ -189,3 +189,22 @@ tag = "Scene/Beach"
 model = "example-detector"
 label = "umbrella:large"
 tag = "Object/Umbrella"
+
+# -- Sounds in videos ----------------------------------------------------------------
+# yamnet-sounds: the catalogue's sound listener (docs/models.md, "Sounds"). Its
+# labels are AudioSet sound names from its own labels file. Videos only.
+[[labels]]
+model = "yamnet-sounds"
+label = "Music"
+tag = "Sound/Music"
+threshold = 0.5
+
+[[labels]]
+model = "yamnet-sounds"
+label = "Dog"
+tag = "Animal/Dog"
+
+[[labels]]
+model = "yamnet-sounds"
+label = "Rain"
+tag = "Scene/Rain"

@@ -161,6 +161,24 @@ def detector_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def sound_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """Models in the mapping that hear sound (manifest task "sound"). They score
+    videos only, so they never count towards the safety gate of a picture. A
+    model whose manifest can't be read is not one (it then counts for every
+    item, which errs towards holding back)."""
+    from ..models.manifest import Task
+
+    store = mstore.ModelStore(cfg.models.dir)
+    out: set[str] = set()
+    for name, ver in versions.items():
+        try:
+            if store.get_manifest(name, ver).task is Task.SOUND:
+                out.add(name)
+        except (KeyError, OSError, ValueError, TypeError, SiftarError):
+            continue
+    return frozenset(out)
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
     from ..scoring.labels import model_labels
@@ -215,6 +233,7 @@ class _Planner:
         self._cfg = cfg
         self._sets_read = False
         self.safety: frozenset[str] = frozenset()
+        self.sound: frozenset[str] = frozenset()
         if self.learned or self.detectors:
             self._read_sets()
         self.mapping = mapping
@@ -222,7 +241,15 @@ class _Planner:
     def _read_sets(self) -> None:
         if not self._sets_read:
             self.safety = safety_models(self._cfg, self.versions)
+            self.sound = sound_models(self._cfg, self.versions)
             self._sets_read = True
+
+    def _is_video(self, asset_id: str) -> bool:
+        row = self.conn.execute(
+            "SELECT type FROM assets WHERE instance = ? AND asset_id = ?",
+            (self.instance, asset_id),
+        ).fetchone()
+        return row is None or row["type"] != "image"  # unknown: the stricter case
 
     def plan(self, asset_id: str) -> Plan:
         if held(self.conn, self.instance, asset_id):
@@ -243,7 +270,11 @@ class _Planner:
             # learned or detector tag anywhere, as does one that hasn't scored
             # this item (a detector's own outputs are checked above). A
             # detector never counts as that model, even one with safety labels.
-            if not (self.safety - self.detectors - gated_det) or not self.safety <= own:
+            # A sound model never does either: it can't see a picture. It must
+            # have heard a video, and only counts for videos.
+            seeing = self.safety - self.detectors - gated_det - self.sound
+            need = self.safety if self._is_video(asset_id) else self.safety - self.sound
+            if not seeing or not need <= own:
                 n_learned = sum(1 for o in outs if is_learned(o.model))
                 n_detector = sum(1 for o in outs if o.model in gated_det)
                 outs = [o for o in outs if not is_learned(o.model) and o.model not in gated_det]

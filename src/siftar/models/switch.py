@@ -165,11 +165,16 @@ def compare(old: Any, new: Any, pictures: list[Any], threshold: float) -> dict[s
 
 def _default_factory(conn: sqlite3.Connection, cfg: Config, store: ModelStore) -> ScorerFactory:
     def make(m: Manifest) -> Any:
-        from ..scoring.scorer import Scorer, pick_backend
+        from ..scoring.job import make_scorer
+        from ..scoring.scorer import pick_backend
 
-        return Scorer(
-            store, m, backend=pick_backend(conn, cfg, m.name), threads=cfg.accel.cpu_threads
-        )
+        kw: dict[str, Any] = {
+            "backend": pick_backend(conn, cfg, m.name),
+            "threads": cfg.accel.cpu_threads,
+        }
+        if m.task is Task.SOUND:
+            kw.update(window_s=cfg.sound.window_s, min_windows=cfg.sound.min_windows)
+        return make_scorer(store, m, **kw)
 
     return make
 
@@ -233,11 +238,17 @@ def test_new_versions(
                 kv_set(conn, _kv_compared(name, version), json.dumps(active))
             counts["ready"] += 1
             continue
-        if pictures is None:
-            pictures = _pictures(cfg)
+        if m.task is Task.SOUND:
+            from ..scoring.sound import generated as sounds
+
+            inputs = (sounds(new.rate), _DEFAULT_THRESHOLD)
+        else:
+            if pictures is None:
+                pictures = _pictures(cfg)
+            inputs = pictures
         try:
             old = make(store.get_manifest(name, active))
-            cmp = compare(old, new, *pictures)
+            cmp = compare(old, new, *inputs)
         except (SiftarError, OSError, ValueError):
             cmp = {"compare_failed": 1}
         ok = (

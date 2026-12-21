@@ -376,6 +376,18 @@ class SpeechConfig(_Strict):
     _window = field_validator("window")(CaptionsConfig._window.__func__)  # type: ignore[attr-defined]
 
 
+class SoundConfig(_Strict):
+    """Hear sounds in videos with a sound model (manifest task "sound", see
+    scoring/sound.py). Nothing runs until a sound model is added and its labels
+    are named in the tag mapping."""
+
+    max_seconds: int = Field(600, ge=5, le=7200)  # of each video's sound
+    max_bytes: int = Field(2 * 1024**3, ge=1024)  # of video read from Immich
+    window_s: float = Field(10, ge=1, le=120)  # the sound is scored in windows this long
+    min_windows: int = Field(2, ge=1, le=64)  # windows that must have a sound for it to count
+    timeout_s: float = Field(600, gt=0, le=6 * 3600)  # for ffmpeg, per video
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -420,6 +432,7 @@ class Config(_Strict):
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
+    sound: SoundConfig = Field(default_factory=SoundConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
     notify: NotifyConfig = Field(default_factory=NotifyConfig)

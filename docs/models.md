@@ -23,6 +23,7 @@ Face and are checked against those fingerprints like any other model.
 | `paddle-ocr-en` | Reads printed text in pictures into the description, see [text.md](text.md) | text | Apache-2.0 | PaddleOCR PP-OCRv3 detector + PP-OCRv5 English recogniser, ONNX export by monkt/paddleocr-onnx |
 | `whisper-base` | Writes down what is said in videos (many languages), overnight, see [speech.md](speech.md) | videos | MIT | OpenAI Whisper base, ggml conversion by the whisper.cpp project |
 | `nudenet-320n` | Finds and counts body regions in pictures, for adult libraries, see [Detectors](#detectors). Its tags need a model with the child-safety labels switched on as well | photo, 3d | AGPL-3.0 (model card: Apache-2.0; the file's metadata: Ultralytics AGPL-3.0 for the YOLOv8 base) | NudeNet 320n, ONNX by deepghs/nudenet_onnx |
+| `yamnet-sounds` | Hears everyday sounds in videos (521 AudioSet sounds such as music, speech, dogs, rain), see [Sounds](#sounds). Videos only | videos | Apache-2.0 | Google YAMNet, ONNX export by zeropointnine/yamnet-onnx |
 | `smolvlm2-2b` | Writes a short description of each picture, overnight in the captioner service, see [captions.md](captions.md) | all | Apache-2.0 | HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF (Q4_K_M + Q8_0 projector) by ggml-org |
 
 On the web page, **Models > Add from catalogue** asks the fetcher to add and
@@ -285,6 +286,10 @@ category_names = { "0" = "general", "4" = "character" }
 # metadata_key = "names"           # ONNX only, no labels file: read the class
                                    # names from the model file's own metadata
 
+# Sound models (task = "sound", output = "multilabel") only, instead of [input].
+# [audio]
+# rate = 16000                     # samples a second the model hears (mono)
+
 # Detectors (task = "detect", output = "detections") only.
 [detect]
 decode = "yolov8"                  # rows of cx, cy, w, h then one score per class
@@ -322,6 +327,47 @@ the catalogue, or another model with those labels, and use it in your mapping.
 
 Only ready ONNX detectors are accepted. A model published only as a `.pt`
 (PyTorch pickle) file is refused, because loading one can run code.
+
+## Sounds
+
+A sound model (manifest `task = "sound"`) hears a video's sound instead of
+looking at its frames. Its labels are scored like any tagger's, stored with
+the other scores, and become tags only through your mapping, with the same
+dry run, safety rails and undo. It hears videos only; pictures are counted
+and left out. The catalogue's `yamnet-sounds` knows 521 everyday sounds from
+Google's AudioSet list; its labels file comes with the model.
+
+The playback video is streamed from Immich into ffmpeg's input, as for
+speech: nothing is written to disk, ffmpeg reads only from its pipe, runs in
+its own process group and is stopped after `[sound] timeout_s`. The first
+`max_seconds` of sound are heard. A video with no sound track counts as done
+with nothing heard; an error while downloading is retried later.
+
+The sound is cut into windows of `window_s` seconds (10 by default). A
+label's score in a window is the average over that window, and a sound
+counts for the video only if it is there in at least `min_windows` windows
+(2 by default), so one cough doesn't tag a whole video.
+
+**A video where something sounds like a child gets no tags, on purpose.**
+Sound labels on the minor-safety list (AudioSet has several, such as child
+speech and a baby crying) take the single highest score anywhere in the
+sound, and if that reaches the safety line, Siftar adds no tags from any
+model to that video and takes its own off again, like a picture hit. This is
+fixed and has no setting. Because of these labels, a sound model hears every
+video. It never counts as the model with the child-safety labels that
+detector and learned tags wait for: that has to be a picture model, and on a
+video the sound model has to have heard it as well.
+
+```toml
+[sound]
+max_seconds = 600   # of each video's sound
+window_s = 10
+min_windows = 2
+timeout_s = 600     # for ffmpeg, per video
+```
+
+On a 4-core CPU, `yamnet-sounds` hears ten minutes of sound in about half a
+second; reading the video takes longer than listening to it.
 
 ## Scoring
 

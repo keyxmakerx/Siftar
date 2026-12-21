@@ -54,3 +54,10 @@ title = "Body region detector"
 summary = "Finds and counts body regions in pictures, for adult libraries. Its tags need a model with the child-safety labels switched on as well."
 license = "AGPL-3.0"
 upstream = "NudeNet 320n (YOLOv8), ONNX by deepghs"
+
+[[models]]
+name = "yamnet-sounds"
+title = "Sound listener"
+summary = "Hears everyday sounds in videos (521 AudioSet sounds such as music, speech, dogs, rain). Videos only."
+license = "Apache-2.0"
+upstream = "Google YAMNet, ONNX export by zeropointnine"
