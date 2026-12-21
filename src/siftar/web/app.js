@@ -3099,7 +3099,17 @@
     refused: ["Download refused", "err"],
     failed: ["Download failed", "err"],
     disk_space: ["Not enough disk space", "warn"],
+    converting: ["Converting on your server", "p"],
+    no_converter: ["Converter not running", "warn"],
   };
+  // A converted model (Hydra) goes through more steps; some read differently.
+  const CONV_STATE = {
+    waiting: ["Waiting for the downloader", null],
+    downloading: ["Downloading the source file", "p"],
+    downloaded: ["Converted, testing next", "p"],
+    failed: ["Conversion didn't finish", "err"],
+  };
+  const CONV_OPEN = ["waiting", "downloading", "converting", "no_converter"];
   const mb = (b) => `${Math.max(1, Math.round(Number(b || 0) / 1e6)).toLocaleString()} MB`;
   // Why the fetcher couldn't finish a catalogue download (codes from catalogue.py).
   const CAT_WHY = {
@@ -3122,6 +3132,24 @@
     disk_full: "The models folder ran out of space during the download.",
   };
   const CAT_WHY_ELSE = "The fetcher's log has the reason, as a code.";
+  const gbytes = (b) => `${(Number(b || 0) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+  // Why a conversion didn't finish (codes from convert/service.py).
+  const CONV_WHY = {
+    not_set_up: "The downloader has no work folder for the converter. Update your compose file from Siftar's example (the converter service and the convert-work volume), then run docker compose up -d.",
+    work_not_writable: "The downloader can't write to the converter's work folder. Remove the convert-work volume (docker volume rm siftar_convert-work) and run docker compose up -d to make it again.",
+    source: "The model's file couldn't be downloaded from Hugging Face, or it didn't match its fingerprint, so Siftar threw it away. The downloader's log has the reason. Try again.",
+    source_missing: "The converter couldn't see the downloaded file. Check that the converter mounts the models folder (see Siftar's example compose file), then try again.",
+    memory_limit: "The converter's memory limit is too low. Set mem_limit to at least 10g for the converter in your compose file, run docker compose up -d, then try again.",
+    memory: "The server didn't have enough free memory to convert safely (it needs about 9 GB for a few minutes). Try again when it's less busy, for example when no scan is running.",
+    killed: "The conversion was stopped part-way, almost always because the server ran out of memory. Nothing was kept. Try again when the server is less busy.",
+    interrupted: "The converter restarted while it was converting, so nothing was kept. Try again.",
+    timeout: "The conversion took more than 3 hours, so Siftar stopped it. Nothing was kept.",
+    check: "A check during the conversion didn't pass (the file's fingerprint or format, or the converted model didn't give the same scores), so nothing was kept.",
+    crashed: "The converter stopped with an error. Its log has the reason, as a code. Try again.",
+    import: "The converted files didn't check out when Siftar stored them, so it threw them away. Try again.",
+    io: "The downloader couldn't write to the models folder. Check that it exists and that Siftar's user can write to it.",
+  };
+  const NO_CONVERTER = "The converter service isn't running, so the conversion is waiting. Start it once with docker compose up -d converter; it then waits, using little memory, until you press Add. If your compose file has no converter service, copy it and the convert-work volume from Siftar's example compose file.";
 
   const SAFETY_NEEDED = ["Needs a model with the child-safety labels",
     "Siftar adds this detector's tags only to items such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."];
@@ -3129,20 +3157,46 @@
   const SOUND_SAFETY = ["Videos where something sounds like a child get no tags",
     "On purpose: if this model hears anything that sounds like a child anywhere in a video, Siftar adds no tags from any model to that video and takes off its own. It hears videos only, and never counts as the picture model with the child-safety labels."];
 
+  // Worst case while converting: the source, the converted files and their stored copy.
+  const convDisk = (e) => Number(e.source_bytes || 0) + 2 * Number(e.bytes || 0) + 1e9;
+
+  // What "Add" will do for a converted model, before it does it.
+  function confirmConvert(e) {
+    return confirmDialog({
+      title: `Add ${e.title}?`,
+      body: [
+        `Siftar downloads the model's published file (${gbytes(e.source_bytes)}) from Hugging Face and checks it against its pinned fingerprint.`,
+        "Then the converter turns it into a model Siftar can run, with Siftar's own code and no network. No code from the model's publisher is run, and the result is checked against the original's scores before anything is kept.",
+        `It takes a few minutes and needs about ${gbytes(e.ram_bytes)} of free memory and ${gbytes(convDisk(e))} of free disk while it works; the download is removed afterwards. Siftar checks both first and stops with a reason if there isn't enough.`,
+        "Nothing is switched on: the new model is tested, and you switch it on yourself with the usual dry run. You can cancel until it's done.",
+      ],
+      ok: "Download and convert",
+    });
+  }
+
   function catalogueCard(entries, safetyModel) {
     const slot = h("div");
     const rows = entries.map((e) => {
       let right;
-      const known = Object.prototype.hasOwnProperty.call(CAT_STATE, e.state);
+      const states = e.converts ? { ...CAT_STATE, ...CONV_STATE } : CAT_STATE;
+      const known = Object.prototype.hasOwnProperty.call(states, e.state);
       if (e.state === "not_added" || e.state === "refused" || e.state === "failed" || e.state === "disk_space") {
         const b = btn(e.state === "not_added" ? "Add" : "Try again", { kind: "o", icon: "plus" });
         b.addEventListener("click", () => act(b, slot, async () => {
+          if (e.converts && !(await confirmConvert(e))) return;
           await api("models/catalogue", { name: e.name });
           render(true);
         }));
-        right = [known && CAT_STATE[e.state] ? pill(...CAT_STATE[e.state]) : null, b];
+        right = [known && states[e.state] ? pill(...states[e.state]) : null, b];
+      } else if (e.converts && CONV_OPEN.includes(e.state)) {
+        const c = btn("Cancel", { kind: "g" });
+        c.addEventListener("click", () => act(c, slot, async () => {
+          await api("models/catalogue/cancel", { name: e.name });
+          render(true);
+        }));
+        right = [pill(...states[e.state]), c];
       } else if (known) {
-        right = [pill(...CAT_STATE[e.state])];
+        right = [pill(...states[e.state])];
       } else {
         const [label, kind] = STATUS_PILL[e.state] || [words(e.state), null];
         right = [pill(label, kind)];
@@ -3151,11 +3205,17 @@
         h("div.t",
           h("b", e.title),
           h("span", e.summary),
-          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, ${e.hears ? "for the sound of videos" : "for " + styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
+          h("span.meta", e.converts
+            ? `${e.name} ${e.version}, ${e.license} licence, about ${gbytes(e.bytes)} once converted, for every picture (its labels include the child-safety list). Converted once on your server.`
+            : `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, ${e.hears ? "for the sound of videos" : "for " + styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
           e.state === "refused" || e.state === "failed"
-            ? h("span.why.err", CAT_WHY[e.why] || CAT_WHY_ELSE) : null,
+            ? h("span.why.err", (e.converts && CONV_WHY[e.why]) || CAT_WHY[e.why] || CAT_WHY_ELSE) : null,
           e.state === "disk_space"
-            ? h("span.why.warn", `Free up at least ${mb(e.bytes)} plus 1 GB in the models folder, then try again.`) : null,
+            ? h("span.why.warn", e.converts
+              ? `Converting needs about ${gbytes(convDisk(e))} free in the models folder while it works (the download, the converted files and their stored copy). Free up space, then try again.`
+              : `Free up at least ${mb(e.bytes)} plus 1 GB in the models folder, then try again.`) : null,
+          e.state === "no_converter" ? h("span.why.warn", NO_CONVERTER) : null,
+          e.state === "converting" ? h("span.why", "This takes a few minutes and about 9 GB of memory. You can leave this page; it carries on.") : null,
           e.needs_safety_model && !safetyModel ? checkLine("warn", ...SAFETY_NEEDED) : null,
           e.hears ? checkLine("warn", ...SOUND_SAFETY) : null),
         ...right.filter(Boolean));

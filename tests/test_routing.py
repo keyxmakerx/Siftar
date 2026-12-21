@@ -397,6 +397,7 @@ def test_add_from_catalogue_goes_through_the_fetcher(tmp_path, monkeypatch):
     assert store.manifest_path("wd-vit-tagger", "3.0.0").exists()
     states = {e["name"]: e["state"] for e in catalogue.overview(None, store.root)}
     assert states == {
+        "hydra": "not_added",  # a converted model (tests/test_convert_service.py)
         "nudenet-320n": "not_added",
         "paddle-ocr-en": "not_added",
         "smolvlm2-2b": "not_added",
@@ -451,7 +452,7 @@ def http(cfg, conn, tmp_path):
 def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
     c, root = http
     body = c.get("/api/models", headers=AUTH).json()
-    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 8
+    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 9
     assert set(body["catalogue"][0]) == {
         "name",
         "version",

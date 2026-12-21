@@ -37,6 +37,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin siftar
+# The work volume (compose.yaml) takes this folder's owner when Docker first
+# creates it, so the fetcher can leave hand-off files there.
+RUN install -d -o 1000 -g 1000 -m 0755 /work
 COPY --from=build /deps /opt/siftar/deps
 COPY --from=build /app /opt/siftar/app
 COPY --from=whisper /out/whisper-cli /opt/whisper/whisper-cli

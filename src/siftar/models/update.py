@@ -240,6 +240,20 @@ def watch(
         if catalogue.requested(root):
             with make_fetcher() as f:
                 catalogue.fetch_requested(f, catalogue.take_requests(f.store))
+        # Converted models (Hydra): hand over to the converter service, then
+        # import what it made. Cheap when there is nothing to do.
+        from ..convert import service as conv
+        from .store import ModelStore
+
+        with contextlib.suppress(OSError):
+            catalogue.note_conversions(
+                root,
+                conv.tend(
+                    ModelStore(root),
+                    make_fetcher,
+                    publish=lambda w: catalogue.note_conversions(root, w),
+                ),
+            )
         if asked or due:
             with contextlib.suppress(OSError):
                 request_path(root).unlink()

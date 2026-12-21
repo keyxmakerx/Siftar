@@ -13,7 +13,7 @@
 #
 # Only the "fetcher" service can reach the internet. It downloads pinned model
 # files from Hugging Face into ./models and has no database, no Immich key and
-# no library access. Every other service mounts ./models read-only, except
+# no library access. The "converter" has no network at all. Every other service mounts ./models read-only, except
 # that the web page may leave a "check now" note in ./models/requests.
 #
 # Your rules live in ./rules/rules.toml. The web page can write to that folder
@@ -106,6 +106,7 @@ services:
     volumes:
       - ./models:/models
       - ./config/siftar.toml:/etc/siftar/siftar.toml:ro
+      - convert-work:/work        # hand-offs with the converter (below)
     networks: [siftar_egress]
 
   # Describes pictures overnight (off by default; docs/captions.md). Start it
@@ -135,16 +136,17 @@ services:
       - captioner-run:/run/siftar-captioner
     restart: unless-stopped
 
-  # Converts a model published only as safetensors (Hydra) into ONNX, once
-  # (docs/models.md, "Converted models"). Not a service: run it by hand with
-  #   docker compose --profile convert run --rm converter convert hydra-3.5
-  # No network at all. It reads the downloaded source read-only and writes only
-  # to ./models/converted (create that folder first). Needs about 10 GB of RAM
-  # for a few minutes. Never part of the runtime images: it carries torch.
-  # Then store it with: docker compose run --rm fetcher models import /models/converted/hydra-3.5.0
+  # Converts a model published only as safetensors (Hydra) into ONNX, once,
+  # when you press Add on the Models page (docs/models.md, "Converted models").
+  # It waits idle (well under 100 MB) for a note from the fetcher, then runs
+  # one conversion in a child process: about 2 minutes and 9 GB of RAM. No
+  # network at all. It reads ./models read-only and writes only to its work
+  # volume, which the fetcher shares to hand over the download and take the
+  # result into the model store. It carries torch, so it is never part of
+  # the runtime images. Don't need converted models? Leave this service out.
   converter:
     image: ghcr.io/keyxmakerx/siftar:converter
-    profiles: ["convert"]
+    command: ["converter"]
     network_mode: none
     user: "1000:1000"
     read_only: true
@@ -152,14 +154,20 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 128
     cpus: 4
+    cpu_shares: 128
     mem_limit: 12g
     tmpfs:
       - /tmp:size=256m,mode=1777
     volumes:
-      - ./models/sources:/models/sources:ro
-      - ./models/converted:/models/converted
+      - ./models:/models:ro
+      - convert-work:/work
+    restart: unless-stopped
 
 volumes:
+  # The converter's work folder: the fetcher leaves the downloaded source's
+  # "go" note here and takes the converted files back. Emptied after each one.
+  convert-work:
+    driver: local
   captioner-run:
     driver: local
     driver_opts:

@@ -176,19 +176,50 @@ The repository ships a pinned recipe for each one (`src/siftar/convert/recipes/`
 |---|---|---|---|---|
 | `hydra-3.5` | `hydra@3.5.0`: SigLIP2 so400m NaFlex tagger | about 8,900, read from the model file | Apache-2.0 | RedRocket/Hydra (commit cfa9b0a1, `models/hydra-3.5.safetensors`) |
 
-Three steps, each in its own sandbox:
+### From the Models page
+
+Press **Add** next to the model under **Add from catalogue**. The page shows
+what will happen first; then three steps run, each in its own sandbox:
+
+1. **Fetcher** (network): checks there is room, downloads the pinned file and
+   checks its size and SHA-256.
+2. **Converter** (no network, models folder read-only): checks there is
+   enough free memory, rebuilds the network with Siftar's own code, exports
+   ONNX and compares the two. It runs as a small idle service that waits for
+   a note from the fetcher (the web page itself can never start containers:
+   that would need Docker's control socket, which is root on the server).
+   Each conversion runs in a child process, so torch is loaded only while it
+   works and an out-of-memory kill stops the conversion, not the service.
+3. **Fetcher** (no network for this): stores the converted files, checks
+   them again and removes the download and the work files. The worker then
+   tests the new model as it does any download.
+
+The page shows each step and, if one stops, why, as a sentence: not enough
+disk or free memory, the converter's memory limit is too low, the converter
+isn't running, the download or a check failed, or the converter restarted
+part-way. Nothing is retried on its own; press **Try again**. **Cancel** stops
+it at any step and removes what it had made. The model store is only touched
+in the last step, after every check has passed.
+
+The converter service and its `convert-work` volume are in the example
+`compose.yaml`. If you set Siftar up before 0.1.0-beta.5, copy both (and the
+volume line in the fetcher) into your compose file and run
+`docker compose up -d`.
+
+### By hand
+
+The same three steps from a shell:
 
 ```sh
-mkdir -p models/converted
 # 1. Fetcher (network): download the pinned file, check size and SHA-256.
 docker compose run --rm fetcher models fetch-source hydra-3.5
 # 2. Converter (no network, read-only source): rebuild the network with
 #    Siftar's own code, export ONNX, compare the two, write labels + manifest.
-docker compose --profile convert run --rm converter convert hydra-3.5
+docker compose run --rm converter convert hydra-3.5
 # 3. Import: verify the files and store them. This runs in the fetcher,
 #    the only service that may write the model store (it uses no network
 #    for this). Then test it in the worker's sandbox.
-docker compose run --rm fetcher models import /models/converted/hydra-3.5.0
+docker compose run --rm fetcher models import /work/out/hydra-3.5.0
 docker compose run --rm siftar models test hydra@3.5.0
 ```
 
@@ -207,7 +238,7 @@ and map the labels you want in your own mapping file.
   linear light as the model was trained (`resize = "naflex"` in the
   manifest reference below).
 - **Labels stay on your machine.** The labels file is written from the model
-  file into `models/converted`. It is never in the repository, the logs or
+  file into the converter's work volume and then the model store. It is never in the repository, the logs or
   the web page. Hydra's labels include some on the minor-safety list, so
   Hydra runs on every item, whatever styles are set.
 - **Converted manifests** have `[source] kind = "converted"`. `fetch`,

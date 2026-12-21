@@ -7,6 +7,28 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Add Hydra from the Models page.** Hydra is now in **Add from catalogue**.
+  Press Add, read what will happen, and Siftar downloads the pinned file,
+  converts it with no network, stores and tests it, without any commands.
+  The converter now runs as a small idle service that waits for the fetcher's
+  note (the web page still can't start containers). Each conversion runs in
+  a child process, so torch is only loaded while it works.
+- Before it starts, Siftar checks free disk, free memory and the converter's
+  memory limit. The page shows each step (downloading, converting, not
+  running) and, if one stops, why, as a sentence. **Cancel** stops it at any
+  step and removes what it made. Nothing is retried on its own.
+
+### Changed
+
+- `compose.yaml`: the `converter` service is no longer behind the `convert`
+  profile. It runs `siftar converter`, mounts `./models` read-only and a new
+  `convert-work` volume, which the fetcher mounts too. `./models/converted`
+  is no longer used; by hand, convert to `/work/out` and import from there.
+  Copy the converter service, the volume and the fetcher's new volume line
+  into your compose file, then run `docker compose up -d`.
+
 ### Fixed
 
 - `models import` for a converted model (Hydra) failed in the worker, whose

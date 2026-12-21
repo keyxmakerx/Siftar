@@ -699,20 +699,39 @@ def cmd_convert(cfg: Config | None, args: argparse.Namespace) -> int:
     if not source.is_file():
         _out({"error": "source_missing", "next": f"siftar models fetch-source {args.recipe}"})
         return 2
-    res = hconv.convert(
-        source,
-        out,
-        recipe,
-        reference=hconv.load_reference(recipe),
-        progress=lambda step: safelog.emit(CONVERT_STEP, step=step),
-    )
+    try:
+        res = hconv.convert(
+            source,
+            out,
+            recipe,
+            reference=hconv.load_reference(recipe),
+            progress=lambda step: safelog.emit(CONVERT_STEP, step=step),
+        )
+    except ConvertError as exc:
+        # A check failed (source fingerprint, file format, parity or reference):
+        # nothing usable was written. The converter service reads this line.
+        safelog.emit(CLI_ERROR, **safelog.exc_fields(exc))
+        _out({"error": "refused", "code": exc.code.value})
+        return 2
     _out(
         {
             "converted": f"{recipe.name}@{recipe.version}",
             **res,
-            "next": f"siftar models import /models/converted/{out.name} (in the fetcher)",
+            "next": f"siftar models import /work/out/{out.name} (in the fetcher)",
         }
     )
+    return 0
+
+
+def cmd_converter(cfg: Config | None, args: argparse.Namespace) -> int:
+    """The converter service (converter image): waits for "Add" on the Models page.
+
+    No network, no database: it reads the model folder read-only and writes
+    only to its work volume. Each conversion runs in a child process.
+    """
+    from .convert.service import Converter, work_dir
+
+    Converter(work_dir(), args.sources).serve()
     return 0
 
 
@@ -995,7 +1014,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scv.add_argument("recipe", help="a recipe name, e.g. hydra-3.5")
     scv.add_argument("--sources", type=Path, default=Path("/models/sources"))
-    scv.add_argument("--out", type=Path, default=Path("/models/converted"))
+    scv.add_argument("--out", type=Path, default=Path("/work/out"))
+    scs = sub.add_parser(
+        "converter", help="the converter service: converts when asked from the Models page"
+    )
+    scs.add_argument("--sources", type=Path, default=Path("/models/sources"))
     ssp = sub.add_parser("speech", help="write down speech in videos overnight (off by default)")
     spsub = ssp.add_subparsers(dest="speech_command", required=True)
     spsub.add_parser("status", help="switched on or not, and how many videos have Siftar text")
@@ -1068,6 +1091,7 @@ _COMMANDS = {
     "captioner": cmd_captioner,
     "speech": cmd_speech,
     "convert": cmd_convert,
+    "converter": cmd_converter,
 }
 
 
@@ -1075,9 +1099,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     safelog.configure(stream=sys.stderr)
     try:
-        if args.command == "convert":
+        if args.command in ("convert", "converter"):
             # The converter image has no config, database or library: only its folders.
-            return cmd_convert(None, args)
+            return _COMMANDS[args.command](None, args)
         cfg = load(args.config)
         if args.command not in ("api", "worker", "migrate", "captioner"):
             # The API and the worker read the saved servers afresh for each job.

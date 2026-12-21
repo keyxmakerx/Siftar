@@ -93,8 +93,22 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         msw.audit_add(conn, "api")
         return JSONResponse({"requested": cb.name}, status_code=202)
 
+    def post_catalogue_cancel(conn, request, body):  # noqa: ANN001, ANN202
+        cb = CatalogueBody.model_validate(body)
+        from ..models import catalogue
+
+        try:
+            catalogue.request_cancel(cfg.models.dir, cb.name)
+        except catalogue.NotInCatalogue:
+            return JSONResponse({"error": "not_in_catalogue"}, status_code=404)
+        except OSError:
+            return JSONResponse({"error": "fetcher_unreachable"}, status_code=503)
+        msw.audit_add(conn, "api", cancel=True)
+        return JSONResponse({"cancelled": cb.name}, status_code=202)
+
     return [
         Route("/api/models/catalogue", endpoint(post_catalogue), methods=["POST"]),
+        Route("/api/models/catalogue/cancel", endpoint(post_catalogue_cancel), methods=["POST"]),
         Route("/api/models/check", endpoint(post_check), methods=["POST"]),
         Route("/api/models/switch", endpoint(post_switch), methods=["POST"]),
         Route("/api/models/keep", endpoint(post_keep), methods=["POST"]),
