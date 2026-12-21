@@ -7,6 +7,20 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-21
+
+The fifth public beta: add Hydra from the Models page, with no commands.
+Catalogue downloads also show as they happen, and say why when one fails.
+Read **Changed** below before you update: your compose file needs the
+converter service, its `convert-work` volume and one new line in the
+fetcher. There is no database change.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.5/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.5` (CPU),
+`0.1.0-beta.5-vulkan`, `0.1.0-beta.5-rocm`, and the model converter
+`0.1.0-beta.5-converter`.
+
 ### Added
 
 - **Add Hydra from the Models page.** Hydra is now in **Add from catalogue**.
@@ -342,7 +356,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.4...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.5...HEAD
+[0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.2
