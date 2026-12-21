@@ -351,7 +351,12 @@ def test_example_mapping_only_uses_catalogue_or_example_models():
     from siftar.convert import load_recipe, recipe_names
 
     converted = {load_recipe(r).name for r in recipe_names()}
-    assert names <= {"example-tagger", "example-detector", *(e.name for e in catalogue.entries()), *converted}
+    assert names <= {
+        "example-tagger",
+        "example-detector",
+        *(e.name for e in catalogue.entries()),
+        *converted,
+    }
     assert not any(indicates_minor(r["label"]) for r in raw["labels"])
 
 
