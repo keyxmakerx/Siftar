@@ -7,6 +7,20 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Hydra, a large tagger for drawings, converted on your machine.** Hydra
+  3.5 (Apache-2.0) is published only as safetensors, so Siftar converts it
+  to ONNX once, in a new converter image with no network
+  (`ghcr.io/keyxmakerx/siftar:converter`, torch CPU only, never in the
+  runtime images). The three steps are `models fetch-source`, `convert` and
+  `models import`. See [Converted models](docs/models.md#converted-models-hydra).
+- **Patch-based (NaFlex) models.** `resize = "naflex"` in a manifest keeps
+  each picture's shape and cuts it into patches.
+- **`wd-eva02-tagger`** in the catalogue: WD EVA02 Large v3, the same
+  labels as the drawing tagger, larger and more accurate.
+- Docs: how to switch Immich's smart search to SigLIP2.
+
 ## [0.1.0-beta.3] - 2026-12-20
 
 The third public beta. Siftar can now learn your own tags from examples,

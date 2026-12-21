@@ -324,6 +324,7 @@ def test_catalogue_manifests_are_pinned_and_safe():
         "paddle-ocr-en",
         "smolvlm2-2b",
         "vit-photo-tagger",
+        "wd-eva02-tagger",
         "wd-vit-tagger",
         "whisper-base",
     }
@@ -346,7 +347,10 @@ def test_catalogue_manifests_are_pinned_and_safe():
 def test_example_mapping_only_uses_catalogue_or_example_models():
     raw = tomllib.loads((ROOT / "config/mapping.example.toml").read_text())
     names = {r["model"] for r in raw.get("labels", [])}
-    assert names <= {"example-tagger", "vit-photo-tagger", "wd-vit-tagger"}
+    from siftar.convert import load_recipe, recipe_names
+
+    converted = {load_recipe(r).name for r in recipe_names()}
+    assert names <= {"example-tagger", *(e.name for e in catalogue.entries()), *converted}
     assert not any(indicates_minor(r["label"]) for r in raw["labels"])
 
 
@@ -389,6 +393,7 @@ def test_add_from_catalogue_goes_through_the_fetcher(tmp_path, monkeypatch):
         "paddle-ocr-en": "not_added",
         "smolvlm2-2b": "not_added",
         "vit-photo-tagger": "not_added",
+        "wd-eva02-tagger": "not_added",
         "wd-vit-tagger": "downloaded",
         "whisper-base": "not_added",
     }
@@ -416,7 +421,7 @@ def test_cli_catalogue_list_and_add(cfg, tmp_path, capsys):
     )
     assert cli.main(["--config", str(conf), "models", "catalogue"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert [r["added"] for r in out["catalogue"]] == [False] * 5
+    assert [r["added"] for r in out["catalogue"]] == [False] * 6
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "vit-photo-tagger"]) == 0
     assert json.loads(capsys.readouterr().out)["added"] == "vit-photo-tagger@1.0.0"
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "nope"]) == 2
@@ -437,7 +442,7 @@ def http(cfg, conn, tmp_path):
 def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
     c, root = http
     body = c.get("/api/models", headers=AUTH).json()
-    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 5
+    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 6
     assert set(body["catalogue"][0]) == {
         "name",
         "version",

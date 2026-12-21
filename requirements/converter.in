@@ -1,0 +1,9 @@
+# The converter image only (docker/converter.Dockerfile): turns a safetensors
+# model into ONNX once, with no network. torch is CPU-only and never goes into
+# the runtime images.
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+-r cpu.in
+torch>=2.6,<3
+safetensors>=0.4
+onnx>=1.17

@@ -118,6 +118,7 @@ class ModelStore:
         self.staging = root / "staging"
         self.store = root / "store"
         self.receipts = root / "receipts"
+        self.sources = root / "sources"  # converter inputs (safetensors), never loaded here
 
     def ensure(self) -> None:
         for d in (self.manifests, self.staging, self.store, self.receipts):
@@ -205,6 +206,34 @@ class ModelStore:
         safelog.emit(MODEL_VERIFIED, model=Ref(m.name), files=res.files, bytes=res.bytes)
         return res
 
+    def import_converted(self, folder: Path) -> tuple[Manifest, VerifyResult]:
+        """Bring a converter's output folder into the store (no network).
+
+        The folder holds exactly one locked manifest with ``[source] kind =
+        "converted"`` and the files it lists. The files are copied to staging,
+        checked against their SHA-256 and format, and promoted, as the fetcher
+        does with downloads. Nothing in the folder is run or loaded.
+        """
+        tomls = sorted(folder.glob("*.toml"))
+        if len(tomls) != 1 or tomls[0].is_symlink():
+            raise ModelError(ErrorCode.INVARIANT)
+        m = load_manifest(tomls[0])
+        if not m.source.converted or not m.locked:
+            raise ModelError(ErrorCode.INVARIANT)
+        self.add_manifest(tomls[0])
+        staged = self.staged_dir(m)
+        if staged.exists():
+            shutil.rmtree(staged)
+        staged.mkdir(parents=True)
+        for f in m.files:
+            src = folder / f.path
+            if not src.is_file() or src.is_symlink():
+                raise ModelError(ErrorCode.INVARIANT)
+            dest = staged / f.path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        return m, self.promote(m)
+
     def model_path(self, m: Manifest) -> Path:
         return self.final_dir(m) / m.model_file().path
 
@@ -214,7 +243,7 @@ class ModelStore:
 
 def record(conn: sqlite3.Connection, m: Manifest, status: ModelStatus) -> None:
     files = json.dumps([{"path": f.path, "sha256": f.sha256, "bytes": f.bytes} for f in m.files])
-    source = f"hf:{m.source.repo}@{m.source.revision}"
+    source = f"{m.source.kind}:{m.source.repo}@{m.source.revision}"
     styles = ",".join(s.value for s in m.styles)
     with tx(conn):
         conn.execute(

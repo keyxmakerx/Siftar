@@ -56,6 +56,7 @@ class Refusal(enum.StrEnum):
     HASH = "hash"
     LISTING = "listing"
     UNLOCKED = "unlocked"
+    CONVERTED = "converted"  # made locally by the converter; nothing to download
 
 
 class Refused(SiftarError):
@@ -199,6 +200,8 @@ class Fetcher:
         their git blob id from the same listing. A hash already in the
         manifest must agree, or locking is refused.
         """
+        if m.source.converted:
+            raise Refused(Refusal.CONVERTED)
         tree = self._tree(m)
         files: list[ModelFile] = []
         for f in m.files:
@@ -238,6 +241,8 @@ class Fetcher:
     # -- fetch: download into staging, verify, promote ----------------------
 
     def fetch(self, m: Manifest) -> FetchReport:
+        if m.source.converted:
+            raise Refused(Refusal.CONVERTED)
         if not m.locked:
             raise Refused(Refusal.UNLOCKED)
         self.store.ensure()
@@ -265,25 +270,29 @@ class Fetcher:
 
     def _download(self, m: Manifest, f: ModelFile, dest: Path) -> int:
         assert f.sha256 is not None and f.bytes is not None
+        return self._stream_to(self._file_url(m, f.path), dest, f.sha256, f.bytes)
+
+    def _stream_to(self, url: str, dest: Path, sha256: str, size: int) -> int:
+        """Stream one URL into ``dest``, refusing more than ``size`` bytes or a wrong hash."""
         if dest.exists():
-            # Already staged from an earlier run and intact: keep it.
-            h = hashlib.sha256()
+            # Already downloaded by an earlier run and intact: keep it.
+            h0 = hashlib.sha256()
             with dest.open("rb") as fh:
                 while chunk := fh.read(CHUNK):
-                    h.update(chunk)
-            if h.hexdigest() == f.sha256:
+                    h0.update(chunk)
+            if h0.hexdigest() == sha256:
                 return dest.stat().st_size
             dest.unlink()
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".partial")
         h = hashlib.sha256()
         n = 0
-        resp = self._get(self._file_url(m, f.path), stream=True)
+        resp = self._get(url, stream=True)
         try:
             with part.open("wb") as out:
                 for chunk in resp.iter_bytes(CHUNK):
                     n += len(chunk)
-                    if n > f.bytes:
+                    if n > size:
                         raise Refused(Refusal.TOO_LARGE)
                     h.update(chunk)
                     out.write(chunk)
@@ -294,11 +303,33 @@ class Fetcher:
             raise
         finally:
             resp.close()
-        if h.hexdigest() != f.sha256 or n != f.bytes:
+        if h.hexdigest() != sha256 or n != size:
             part.unlink(missing_ok=True)
             raise Refused(Refusal.HASH)
         os.replace(part, dest)
         return n
+
+    # -- fetch-source: one pinned safetensors file for the converter ----------
+
+    def fetch_source(self, recipe: Any) -> Path | None:
+        """Download a converter recipe's source file into ``<models>/sources``.
+
+        Only a ``.safetensors`` path is accepted (the recipe schema checks it
+        too); size and SHA-256 are checked while streaming, and a mismatch
+        leaves nothing behind. The file is data only: nothing here opens it.
+        """
+        if not recipe.path.endswith(".safetensors"):
+            raise Refused(Refusal.LISTING)
+        dest = self.store.sources / recipe.filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        url = f"{self.base}/{recipe.repo}/resolve/{recipe.revision}/{quote(recipe.path)}"
+        try:
+            n = self._stream_to(url, dest, recipe.sha256, recipe.bytes)
+        except Refused as r:
+            safelog.emit(FETCH_REFUSED, model=Ref(recipe.name), reason=r.why)
+            return None
+        safelog.emit(FETCH_FILE, model=Ref(recipe.name), bytes=n)
+        return dest
 
     def _write_receipt(self, m: Manifest, rep: FetchReport) -> None:
         receipt = {"name": m.name, "version": m.version, "files": rep.files, "bytes": rep.bytes}
