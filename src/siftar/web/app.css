@@ -101,6 +101,7 @@ td.r,th.r{text-align:right}
 .wait{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .wait:last-child{border-bottom:0}
 .wait .t{flex:1;min-width:0}.wait .t b{display:block}.wait .t span{font-size:13px;color:var(--muted)}.wait .t span.meta{display:block;font-size:12px;margin-top:2px}
+.wait .t span.why{display:block;font-size:12px;margin-top:4px}.wait .t span.why.err{color:var(--err)}.wait .t span.why.warn{color:var(--warn)}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);flex:none}
 .dot.warn{background:var(--warn)}.dot.muted{background:var(--muted)}
 .chips{display:flex;gap:8px;flex-wrap:wrap}

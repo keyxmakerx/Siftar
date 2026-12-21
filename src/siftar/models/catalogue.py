@@ -29,9 +29,9 @@ from functools import cache
 from pathlib import Path
 
 from .. import safelog
-from ..failures import SiftarError
+from ..failures import ErrorCode, SiftarError
 from ..safelog import Event, Ref
-from .fetcher import Fetcher
+from .fetcher import Fetcher, Refusal, Refused
 from .manifest import Manifest, ManifestError, Task, load_manifest
 from .store import ModelStore
 from .update import DISK_MARGIN, REQUEST_DIR
@@ -39,6 +39,11 @@ from .update import DISK_MARGIN, REQUEST_DIR
 CATALOGUE_DIR = Path(__file__).with_name("catalogue_manifests")
 ADD_PREFIX = "add-"
 STATUS_FILE = "catalogue.json"
+# A copy of STATUS_FILE in requests/, the one models folder the web page can
+# see. Without it the page only learns how a download went when the worker next
+# tends models, so for a minute or more it showed the state before the click
+# (often "Download failed" from an earlier try) while the download was running.
+MIRROR_FILE = "catalogue-status.json"
 
 CATALOGUE_ADDED = Event("models.catalogue_added")
 CATALOGUE_FETCHED = Event("models.catalogue_fetched")
@@ -171,6 +176,7 @@ def fetch_requested(fetcher: Fetcher, manifests: list[Manifest]) -> dict[str, st
     store = fetcher.store
     status = read_status(store.root)
     for m in manifests:
+        why = ""
         final = store.final_dir(m)
         if final.exists() and store.verify_dir(m, final).ok:
             code = "fetched"
@@ -178,14 +184,31 @@ def fetch_requested(fetcher: Fetcher, manifests: list[Manifest]) -> dict[str, st
             code = "disk_space"
         else:
             try:
-                code = "fetched" if fetcher.fetch(m).ok else "refused"
-            except (SiftarError, OSError):
-                code = "failed"
-        status[m.name] = {"version": m.version, "state": code, "at": _utcnow()}
+                rep = fetcher.fetch(m)
+                code = "fetched" if rep.ok else "refused"
+                if not rep.ok:
+                    why = _refusal_code(rep)
+            except Refused as exc:
+                code, why = "refused", exc.why.value
+            except SiftarError as exc:
+                code, why = "failed", exc.code.value
+            except OSError:
+                code, why = "failed", "io"
+        entry = {"version": m.version, "state": code, "at": _utcnow()}
+        if why:
+            entry["why"] = why
+        status[m.name] = entry
         safelog.emit(CATALOGUE_FETCHED, model=Ref(m.name), ok=code == "fetched")
     if manifests:
         _write_status(store.root, status)
     return {k: str(v["state"]) for k, v in status.items()}
+
+
+def _refusal_code(rep: object) -> str:
+    refused = getattr(rep, "refused", None) or {}
+    for r in refused.values():
+        return Refusal(r).value
+    return "verify"  # every file came, but the set didn't check out
 
 
 def m_bytes(m: Manifest) -> int:
@@ -197,19 +220,30 @@ def _utcnow() -> str:
 
 
 def _write_status(root: Path, status: dict[str, dict[str, str]]) -> None:
-    path = root / STATUS_FILE
+    text = json.dumps(status, sort_keys=True)
+    _replace(root / STATUS_FILE, text)
+    try:
+        _requests(root).mkdir(parents=True, exist_ok=True)
+        _replace(_requests(root) / MIRROR_FILE, text)
+    except OSError:
+        pass  # the page then waits for the worker, as before
+
+
+def _replace(path: Path, text: str) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(status, sort_keys=True))
+    tmp.write_text(text)
     os.replace(tmp, path)
 
 
 _STATES = {"downloading", "fetched", "refused", "failed", "disk_space"}
+# Why a download didn't finish, as codes only.
+_WHY = {r.value for r in Refusal} | {c.value for c in ErrorCode} | {"verify", "io"}
 
 
-def read_status(root: Path) -> dict[str, dict[str, str]]:
+def read_status(root: Path, name: str = STATUS_FILE) -> dict[str, dict[str, str]]:
     """The fetcher's last word on each catalogue download. Anything odd is dropped."""
     try:
-        raw = json.loads((root / STATUS_FILE).read_text())
+        raw = json.loads((root / name).read_text())
     except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):
@@ -224,6 +258,18 @@ def read_status(root: Path) -> dict[str, dict[str, str]]:
                 "state": str(v["state"]),
                 "at": str(v.get("at", ""))[:32],
             }
+            if v.get("why") in _WHY:
+                out[k]["why"] = str(v["why"])
+    return out
+
+
+def _newest(*sources: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """Per entry, the most recent word (ISO times in UTC compare as text)."""
+    out: dict[str, dict[str, str]] = {}
+    for src in sources:
+        for k, v in src.items():
+            if k not in out or v.get("at", "") > out[k].get("at", ""):
+                out[k] = v
     return out
 
 
@@ -246,6 +292,8 @@ def overview(conn: sqlite3.Connection | None, root: Path) -> list[dict[str, obje
             status = json.loads(raw)
     if not status:
         status = read_status(root)
+    # The fetcher's own copy in requests/ is newer than the worker's while it works.
+    status = _newest(status, read_status(_requests(root), MIRROR_FILE))
     asked = requested(root)
     out = []
     for e in entries():
@@ -264,15 +312,20 @@ def overview(conn: sqlite3.Connection | None, root: Path) -> list[dict[str, obje
             ):
                 st = "active"  # a newer version of it is already on
         fs = status.get(e.name, {})
+        why = None
         if st is not None:
             state = st
         elif e.name in asked:
             state = "waiting"
         elif fs.get("state") in ("downloading", "refused", "failed", "disk_space"):
             state = str(fs["state"])
+            why = fs.get("why") if state in ("refused", "failed") else None
         elif fs.get("state") == "fetched":
             state = "downloaded"
         else:
             state = "not_added"
-        out.append({**e.card(), "state": state})
+        card = {**e.card(), "state": state}
+        if why in _WHY:
+            card["why"] = why
+        out.append(card)
     return out

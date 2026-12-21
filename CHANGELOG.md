@@ -13,6 +13,15 @@ notes on the GitHub releases page.
   model store is read-only. It now runs in the fetcher, which leaves a receipt
   instead of opening the database, and `models test` records that receipt
   first. Both say what went wrong as a code instead of a traceback.
+- **Add from catalogue** now shows a download as it happens. Before, once the
+  downloader picked a model up, the Models page kept showing what it knew
+  before the click (often "Download failed" from an earlier try, or the Add
+  button again) until the worker next caught up, so a working download looked
+  like a failure until you reloaded the page. The downloader now also leaves
+  its status in `models/requests/`, which the web page can read.
+- A catalogue download that fails or is refused now says why on the page
+  (for example, can't reach Hugging Face, a file didn't match its fingerprint,
+  or the models folder isn't writable), as a code turned into a sentence.
 
 ## [0.1.0-beta.4] - 2026-12-21
 

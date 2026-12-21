@@ -159,7 +159,9 @@ siftar models keep name@version        # keep the current version
 ```
 
 In the example compose file the web service mounts `./models/requests` so it
-can leave a "check now" note for the fetcher. Create that folder owned by
+can leave a "check now" or "add" note for the fetcher. The fetcher writes how
+each catalogue download is going (codes only) to
+`./models/requests/catalogue-status.json`, so the page shows it at once. Create that folder owned by
 the user Siftar runs as (1000 by default) before the first start.
 
 ## Converted models (Hydra)

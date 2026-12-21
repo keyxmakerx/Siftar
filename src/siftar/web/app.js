@@ -3101,6 +3101,27 @@
     disk_space: ["Not enough disk space", "warn"],
   };
   const mb = (b) => `${Math.max(1, Math.round(Number(b || 0) / 1e6)).toLocaleString()} MB`;
+  // Why the fetcher couldn't finish a catalogue download (codes from catalogue.py).
+  const CAT_WHY = {
+    timeout: "Hugging Face took too long to answer. Check the fetcher's network and try again.",
+    connect: "The fetcher couldn't reach Hugging Face. Check its network, DNS and any firewall or proxy, then try again.",
+    http_5xx: "Hugging Face had a problem on its side. Try again later.",
+    http_429: "Hugging Face asked Siftar to slow down. Try again in a while.",
+    http_404: "Hugging Face no longer has this file. A newer Siftar may point at a new copy.",
+    http_4xx: "Hugging Face refused the request. Try again later.",
+    http_auth: "Hugging Face asked for a sign-in. This model may have become gated.",
+    bad_response: "Hugging Face sent an answer Siftar didn't understand. Try again later.",
+    host: "A download was sent to a site other than Hugging Face, so Siftar stopped.",
+    scheme: "A download wasn't over HTTPS, so Siftar stopped.",
+    too_many_redirects: "Hugging Face redirected too many times, so Siftar stopped.",
+    too_large: "A file was bigger than its manifest says, so Siftar stopped.",
+    hash: "A file didn't match its fingerprint, so Siftar threw it away. Try again; if it keeps happening, the file has changed upstream.",
+    verify: "The downloaded files didn't check out against their fingerprints, so Siftar threw them away. Try again.",
+    listing: "The model's file list on Hugging Face didn't match its manifest.",
+    io: "The fetcher couldn't write to the models folder. Check that it exists and that Siftar's user can write to it.",
+    disk_full: "The models folder ran out of space during the download.",
+  };
+  const CAT_WHY_ELSE = "The fetcher's log has the reason, as a code.";
 
   const SAFETY_NEEDED = ["Needs a model with the child-safety labels",
     "Siftar adds this detector's tags only to items such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."];
@@ -3131,6 +3152,10 @@
           h("b", e.title),
           h("span", e.summary),
           h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, ${e.hears ? "for the sound of videos" : "for " + styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
+          e.state === "refused" || e.state === "failed"
+            ? h("span.why.err", CAT_WHY[e.why] || CAT_WHY_ELSE) : null,
+          e.state === "disk_space"
+            ? h("span.why.warn", `Free up at least ${mb(e.bytes)} plus 1 GB in the models folder, then try again.`) : null,
           e.needs_safety_model && !safetyModel ? checkLine("warn", ...SAFETY_NEEDED) : null,
           e.hears ? checkLine("warn", ...SOUND_SAFETY) : null),
         ...right.filter(Boolean));
