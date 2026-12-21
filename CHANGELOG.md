@@ -45,7 +45,8 @@ first). The accuracy check and second opinions each need a small change to
 - **Tag map**, a new page: every tag and the model labels behind it as a mind
   map you can zoom, made for thousands of tags. Drag one tag onto another to
   merge them, or search, or pick several at once; split and undo at any time.
-  **Count items** shows how many items each tag would be on. There is a list
+  **Count items** shows how many items each tag would be on, and suggests pairs
+  that look the same; nothing is merged unless you say so. There is a list
   view for small screens and screen readers. Database version 19.
 - **Switch off** on every active model in the Models table. Before, the only
   way to turn a model off was Switch back on its last switch, which went away

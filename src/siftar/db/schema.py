@@ -650,7 +650,9 @@ MIGRATIONS: list[str] = [
     # tagging/tagmap.py): the tag each model label feeds, and per server how
     # many items each tag would be on. "together" is the count for a merged
     # tag with everything in it, each item once (NULL: not merged). Never
-    # holds a label or tag on the minor-safety list.
+    # holds a label or tag on the minor-safety list. tag_map_pairs: tags that
+    # look like the same thing, from the last count (see tagging/alike.py);
+    # tag_map_apart: pairs the operator said are not.
     """
     CREATE TABLE tag_map (
         model       TEXT NOT NULL,
@@ -665,6 +667,21 @@ MIGRATIONS: list[str] = [
         items       INTEGER NOT NULL,
         together    INTEGER,
         PRIMARY KEY (instance, tag)
+    ) WITHOUT ROWID;
+    CREATE TABLE tag_map_pairs (
+        instance    TEXT NOT NULL,
+        tag_a       TEXT NOT NULL,
+        tag_b       TEXT NOT NULL,
+        items       INTEGER NOT NULL,       -- items with both
+        share       REAL NOT NULL,          -- of the smaller tag's items
+        why         TEXT NOT NULL,          -- name or photos
+        PRIMARY KEY (instance, tag_a, tag_b)
+    ) WITHOUT ROWID;
+    CREATE TABLE tag_map_apart (
+        tag_a       TEXT NOT NULL,
+        tag_b       TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (tag_a, tag_b)
     ) WITHOUT ROWID
     """,
 ]

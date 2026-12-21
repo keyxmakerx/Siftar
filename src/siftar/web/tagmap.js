@@ -147,11 +147,15 @@ window.SiftarTagMap = (() => {
   function read(d) {
     const tags = d.tags.map((name, i) => {
       const parts = name.split("/");
-      return { i, name, parts, group: parts[0], short: parts.slice(1).join("/"), leaf: parts.slice(parts.length > 2 ? 2 : 1).join("/"), labels: [], own: d.items ? d.items[i] : null, into: null, members: [] };
+      return { i, name, parts, group: parts[0], short: parts.slice(1).join("/"), leaf: parts.slice(parts.length > 2 ? 2 : 1).join("/"), labels: [], own: d.items ? d.items[i] : null, into: null, members: [], alike: [] };
     });
     for (const [t, m, label, at] of d.labels) tags[t].labels.push({ m, label, at });
     for (const [a, b] of d.merges) { tags[a].into = tags[b]; tags[b].members.push(tags[a]); }
     const together = new Map(d.together);
+    for (const [a, b, both, share, why] of d.pairs) {
+      const p = { a: tags[a], b: tags[b], both, share, why };
+      tags[a].alike.push(p); tags[b].alike.push(p);
+    }
     let top = 1;
     for (const t of tags) {
       t.exact = !t.members.length || together.has(t.i);
@@ -194,6 +198,7 @@ window.SiftarTagMap = (() => {
     function shown(t) {
       switch (P.filter) {
         case "all": return true;
+        case "same": return t.alike.length > 0;
         case "merged": return t.members.length > 0 || t.into !== null;
         case "items": return t.items > 0;
         case "none": return t.into === null && t.items === 0;
@@ -218,6 +223,8 @@ window.SiftarTagMap = (() => {
           for (const c of g.clusters) c.tags = c.tags.map((t) => P.tags[t.i]);
         }
       } else P.place = layout(P.tags);
+      P.pairs = data.pairs.map(([a, b]) => P.tags[a].alike.find((p) => p.b === P.tags[b]));
+      if (P.filter === "same" && !P.pairs.length) P.filter = "all";
       P.bySize = [...P.tags].sort((a, b) => b.size - a.size);
       P.sel = P.tags.find((t) => t.name === was) || null;
       if (P.sel) P.sel = top(P.sel);
@@ -378,6 +385,41 @@ window.SiftarTagMap = (() => {
       return box;
     }
 
+    // -- tags that look the same: suggestions, each one yours to decide ------
+
+    const alikeOf = (t) => [t, ...t.members].flatMap((x) => x.alike);
+
+    function pairRow(p, from) {
+      const a = from && top(p.b) === from ? p.b : p.a, b = a === p.a ? p.b : p.a;
+      const smaller = Math.round(p.share * 100);
+      const why = p.why === "name"
+        ? `Nearly the same words, and ${smaller}% of the smaller tag's items have both.`
+        : `Different models, nearly always on the same items: ${num(p.both)} have both.`;
+      const no = btn("Not the same", { kind: "g" });
+      no.addEventListener("click", () => act(no, slot, async () => {
+        const tags = [p.a.name, p.b.name];
+        await api("tag-map/apart", { tags });
+        P.note = { text: `Siftar won't suggest ${p.a.short} and ${p.b.short} again.`, apart: tags };
+        await load();
+        paint();
+      }));
+      return h("div.tm-pair",
+        from ? h("p", "Looks the same as ", h("b", b.short), b.group === a.group ? "" : ` (${b.group})`)
+          : h("p", h("b", a.short), " and ", h("b", b.short), a.group === b.group ? h("span.note", ` ${a.group}`) : h("span.note", ` ${a.group}, ${b.group}`)),
+        h("p.note", why),
+        h("div.tm-acts", btn("Merge\u2026", { onclick: () => merge([p.a, p.b]) }), no,
+          !from && canvas ? btn("Show", { kind: "g", onclick: () => { canvas.show(top(p.a), true); } }) : null));
+    }
+
+    let most = 20;
+    function pairList() {
+      const left = P.pairs.length - most;
+      fill(panel, h("div.tm-top", h("div", h("h2", "Tags that look the same"),
+        h("p.note", "Only suggestions, from the last count. Nothing is merged unless you say so."))),
+      P.pairs.slice(0, most).map((p) => pairRow(p, null)),
+      left > 0 ? btn(`Show ${num(Math.min(20, left))} more`, { kind: "g", onclick: () => { most += 20; const at = panel.scrollTop; pairList(); panel.scrollTop = at; } }) : null);
+    }
+
     // -- the open tag -----------------------------------------------------
 
     function open(t) {
@@ -393,8 +435,9 @@ window.SiftarTagMap = (() => {
 
     function paintPanel() {
       const t = P.sel;
-      panel.hidden = !t;
-      if (!t) return;
+      panel.hidden = !t && P.filter !== "same";
+      if (panel.hidden) return;
+      if (!t) { pairList(); return; }
       const labels = (x) => x.labels.map((l) => h("li", h("span", labelName(l)), h("span.note", `${modelName(l.m)}, when at least ${Math.round(l.at * 100)}% sure`)));
       const few = (x) => {
         const all = labels(x);
@@ -411,6 +454,7 @@ window.SiftarTagMap = (() => {
           btn("Merge with\u2026", { icon: "plus", onclick: () => mergeWith(t) }),
           t.members.length ? btn("Split all", { kind: "g", onclick: () => split(t, true) }) : null,
           canvas ? btn("Show on map", { kind: "g", onclick: () => canvas.show(t, true) }) : null),
+        alikeOf(t).map((p) => pairRow(p, t)),
         h("h3", t.members.length ? "Its own labels" : "Labels behind it"),
         t.labels.length ? few(t) : h("p.note", "None. Only merged tags feed it."),
         t.members.map((m) => h("div.tm-part",
@@ -471,10 +515,11 @@ window.SiftarTagMap = (() => {
           btn("Done", { kind: "g", onclick: () => { P.picking = false; P.picked.clear(); paint(); } })));
       }
       if (P.note) {
-        const undo = P.note.save ? btn("Undo", { kind: "g", icon: "undo" }) : null;
+        const undo = P.note.save || P.note.apart ? btn("Undo", { kind: "g", icon: "undo" }) : null;
         if (undo) undo.addEventListener("click", () => act(undo, slot, async () => {
-          await api(`mapping/saves/${P.note.save}/undo`, {});
-          P.note = { text: "Undone." };
+          if (P.note.apart) await api("tag-map/apart", { tags: P.note.apart, apart: false });
+          else await api(`mapping/saves/${P.note.save}/undo`, {});
+          P.note = { text: "Undone.", quiet: !!P.note.apart };
           await load();
           paint();
         }));
@@ -483,7 +528,7 @@ window.SiftarTagMap = (() => {
           const j = await api("jobs", { kind: "tag", instance: instanceId() });
           location.hash = `#/plan/${j.job}`;
         }));
-        out.push(h("div.card.mini.gate", { role: "status" }, h("span", h("b", P.note.text), " Photos don't change until you look at a dry run and write it."), undo, dry));
+        out.push(h("div.card.mini.gate", { role: "status" }, h("span", h("b", P.note.text), P.note.apart || P.note.quiet ? "" : " Photos don't change until you look at a dry run and write it."), undo, P.note.apart || P.note.quiet ? null : dry));
       }
       fill(bar, ...out);
     }
@@ -547,8 +592,8 @@ window.SiftarTagMap = (() => {
 
     function paintTools() {
       const seg = (m, name, ic) => h("button.btn.g", { type: "button", "aria-pressed": String(mode === m), onclick: () => { mode = m; keep({ mode }); paint(); } }, icon(ic), name);
-      const pick = h("select.in", { "aria-label": "Show", onchange: (e) => { P.filter = e.target.value; P.rows.clear(); if (canvas) canvas.draw(); else paintBody(); } },
-        [["all", "All tags"], ["merged", "Merged tags"], ["items", "Tags with items"], ["none", "Tags with no items"]].map(([v, n]) => h("option", { value: v, selected: P.filter === v, disabled: (v === "none" || v === "items") && !P.data.counted }, n)),
+      const pick = h("select.in", { "aria-label": "Show", onchange: (e) => { P.filter = e.target.value; P.rows.clear(); if (P.filter === "same") P.sel = null; paintPanel(); if (canvas) canvas.draw(); else paintBody(); } },
+        [["all", "All tags"], ["same", `Look the same (${num(P.pairs.length)})`], ["merged", "Merged tags"], ["items", "Tags with items"], ["none", "Tags with no items"]].map(([v, n]) => h("option", { value: v, selected: P.filter === v, disabled: v === "same" ? !P.pairs.length : (v === "none" || v === "items") && !P.data.counted }, n)),
         P.data.models.map((_, i) => h("option", { value: `m${i}`, selected: P.filter === `m${i}` }, `From ${modelName(i)}`)));
       fill(tools, searchBox(), pick,
         btn("Select", { kind: "g", icon: "check", onclick: () => { P.picking = !P.picking; P.picked.clear(); paint(); } }),
@@ -605,7 +650,7 @@ window.SiftarTagMap = (() => {
       const s = getComputedStyle(document.documentElement);
       const v = (n) => s.getPropertyValue(n).trim();
       const dark = document.documentElement.classList.contains("dark");
-      return { dark, bg: v("--bg"), ink: v("--ink"), muted: v("--muted"), line: v("--line"), pr: v("--pr"), ps: v("--ps"), gray: v("--gray"),
+      return { dark, bg: v("--bg"), ink: v("--ink"), muted: v("--muted"), line: v("--line"), pr: v("--pr"), warn: v("--warn"), ps: v("--ps"), gray: v("--gray"),
         g: (hue, a = 1) => `hsl(${hue} ${dark ? 42 : 48}% ${dark ? 66 : 36}% / ${a})` };
     }
     const themed = new MutationObserver(() => { colours = null; draw(); });
@@ -746,6 +791,7 @@ window.SiftarTagMap = (() => {
 
       const pills = K >= PILLS;
       const near = [];
+      const links = P.sel ? [P.sel, ...P.sel.members].flatMap((t) => t.alike) : P.filter === "same" ? P.pairs : [];
       for (const g of groups) {
         const x = sx(g.x), y = sy(g.y), r = g.r * K;
         c.beginPath(); c.arc(x, y, r, 0, 7);
@@ -790,6 +836,18 @@ window.SiftarTagMap = (() => {
       }
       if (pills) for (const t of near) pill(t, t === hover);
       else names();
+
+      // Dashed lines between tags that look the same.
+      if (links.length) {
+        const off = pills ? (CW / 2 - PW / 2 - 6) * K : 0;
+        c.setLineDash([6, 5]); c.strokeStyle = C.warn; c.lineWidth = 2;
+        c.beginPath();
+        for (const p of links) {
+          const a = k.top(p.a), b = k.top(p.b), y1 = sy(a.y) + (pills ? PH / 2 : 0) * K, y2 = sy(b.y) + (pills ? PH / 2 : 0) * K, x1 = sx(a.x) - off, x2 = sx(b.x) - off;
+          c.moveTo(x1, y1); c.quadraticCurveTo((x1 + x2) / 2, Math.max(y1, y2) + Math.min(60, Math.abs(x1 - x2) * 0.2), x2, y2);
+        }
+        c.stroke(); c.setLineDash([]);
+      }
 
       if (drag?.tag) {
         const t = drag.tag;

@@ -11,7 +11,7 @@ from siftar import worker
 from siftar.api.app import create_app
 from siftar.db import tx
 from siftar.jobs import JobKind, JobMode, JobState, create_job
-from siftar.tagging import tagmap
+from siftar.tagging import alike, tagmap
 from siftar.tagging.vocab import Mapping
 from siftar.testing.mock_immich import MockImmich
 
@@ -156,3 +156,105 @@ def test_api(tenv):
     r = http.post("/api/jobs", headers=AUTH, json={"kind": "tag_map", "instance": "main"})
     assert r.status_code == 422 and r.json()["error"] == "mapping_missing"
     http.close()
+
+
+# -- tags that look the same --------------------------------------------------
+
+
+def _pairs(items, labels) -> set[tuple[str, str, str]]:
+    return {(p.a, p.b, p.why) for p in alike.find(items, labels)}
+
+
+def test_name_keys_see_through_plurals_order_and_spacing():
+    def same(a, b):
+        return bool(alike.name_keys(a) & alike.name_keys(b))
+
+    assert same("Dogs", "dog") and same("Light House", "lighthouse")
+    assert same("berries", "Berry") and same("sky_blue", "Blue Sky")
+    assert not same("Beach", "Sandy Beach") and not same("Glass", "Glas")
+
+
+def test_pairs_need_shared_items_and_different_models():
+    r = range
+    items = {
+        "Animal/Dog": r(0, 100),
+        "Animal/Canine": r(5, 105),  # another model's word, nearly the same items
+        "Animal/Collar": r(0, 95),  # the same model as Dog: it means something else
+        "Scene/Lakes": r(200, 300),
+        "Water/Lake": r(230, 280),  # the same word, half as many items
+        "Object/Crane": r(400, 450),
+        "Animal/Crane": r(500, 550),  # the same word, never together
+        "Food/Pie": r(600, 610),
+        "Food/Pies": r(600, 610),  # too few to tell
+    }
+    labels = {t: [("one", t)] for t in items}
+    labels["Animal/Canine"] = [("two", "canine")]
+    assert _pairs(items, labels) == {
+        ("Animal/Canine", "Animal/Dog", "photos"),
+        ("Animal/Canine", "Animal/Collar", "photos"),
+        ("Scene/Lakes", "Water/Lake", "name"),
+    }
+
+
+def test_sketches_find_every_close_pair_in_a_big_set():
+    import random
+
+    rnd = random.Random(3)
+    items, want = {}, set()
+    for i in range(400):
+        own = rnd.sample(range(20_000), 200)
+        items[f"A/T{i}x"] = own
+        items[f"B/U{i}y"] = own[:185] + rnd.sample(range(20_000, 30_000), 15)
+        want.add((f"A/T{i}x", f"B/U{i}y", "photos"))
+    labels = {t: [("one" if t[0] == "A" else "two", t)] for t in items}
+    got = _pairs(items, labels)
+    assert got <= want and len(got) >= 398
+
+
+@pytest.fixture
+def pair_env(tenv):
+    with tx(tenv.conn):
+        tenv.conn.execute(
+            "INSERT INTO tag_map_pairs VALUES ('main', 'Scene/Beach', 'Scene/Sky', 25, 0.9, 'name')"
+        )
+    tagmap.refresh_index(tenv.conn, tenv.cfg)
+    return tenv
+
+
+def test_count_job_saves_pairs_and_changes_no_merge(tenv, monkeypatch):
+    monkeypatch.setattr(alike, "MIN_ITEMS", 3)
+    path = tenv.cfg.tagging.mapping
+    path.write_text(path.read_text().replace('tag = "Scene/Beach"', 'tag = "Scene/Skies"'))
+    tagmap.run_count_job(tenv.conn, tenv.cfg, "main")
+    v = tagmap.view(tenv.conn, tenv.cfg, "main")
+    [[a, b, both, share, why]] = v["pairs"]
+    assert (v["tags"][a], v["tags"][b]) == ("Scene/Skies", "Scene/Sky")
+    assert (both, share, why) == (4, 1.0, "name")
+    assert v["merges"] == [] and v["version"] is None
+
+
+def test_not_the_same_is_remembered_and_undone(pair_env):
+    conn, cfg = pair_env.conn, pair_env.cfg
+    http = TestClient(create_app(cfg, admin_key=KEY))
+
+    def post(**body):
+        return http.post("/api/tag-map/apart", headers=AUTH, json=body).status_code
+
+    assert len(tagmap.view(conn, cfg, "main")["pairs"]) == 1
+    assert http.post("/api/tag-map/apart", json={}).status_code == 401
+    assert post(tags=["Scene/Sky", "Scene/Beach"]) == 200
+    assert tagmap.view(conn, cfg, "main")["pairs"] == []
+    assert post(tags=["Scene/Sky", "Scene/Beach"], apart=False) == 200
+    assert len(tagmap.view(conn, cfg, "main")["pairs"]) == 1
+    assert post(tags=["Scene/Sky", "Scene/Forest"]) == 404
+    assert post(tags=["Scene/Sky"]) == 422
+    actions = [r[0] for r in conn.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 2")]
+    assert actions == ["tagmap.apart.undo", "tagmap.apart"]
+    http.close()
+
+
+def test_a_merged_pair_is_not_suggested(pair_env):
+    _save(
+        pair_env.conn, pair_env.cfg, {"op": "merge", "tags": ["Scene/Beach"], "into": "Scene/Sky"}
+    )
+    assert tagmap.view(pair_env.conn, pair_env.cfg, "main")["pairs"] == []

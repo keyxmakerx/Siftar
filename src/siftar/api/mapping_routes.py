@@ -21,12 +21,19 @@ from ..rules import merged
 from ..rules.model import Rules, load_rules
 from ..tagging import layer as tag_layer
 from ..tagging import tagmap
+from ..tagging.vocab import TagPath
 
 
 class TrashOkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rule: int = Field(ge=0)
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ApartBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tags: tuple[TagPath, TagPath]
+    apart: bool = True
 
 
 def _refused(exc: tag_layer.LayerRefused) -> JSONResponse:
@@ -122,8 +129,14 @@ def routes(
         servers(conn).instance(instance)  # KeyError -> 404 for an unknown server
         return JSONResponse(tagmap.view(conn, cfg, instance))
 
+    def post_apart(conn, request, body):  # noqa: ANN001, ANN202
+        b = ApartBody.model_validate(body)
+        tagmap.set_apart(conn, *b.tags, b.apart)  # KeyError -> 404: never suggested
+        return JSONResponse({"apart": b.apart})
+
     return [
         Route("/api/tag-map", endpoint(get_map)),
+        Route("/api/tag-map/apart", endpoint(post_apart), methods=["POST"]),
         Route("/api/mapping", endpoint(get_layer)),
         Route("/api/mapping", endpoint(post_save), methods=["POST"]),
         Route("/api/mapping/check", endpoint(post_check), methods=["POST"]),

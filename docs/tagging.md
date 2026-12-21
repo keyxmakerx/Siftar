@@ -161,6 +161,14 @@ tags, then each tag's labels. It is made for thousands of tags.
   the keyboard, the map takes the arrow keys, `+`, `-`, `0` for the whole map,
   `Enter`, `M` to merge and `/` to search.
 
+**Look the same** in the filter lists pairs of tags that may mean one thing,
+with a dashed line between them. They come from the last count: either the
+names are the same words and most items of the smaller tag have both, or two
+different models put them on nearly the same items (20 or more). They are only
+suggestions. Siftar never merges a pair unless you press **Merge** and
+confirm. **Not the same** stops a suggestion for good, on every server, and has
+an **Undo** right after.
+
 **Count items** starts a job that works out how many items each tag would be
 on, on the chosen server, from the scores Siftar already has. It applies the
 child-safety check, cutoffs and agreement like a tag run does, but not the

@@ -110,6 +110,7 @@ the API itself, and always start as dry runs.
 | `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
+| `POST /api/tag-map/apart` `{"tags": ["...", "..."], "apart": true}` | Stop suggesting that two tags look the same; `false` suggests them again. 404 if the pair was never suggested |
 | `POST /api/mapping/check` `{"changes": [...]}` | Check changes to the tag mapping without saving: problem codes per change, and counts of what would change, with the rules affected |
 | `POST /api/mapping` `{"base": "<version>", "changes": [...]}` | Save them. A change is `{"op": "merge", "tags": [...], "into": "..."}`, `{"op": "split", "tag": "..."}`, `{"op": "cutoff", "model": "...", "label": "...", "at": 0.6}` or `{"op": "agree", "tag": "...", "models": 2}` (`null` goes back to the mapping file's). 409 `mapping_changed` if something was saved since `base` |
 | `POST /api/mapping/saves/{id}/undo` | Put back what a save replaced, if nothing was saved after it |

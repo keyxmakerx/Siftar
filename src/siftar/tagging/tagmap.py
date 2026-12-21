@@ -11,7 +11,9 @@ so the worker prepares two things in the database:
 * **The counts** (``tag_map_counts``): how many items each tag would be on, on
   one server, from scores already stored. This walks the whole library, so it
   is a job the operator starts. It goes through the ordinary tag plan (safety
-  checks first), without the limits on tags per photo.
+  checks first), without the limits on tags per photo. From the same walk it
+  finds pairs of tags that look like the same thing (``alike.py``), which the
+  page suggests and only the operator can merge.
 
 Neither writes anything to Immich. Labels and tags that suggest a minor are
 left out here, so they never reach the table or the page. Names are the
@@ -22,9 +24,11 @@ to the signed-in page, never logged, reported or audited.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import sqlite3
-from collections import Counter
+from array import array
+from collections import Counter, defaultdict
 from collections.abc import Mapping as MappingT
 from pathlib import Path
 from typing import Any
@@ -38,8 +42,8 @@ from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobResult, JobRunner, JobState, create_job
 from ..rails import KillSwitch
 from ..safelog import Event, Level
+from . import alike, scores
 from . import layer as tag_layer
-from . import scores
 from .safety import indicates_minor
 from .vocab import Mapping, load_mapping, pretty
 
@@ -221,9 +225,10 @@ def run_count_job(
     )
     planner.max_per_asset = NO_LIMIT
     skip = len(cfg.siftar.parent_tag) + 1
-    own: Counter[str] = Counter()
+    on: defaultdict[str, array[int]] = defaultdict(lambda: array("I"))  # tag -> item numbers
     together: Counter[str] = Counter()
     merged = layer.merged()
+    numbers = itertools.count()
 
     kwargs = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
     runner = JobRunner(
@@ -244,7 +249,9 @@ def run_count_job(
         if p.safety_skip:
             runner.report.add("assets_safety_skipped")
         tags = {t[skip:] for t in p.tags}
-        own.update(tags)
+        number = next(numbers)
+        for t in tags:
+            on[t].append(number)
         together.update({layer.tag(t) for t in tags if t in merged})
 
     def remaining(cursor: str | None) -> int:
@@ -253,11 +260,24 @@ def run_count_job(
     result = runner.run(fetch, work, remaining=remaining)
     if result.state is JobState.DONE:
         done = result.report.counts()
+        behind: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
+        for r in conn.execute("SELECT model, label, tag FROM tag_map"):
+            behind[r["tag"]].append((r["model"], r["label"]))
+        pairs = alike.find(on, behind)
         with tx(conn):
             conn.execute("DELETE FROM tag_map_counts WHERE instance = ?", (instance,))
             conn.executemany(
                 "INSERT INTO tag_map_counts(instance, tag, items, together) VALUES (?, ?, ?, ?)",
-                [(instance, t, own[t], together.get(t)) for t in sorted(own.keys() | together)],
+                [
+                    (instance, t, len(on.get(t, ())), together.get(t))
+                    for t in sorted(on.keys() | together)
+                ],
+            )
+            conn.execute("DELETE FROM tag_map_pairs WHERE instance = ?", (instance,))
+            conn.executemany(
+                "INSERT INTO tag_map_pairs(instance, tag_a, tag_b, items, share, why)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                [(instance, q.a, q.b, q.both, round(q.share, 3), q.why) for q in pairs],
             )
             state = {
                 "at": utcnow(),
@@ -267,6 +287,34 @@ def run_count_job(
             }
             kv_set(conn, _count_key(instance), json.dumps(state, sort_keys=True))
     return job_id, result
+
+
+# -- "not the same" -----------------------------------------------------------
+
+
+def set_apart(conn: sqlite3.Connection, a: str, b: str, apart: bool) -> None:
+    """Stop suggesting a pair (on every server), or suggest it again. It
+    changes nothing but the suggestions. KeyError if it was never suggested."""
+    a, b = sorted((a, b))
+    with tx(conn):
+        known = conn.execute(
+            "SELECT 1 FROM tag_map_pairs WHERE tag_a = ? AND tag_b = ?"
+            " UNION SELECT 1 FROM tag_map_apart WHERE tag_a = ? AND tag_b = ?",
+            (a, b, a, b),
+        ).fetchone()
+        if known is None:
+            raise KeyError("pair")
+        if apart:
+            conn.execute(
+                "INSERT OR IGNORE INTO tag_map_apart(tag_a, tag_b, at) VALUES (?, ?, ?)",
+                (a, b, utcnow()),
+            )
+        else:
+            conn.execute("DELETE FROM tag_map_apart WHERE tag_a = ? AND tag_b = ?", (a, b))
+        conn.execute(
+            "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', ?, NULL)",
+            (utcnow(), "tagmap.apart" if apart else "tagmap.apart.undo"),
+        )
 
 
 # -- what the page gets -------------------------------------------------------
@@ -316,6 +364,17 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
             "items": counted["items"],
             "current": counted["version"] == now,
         }
+    # Suggestions between tags still on the map that aren't one tag already.
+    pairs = [
+        [at[r["tag_a"]], at[r["tag_b"]], r["items"], r["share"], r["why"]]
+        for r in conn.execute(
+            "SELECT * FROM tag_map_pairs p WHERE instance = ? AND NOT EXISTS (SELECT 1 FROM"
+            " tag_map_apart x WHERE x.tag_a = p.tag_a AND x.tag_b = p.tag_b)"
+            " ORDER BY items DESC, tag_a, tag_b",
+            (instance,),
+        )
+        if r["tag_a"] in at and r["tag_b"] in at and layer.tag(r["tag_a"]) != layer.tag(r["tag_b"])
+    ]
     return {
         "mapping": path.exists(),
         "indexed_at": index and index["at"],
@@ -329,4 +388,7 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         # Items on a merged tag, each counted once. Only for the merges as
         # they were when the count ran.
         "together": sorted([i, n] for i, n in together.items()),
+        # Tags that look the same: [tag, tag, items with both, share of the
+        # smaller tag's items, "name" or "photos"], most items first.
+        "pairs": pairs,
     }

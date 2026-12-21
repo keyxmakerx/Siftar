@@ -111,7 +111,8 @@ for (let i = 0; i < 10000; i++) {
   tags.push(i % 11 ? `${g}/Name ${i}` : `${g}/Kind ${i % 5}/Name ${i}`);
 }
 tags.sort();
-const data = (merges) => ({ tags, models: ["one"], labels: [], merges, items: null, together: [] });
+const none = { models: ["one"], labels: [], items: null, together: [], pairs: [] };
+const data = (merges) => ({ ...none, tags, merges });
 const place = (merges) => { const t = read(data(merges)); layout(t); return t; };
 const a = place([]), b = place([[3, 4], [5, 4]]);
 const moved = a.filter((t, i) => t.x !== b[i].x || t.y !== b[i].y).length;
