@@ -61,6 +61,11 @@ the next start (a backup is made first). No compose change.
   after a switch to a new version, what the old one had flagged stopped
   counting until the new one had checked the item. And tagging didn't see
   flags from a model that is on but not in your tag mapping.
+- The child-safety filter now also finds written ages under 18 in text read
+  from pictures, descriptions and speech, such as "15 years old" or "aged
+  fifteen". Before, it only knew words such as "child". Items already read are
+  checked for ages only when they are read again, for example after a switch
+  to another model for that text.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

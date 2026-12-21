@@ -450,7 +450,9 @@ def test_description_changed_while_reading_is_skipped(env, conn, clock):
     assert immich.description(target) == "typed meanwhile"
 
 
-def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock):
+@pytest.mark.parametrize("seen", [["Hello kid"], ["I am 15", "years old"]])
+def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock, monkeypatch, seen):
+    monkeypatch.setitem(TEXTS, 5, seen)
     c2, client, immich = env
     set_on(conn, Kind.OCR, True)
     kid = immich.asset_ids()[5]

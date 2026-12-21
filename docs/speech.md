@@ -70,7 +70,7 @@ video's words are capped at `max_chars` (2,000) characters.
 
 Before anything is written, every transcript is screened by the same
 child-safety filter as tags and text, with no setting. A video whose words
-mention children in any way gets nothing from Siftar: its Siftar tags and
+mention children or an age under 18 gets nothing from Siftar: its Siftar tags and
 blocks come off, it is held so nothing is added later, and only a count is
 kept. Videos already held are never downloaded.
 
