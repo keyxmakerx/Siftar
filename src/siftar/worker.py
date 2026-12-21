@@ -14,12 +14,14 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from . import safelog
 from .config import Config
-from .db import kv_set, tx, utcnow
+from .db import connect, kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
 from .immich.client import ImmichClient
 from .instances import make_client
@@ -40,17 +42,59 @@ def _default_client(cfg: Config, instance: str) -> ImmichClient:
     return make_client(cfg, cfg.instance(instance))
 
 
+# The job the worker is running, so a worker that was stopped part way
+# (a restart, an upgrade) can put it back in the queue when it starts again.
+CLAIMED_KV = "worker.claimed"
+# How often in a row the worker came back to the same job at the same batch.
+# A job that takes the worker down each time is paused, not tried for ever.
+RECOVERED_KV = "worker.recovered"
+RECOVER_TRIES = 3
+WORKER_RESUMED = Event("worker.resumed")
+
+
 def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
     row = conn.execute(
         "SELECT * FROM jobs WHERE state = ? ORDER BY id LIMIT 1", (JobState.PENDING.value,)
     ).fetchone()
     if row is None:
         return None
-    cur = conn.execute(
-        "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
-        (JobState.RUNNING.value, row["id"], JobState.PENDING.value),
-    )
+    with tx(conn):
+        cur = conn.execute(
+            "UPDATE jobs SET state = ? WHERE id = ? AND state = ?",
+            (JobState.RUNNING.value, row["id"], JobState.PENDING.value),
+        )
+        if cur.rowcount == 1:
+            kv_set(conn, CLAIMED_KV, str(int(row["id"])))
     return row if cur.rowcount == 1 else None
+
+
+def recover(conn: sqlite3.Connection) -> int | None:
+    """At start: a job the worker was running when it stopped goes back in the
+    queue. It carries on from its last saved batch (writes are idempotent).
+    After RECOVER_TRIES starts without finishing a batch it is paused instead.
+    Jobs run from the command line are never touched."""
+    raw = kv_get(conn, CLAIMED_KV)
+    if raw is None or not raw.isdigit():
+        return None
+    job_id = int(raw)
+    row = conn.execute("SELECT state, batch FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if row is None or row["state"] != JobState.RUNNING.value:
+        with tx(conn):
+            kv_set(conn, CLAIMED_KV, None)
+        return None
+    here = f"{job_id}:{row['batch']}:"
+    last = kv_get(conn, RECOVERED_KV) or ""
+    tries = int(last.removeprefix(here)) + 1 if last.startswith(here) else 1
+    with tx(conn):
+        if tries > RECOVER_TRIES:
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.SIFTAR_FAULT)
+            kv_set(conn, RECOVERED_KV, None)
+        else:
+            set_state(conn, job_id, JobState.PENDING)
+            kv_set(conn, RECOVERED_KV, f"{here}{tries}")
+        kv_set(conn, CLAIMED_KV, None)
+    safelog.emit(WORKER_RESUMED, job=Ref(f"job-{job_id}"), tries=tries)
+    return job_id
 
 
 def run_one(
@@ -65,6 +109,26 @@ def run_one(
     row = claim(conn)
     if row is None:
         return None
+    try:
+        return _run_claimed(conn, cfg, row, client_factory, sleep, clock)
+    finally:
+        # Still "running" means it was cut off: leave the note for recover().
+        with tx(conn):
+            conn.execute(
+                "DELETE FROM kv WHERE key = ? AND NOT EXISTS"
+                " (SELECT 1 FROM jobs WHERE id = ? AND state = ?)",
+                (CLAIMED_KV, int(row["id"]), JobState.RUNNING.value),
+            )
+
+
+def _run_claimed(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    row: sqlite3.Row,
+    client_factory: ClientFactory,
+    sleep,  # noqa: ANN001
+    clock,  # noqa: ANN001
+) -> int:
     # Servers added on the web page since the worker started count too.
     from .server_settings import effective
 
@@ -287,6 +351,39 @@ def tend_autotag(
         safelog.emit(AUTOTAG_FAILED, **safelog.exc_fields(exc))
 
 
+# The worker says it is alive every ALIVE_S seconds, from a thread of its own
+# so a long job can't hide it. The web page reads it to tell "busy" or
+# "idle" from "not running". A time only.
+ALIVE_KV = "worker.alive"
+ALIVE_S = 15.0
+
+
+def note_alive(conn: sqlite3.Connection) -> None:
+    with tx(conn):
+        kv_set(conn, ALIVE_KV, json.dumps({"at": utcnow()}))
+
+
+def _keep_alive(path: Path, stop: threading.Event) -> None:
+    conn = connect(path)
+    try:
+        while True:
+            try:
+                note_alive(conn)
+            except sqlite3.Error as exc:
+                safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
+            if stop.wait(ALIVE_S):
+                return
+    finally:
+        conn.close()
+
+
+def start_alive(path: Path) -> threading.Event:
+    """Start the alive note in the background. Set the returned event to stop it."""
+    stop = threading.Event()
+    threading.Thread(target=_keep_alive, args=(path, stop), name="alive", daemon=True).start()
+    return stop
+
+
 DISK_KV = "disk.usage"
 
 
@@ -356,6 +453,8 @@ def loop(
 ) -> None:
     last_tend = last_ping = -tend_every_s
     keyring = Keyring.for_config(cfg)
+    start_alive(cfg.db_path)
+    recover(conn)
     while True:
         due = time.monotonic() - last_ping >= tend_every_s
         if due:

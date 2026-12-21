@@ -30,6 +30,7 @@ from ..failures import ErrorCode, SiftarError
 from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
 from ..jobs import (
+    ALL,
     JobKind,
     JobMode,
     JobResult,
@@ -236,12 +237,15 @@ def run_describe_job(
         if new_mac is not None:
             stop.observe([new_mac])
 
+    def remaining(cursor: str | None) -> int:
+        return len(p.todo(cursor or "", ALL if live else p.sample, live))
+
     if session is None:
-        return job_id, runner.run(fetch, work)
+        return job_id, runner.run(fetch, work, remaining=remaining)
     try:
         reason = session.begin(rep)
         if reason is not None:
             return job_id, runner.pause(reason)
-        return job_id, runner.run(fetch, work)
+        return job_id, runner.run(fetch, work, remaining=remaining)
     finally:
         session.finish()

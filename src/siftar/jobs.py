@@ -10,6 +10,7 @@ batch, and every write is idempotent, so a repeat changes nothing.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import enum
 import json
@@ -19,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import safelog
-from .db import tx, utcnow
+from .db import kv_get, kv_set, tx, utcnow
 from .failures import FaultClass, classify, next_retry
 from .health import CircuitBreaker
 from .rails import KillSwitch, PauseReason, RailTripped
@@ -67,9 +68,33 @@ JOB_PAUSED = Event("job.paused", Level.WARNING)
 JOB_DONE = Event("job.done")
 JOB_FAILED = Event("job.failed", Level.ERROR)
 JOB_HEARTBEAT = Event("job.heartbeat")
+JOB_STOPPED = Event("job.stopped")
 ASSET_FAILED = Event("asset.failed", Level.WARNING)
 
 HEARTBEAT_S = 600.0
+# How often a running job writes its progress for the page (items looked at
+# so far, and when). The counts themselves are saved once a batch.
+PROGRESS_S = 2.0
+
+# A LIMIT big enough for "all of them", for counting what a job has left.
+ALL = 1_000_000_000
+
+# Remaining(cursor) -> how many items the job still has to look at from
+# ``cursor``, for the page's progress bar (None: not known).
+Remaining = Callable[[str | None], int | None]
+
+
+def _stop_key(job_id: int) -> str:
+    return f"jobs.stop.{int(job_id)}"
+
+
+def ask_stop(conn: sqlite3.Connection, job_id: int) -> None:
+    """Ask a running job to stop after the item it is on. Call inside a transaction."""
+    kv_set(conn, _stop_key(job_id), "1")
+
+
+def stop_asked(conn: sqlite3.Connection, job_id: int) -> bool:
+    return kv_get(conn, _stop_key(job_id)) == "1"
 
 
 def create_job(
@@ -81,12 +106,14 @@ def create_job(
     caps: dict[str, int | float] | None = None,
     rules_version: str | None = None,
     params: dict[str, str | int] | None = None,
+    from_job: int | None = None,
 ) -> int:
+    """Queue a job. ``from_job``: for a live job, the dry run it was written from."""
     now = utcnow()
     with tx(conn):
         cur = conn.execute(
             "INSERT INTO jobs(kind, instance, mode, state, rules_version, caps, params,"
-            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " from_job, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 kind.value,
                 instance,
@@ -95,6 +122,7 @@ def create_job(
                 rules_version,
                 json.dumps(caps or {}),
                 json.dumps(params or {}, sort_keys=True),
+                from_job,
                 now,
                 now,
             ),
@@ -183,16 +211,35 @@ class JobRunner:
         self._clock = clock
         self._sleep = sleep
         self.report = Report(self.kind)
+        if row["batch"] > 0:
+            # Resuming (Continue, or a restart): the saved counts cover the
+            # batches already done, and this run adds to them.
+            self.report.merge(_saved(self.kind, row["counters"]))
         self._last_beat = clock()
+        self._last_progress = clock()
         self._outage_since: float | None = None
+        self._batch_report: Report | None = None
+        self._progress: dict[str, object] = {}
 
     # -- public -----------------------------------------------------------
 
-    def run(self, fetch: Fetch, work: Work) -> JobResult:
+    def run(self, fetch: Fetch, work: Work, *, remaining: Remaining | None = None) -> JobResult:
+        """Walk ``fetch`` to the end. ``remaining`` (optional) says how many
+        items are left from a cursor, so the page can show how far along it is."""
+        try:
+            return self._run(fetch, work, remaining)
+        finally:
+            # A stop asked for applies to this run only.
+            if stop_asked(self.conn, self.job_id):
+                with tx(self.conn):
+                    kv_set(self.conn, _stop_key(self.job_id), None)
+
+    def _run(self, fetch: Fetch, work: Work, remaining: Remaining | None) -> JobResult:
         row = job_row(self.conn, self.job_id)
         cursor: str | None = row["cursor"]
         batch: int = row["batch"]
         set_state(self.conn, self.job_id, JobState.RUNNING)
+        self._start_progress(cursor, remaining)
         safelog.emit(JOB_STARTED, job=self._ref(), kind=self.kind, resume_batch=batch)
         try:
             while True:
@@ -202,9 +249,12 @@ class JobRunner:
                 ids, next_cursor = self._guard(lambda c=cursor: fetch(c))
                 batch += 1
                 batch_report = Report(self.kind)
+                self._batch_report = batch_report
                 for asset_id in ids:
                     self.kill.check()
+                    self._check_stop()
                     self._one(asset_id, batch, work, batch_report)
+                self._batch_report = None
                 self.report.merge(batch_report)
                 self._checkpoint(next_cursor, batch, batch_report)
                 cursor = next_cursor
@@ -214,6 +264,8 @@ class JobRunner:
             return self._pause(trip.reason)
         except _Stop as stop:
             return self._fail(stop.fault)
+        except _StopAsked:
+            return self._stopped()
         set_state(self.conn, self.job_id, JobState.DONE)
         safelog.emit(JOB_DONE, job=self._ref(), **self._summary())
         return JobResult(JobState.DONE, None, self.report)
@@ -250,8 +302,10 @@ class JobRunner:
                 and self._clock() - self._outage_since >= self.limits.max_breaker_wait_s
             ):
                 raise RailTripped(PauseReason.BREAKER)
+            self._tick(waiting=True)
             self._sleep(max(1.0, self.breaker.seconds_until_probe()))
             self.kill.check()
+            self._check_stop()
             self._beat()
 
     def _guard[T](self, fn: Callable[[], T]) -> T:
@@ -313,6 +367,7 @@ class JobRunner:
                 self._outage_since = None
                 rep.add("assets_ok")
                 self._beat()
+                self._tick()
                 return
 
     def _asset_failed(self, asset_id: str, code: str, rep: Report) -> None:
@@ -343,13 +398,76 @@ class JobRunner:
         rep.add("assets_parked" if status is AssetStatus.PARKED else "assets_failed")
         rep.add(f"error.{code}")
         safelog.emit(ASSET_FAILED, job=self._ref(), asset=_safe_ref(asset_id), tries=tries)
+        self._tick()
+
+    # -- progress, for the page -------------------------------------------
+
+    def _done(self) -> int:
+        """Items looked at so far, the batch under way included."""
+        n = _items(self.report)
+        if self._batch_report is not None:
+            n += _items(self._batch_report)
+        return n
+
+    def _start_progress(self, cursor: str | None, remaining: Remaining | None) -> None:
+        done = _items(self.report)
+        left: int | None = None
+        if remaining is not None:
+            try:
+                left = remaining(cursor)
+            except Exception:  # noqa: BLE001 - a progress bar never stops a job
+                left = None
+        now = utcnow()
+        self._progress = {
+            "done": done,
+            "total": None if left is None else done + max(0, int(left)),
+            "since": now,  # when this run started (Continue starts a new one)
+            "since_done": done,
+            "at": now,
+        }
+        self._write_progress()
+
+    def _tick(self, *, waiting: bool = False) -> None:
+        """Note progress every few seconds, so the page can show it's moving."""
+        now = self._clock()
+        same = bool(self._progress.get("waiting")) == waiting
+        if not self._progress or (same and now - self._last_progress < PROGRESS_S):
+            return
+        self._last_progress = now
+        self._progress["done"] = self._done()
+        self._progress["at"] = utcnow()
+        if waiting:
+            self._progress["waiting"] = "service"
+        else:
+            self._progress.pop("waiting", None)
+        self._write_progress()
+
+    def _write_progress(self, *, in_tx: bool = False) -> None:
+        if not self._progress:
+            return
+        total = self._progress.get("total")
+        if isinstance(total, int) and total < self._done():
+            self._progress["total"] = None  # more than expected: say "so far" instead
+        sql = "UPDATE jobs SET progress = ? WHERE id = ?"
+        args = (json.dumps(self._progress, sort_keys=True), self.job_id)
+        if in_tx:
+            self.conn.execute(sql, args)
+        else:
+            with tx(self.conn):
+                self.conn.execute(sql, args)
 
     def _checkpoint(self, cursor: str | None, batch: int, rep: Report) -> None:
+        if self._progress:
+            self._progress["done"] = self._done()
+            self._progress["at"] = utcnow()
+            self._progress.pop("waiting", None)
+            self._last_progress = self._clock()
         with tx(self.conn):
             self.conn.execute(
                 "UPDATE jobs SET cursor = ?, batch = ?, counters = ?, updated_at = ? WHERE id = ?",
                 (cursor, batch, json.dumps(self.report.counts()), utcnow(), self.job_id),
             )
+            self._write_progress(in_tx=True)
         c = rep.counts()
         safelog.emit(
             JOB_BATCH,
@@ -367,6 +485,40 @@ class JobRunner:
             self._last_beat = now
             safelog.emit(JOB_HEARTBEAT, job=self._ref(), ok=self.report["assets_ok"])
 
+    def _check_stop(self) -> None:
+        if stop_asked(self.conn, self.job_id):
+            raise _StopAsked()
+
+    def _stopped(self) -> JobResult:
+        """Stopped from the page while running: kept as it is, like a stop when paused.
+        What it wrote so far stays in the ledger, so History can undo it."""
+        with tx(self.conn):
+            self.conn.execute(
+                "UPDATE jobs SET state = ?, pause_reason = ?, counters = ?, updated_at = ?"
+                " WHERE id = ?",
+                (
+                    JobState.FAILED.value,
+                    PauseReason.OPERATOR.value,
+                    json.dumps(self._merged().counts()),
+                    utcnow(),
+                    self.job_id,
+                ),
+            )
+            kv_set(self.conn, _stop_key(self.job_id), None)
+            if self._progress:
+                self._progress["done"] = self._done()
+                self._progress["at"] = utcnow()
+                self._write_progress(in_tx=True)
+        safelog.emit(JOB_STOPPED, job=self._ref(), **self._summary())
+        return JobResult(JobState.FAILED, PauseReason.OPERATOR, self.report)
+
+    def _merged(self) -> Report:
+        rep = Report(self.kind)
+        rep.merge(self.report)
+        if self._batch_report is not None:
+            rep.merge(self._batch_report)
+        return rep
+
     def _pause(self, reason: PauseReason) -> JobResult:
         set_state(self.conn, self.job_id, JobState.PAUSED, reason)
         safelog.emit(JOB_PAUSED, job=self._ref(), reason=reason)
@@ -378,10 +530,33 @@ class JobRunner:
         return JobResult(JobState.FAILED, PauseReason.SIFTAR_FAULT, self.report)
 
 
+class _StopAsked(Exception):  # noqa: N818
+    """The page asked this job to stop."""
+
+
 class _Stop(Exception):  # noqa: N818
     def __init__(self, fault: BaseException) -> None:
         self.fault = fault
         super().__init__("stop")
+
+
+def _items(rep: Report) -> int:
+    """Items a report has looked at: each ends ok, failed or parked."""
+    return rep["assets_ok"] + rep["assets_failed"] + rep["assets_parked"]
+
+
+def _saved(kind: JobKind, counters: str | None) -> Report:
+    rep = Report(kind)
+    try:
+        saved = json.loads(counters or "{}")
+    except ValueError:
+        return rep
+    if isinstance(saved, dict):
+        for k, v in saved.items():
+            if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                with contextlib.suppress(safelog.PrivacyViolation):
+                    rep.add(k, v)
+    return rep
 
 
 def _safe_ref(asset_id: str) -> Ref | None:

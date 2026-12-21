@@ -464,3 +464,13 @@ def test_plan_shows_album_gate_counts_only(aenv):
     assert gate["value"] == 9 and gate["empty"] == 2 and gate["threshold"] == 100
     blob = repr(p)
     assert "Beach" not in blob and "Outdoors" not in blob and CANARY not in blob
+
+
+@pytest.mark.parametrize("version", [(2, 5, 0), (3, 3, 5), (4, 0, 0)])
+def test_album_owner_is_read_from_every_immich_version(aenv, version):
+    aenv.immich.version = version
+    mine = aenv.immich.user_album([aenv.ids[0]])
+    other = "0b0b0b0b-0000-4000-8000-000000000002"
+    theirs = aenv.immich.user_album([aenv.ids[0]], owner=other)
+    assert aenv.client.album_owner(mine) == MockImmich.OWNER_ID
+    assert aenv.client.album_owner(theirs) == other

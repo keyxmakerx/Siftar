@@ -50,12 +50,17 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .safe{margin:14px 10px 0 14px;padding:12px;border-radius:16px;background:var(--gray);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
 .safe .btn{padding:7px 10px}
 .safe b{color:var(--ink);font-size:13px;display:flex;align-items:center;gap:6px}
+.wk{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:13px;font-weight:600;text-decoration:none}
+.side .safe a.wk{padding:0;min-height:0;border-radius:4px;gap:6px;color:var(--pr)}
+.side .safe a.wk:hover{background:none;text-decoration:underline}
+.wk.warn{color:var(--warn)}
+.dot.busy{background:var(--pr);animation:pulse 1.4s ease-in-out infinite}
 main>div:empty{display:none}
 main:focus{outline:none}
 main{padding:14px 20px 28px 8px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:40px}
 .head h1{margin:0;font-size:20px;font-weight:600}
-.head .end{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.head .end{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .say{font-size:15px;max-width:68ch;margin:0}
 .note{font-size:12px;color:var(--muted);margin:0}
 
@@ -80,6 +85,23 @@ main{padding:14px 20px 28px 8px;display:flex;flex-direction:column;gap:14px;min-
 .stat b{display:block;font-size:24px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
 .bar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,var(--gray));overflow:hidden;min-width:60px}
 .bar div{height:100%;background:var(--pr);border-radius:99px}
+/* a job that moves, but whose total isn't known */
+.bar.busy div{width:30%;animation:slide 1.6s ease-in-out infinite alternate}
+@keyframes slide{from{margin-left:0}to{margin-left:70%}}
+@media (prefers-reduced-motion:reduce){.bar.busy div{width:100%;opacity:.35}}
+.progress{grid-column:1/-1;display:flex;flex-direction:column;gap:5px;margin:4px 0}
+.job .progress p.prog,.progress p.prog{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+.job>p,.job>.counts{grid-column:1}
+.job p.note{font-size:12px}
+.job p.note.warn,.progress p.note.warn{color:var(--warn)}
+.job p.next{color:var(--pr);font-weight:600}
+.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.steps li{border:1px solid var(--line);border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.steps b{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:13px}
+.steps .nr{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--ps);color:var(--pr);font-size:12px;flex:none}
+h2.sub .pill{margin-left:8px;vertical-align:1px}
+.rows{display:flex;flex-direction:column;gap:14px}
+.more{display:flex;justify-content:center}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%}
 th{text-align:left;font-weight:600;color:var(--muted);font-size:12px;padding:6px 10px;border-bottom:1px solid var(--line)}
@@ -167,6 +189,7 @@ label.cb .note{display:block}
   .menu-btn{display:grid}
   .search{display:none}
   .logo{min-width:0}
+  .top .logo span{display:none}
   .top{gap:8px;padding:8px 10px}
   .top .lbl{display:none}
   .pillbtn .nm{max-width:90px}
@@ -174,7 +197,7 @@ label.cb .note{display:block}
   .job{grid-template-columns:minmax(0,1fr)}
   .job .act{grid-row:auto;order:5;justify-content:flex-start}
   main{padding:14px 12px 24px}
-  .g2,.g4{grid-template-columns:1fr}
+  .g2,.g4,.steps{grid-template-columns:1fr}
   .btn,.chip{min-height:44px}
 }
 

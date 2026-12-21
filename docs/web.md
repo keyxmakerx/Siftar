@@ -13,13 +13,26 @@ page, which shows the rules you wrote yourself.
 | Screen | What you can do |
 |---|---|
 | Overview | See what is running, what waits for you, health and totals; switch **Tag new uploads** on or off and see its last check and counts |
-| Jobs | Start a new job (always a dry run), continue, confirm or stop a paused one |
-| Dry runs | Open a dry run's result: counts, safety checks, **Write for real** |
+| Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), safety limits, theme |
+
+## Dry runs and real runs
+
+A **dry run** works out what would change and writes nothing. When it is
+done, **Review** shows its counts and safety checks, with **Write for real**.
+That starts a **real run**, which makes the changes. The two link to each
+other, and a dry run is written once. Jobs marked **Reads only** (check
+library, test a model, sort by style) have nothing to write.
+
+A running job shows how many items it has done, how many in all and about how
+long is left when that is known, and when it last moved. **Stop** ends it
+after the item it is on. The sidebar says whether the **worker** (the service
+that runs jobs) is busy, idle or not running. If the worker restarts during a
+job, the job carries on from its last finished batch.
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.

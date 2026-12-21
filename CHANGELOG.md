@@ -7,11 +7,51 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+Jobs are easier to follow. The database gets two new columns on its own at
+the next start (a backup is made first). No compose change.
+
 ### Added
 
+- Jobs show progress: a bar, items done and in all, about how long is left,
+  and when the job last moved.
+- The sidebar and Overview say whether the worker is busy, idle or not
+  running. A queued job says what it is waiting for.
+- A running job can be stopped. It ends after the item it is on, and what it
+  wrote can be undone from History.
+- A dry run and its real run link to each other. Finished dry runs show under
+  "Waiting for you", on Jobs and on Overview.
+- **Show older** on Jobs and on History, which stopped at 50 entries.
+- The page says so when it can't reach Siftar, instead of showing old numbers.
 - Every release is now tested against real Immich servers (v3 and v4) before
   it is published: tags, rules and transfers are written to a throwaway
   server and undone, and the model converter's hand-off runs for real.
+
+### Changed
+
+- **Dry runs** is no longer a page of its own: Jobs lists everything, sorted
+  into running now, waiting for you, and earlier. "Live" is now "Real run".
+- A dry run can be written for real once. If that run fails or you stop it,
+  you can write it again.
+- Counts of a dry run say "Tags to add", not "Tags added".
+- History lists one line per job instead of one per batch.
+
+### Fixed
+
+- Finished dry runs of text, captions, speech, model tests and library checks
+  had no button to open them.
+- A job that was running when the worker restarted stayed "Running" for ever,
+  and held up tag new uploads. It now goes back in the queue.
+- **Continue** started a job's counts again from zero.
+- With Immich v3 or newer, videos could not be copied or moved to another
+  server, and using one of your own albums in rules (adopt) failed. Immich
+  changed how it reports a video's length and an album's owner.
+- The install guide left out a permission that undoing a transfer into an
+  album needs on the target server: `albumAsset.delete`. Without it the undo
+  pauses; make a new key with it and press **Continue**.
+- **Continue** showed on jobs that would only stop again (the runaway-tag
+  check, or changed rules). They now say what to do, with **New dry run**.
+- Changes from jobs older than the last 50 had no **Undo** in History.
+- The page stopped refreshing while a button on it had the focus.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

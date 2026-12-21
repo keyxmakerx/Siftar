@@ -457,7 +457,12 @@ def run_tag_job(
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
 
-    return job_id, runner.run(fetch, work)
+    def remaining(cursor: str | None) -> int:
+        if scope is not None:
+            return sum(1 for a in scoped if a > (cursor or ""))
+        return scores.count_after(conn, instance, planner.all_versions, cursor)
+
+    return job_id, runner.run(fetch, work, remaining=remaining)
 
 
 def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:

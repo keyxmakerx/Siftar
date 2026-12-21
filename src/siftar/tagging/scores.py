@@ -97,6 +97,23 @@ def _frames(body: dict) -> Frames | None:
     )
 
 
+def count_after(
+    conn: sqlite3.Connection, instance: str, versions: Mapping[str, str], after: str | None
+) -> int:
+    """How many asset ids ``page`` would still walk after ``after``."""
+    if not versions:
+        return 0
+    clauses = " OR ".join("(model = ? AND model_version = ?)" for _ in versions)
+    args: list[object] = [instance, after or ""]
+    for m, v in sorted(versions.items()):
+        args += [m, v]
+    sql = (
+        "SELECT COUNT(DISTINCT asset_id) FROM scores WHERE instance = ? AND asset_id > ?"  # noqa: S608
+        f" AND ({clauses})"  # clauses hold placeholders only
+    )
+    return int(conn.execute(sql, args).fetchone()[0])
+
+
 def page(
     conn: sqlite3.Connection,
     instance: str,

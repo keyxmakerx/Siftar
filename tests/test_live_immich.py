@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -71,9 +72,24 @@ def documented_permissions(rows: list[str]) -> list[str]:
     return sorted(out)
 
 
+def video(rgb: tuple[int, int, int]) -> bytes:
+    """Four seconds of a flat colour, made by this machine's ffmpeg or the image's."""
+    colour = "0x" + bytes(rgb).hex()
+    cmd = ["ffmpeg"]
+    if not shutil.which("ffmpeg"):
+        cmd = ["docker", "run", "--rm", "--entrypoint", "ffmpeg", IMAGE]
+    cmd += ["-v", "error", "-f", "lavfi", "-i", f"color={colour}:s=480x480:r=10:d=4"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"]
+    cmd += ["-movflags", "frag_keyframe+empty_moov", "pipe:1"]
+    return subprocess.run(cmd, check=True, capture_output=True, timeout=120).stdout
+
+
 def picture(rgb: tuple[int, int, int], n: int) -> bytes:
-    """A flat colour; ``n`` changes one corner so that every file is different."""
-    im = Image.new("RGB", (640, 480), rgb)
+    """A flat colour; ``n`` changes one corner so that every file is different.
+
+    Square, because the tiny model averages the padding other shapes get.
+    """
+    im = Image.new("RGB", (480, 480), rgb)
     im.paste((n * 7 % 256, n * 13 % 256, n * 29 % 256), (0, 0, 8, 8))
     buf = io.BytesIO()
     im.save(buf, "PNG")
@@ -98,12 +114,12 @@ class Account:
         body = {"name": "siftar", "permissions": permissions}
         return self.call("POST", "/api-keys", json=body)["secret"]
 
-    def upload(self, data: bytes, n: int, taken: dt.datetime) -> str:
+    def upload(self, data: bytes, n: int, taken: dt.datetime, kind: str = "image/png") -> str:
         when = taken.isoformat().replace("+00:00", "Z")
         form = {"fileCreatedAt": when, "fileModifiedAt": when}
         if self.call("GET", "/server/version")["major"] < 4:
             form |= {"deviceAssetId": f"live-{n}", "deviceId": "live-test"}
-        files = {"assetData": (f"made-up-{n}.png", data, "image/png")}
+        files = {"assetData": (f"made-up-{n}.{kind[-3:]}", data, kind)}
         return self.call("POST", "/assets", data=form, files=files)["id"]
 
     def all_assets(self, **query: Any) -> list[str]:
@@ -254,6 +270,9 @@ def live(tmp_path_factory) -> Live:
             # Pictures of one colour are 2 seconds apart (a burst), colours a day apart.
             taken = t0 + dt.timedelta(days=c, seconds=2 * k)
             main.ids.setdefault(colour, []).append(main.upload(picture(rgb, n), n, taken))
+    # One video, so that playback, frames and copying a video are covered too.
+    clip = video(COLOURS["Night"])
+    main.ids["Night"].append(main.upload(clip, n + 1, t0 + dt.timedelta(days=9), "video/mp4"))
     everything = [i for ids in main.ids.values() for i in ids]
     for i in everything:
         wait_for(
@@ -394,11 +413,11 @@ def test_transfer_and_undo(live, mode, colour):
     s("transfer", "plan", *args)
     assert backup.all_assets() == []
     done = s("transfer", "apply", *args, *confirm)
-    assert done["counts"]["copied"] == PER_COLOUR
+    assert done["counts"]["copied"] == len(ids)
 
     copies = backup.all_assets()
     assert {backup.call("GET", f"/assets/{i}")["checksum"] for i in copies} == sums
-    assert len(copies) == PER_COLOUR
+    assert len(copies) == len(ids)
     want = {i: dict(v) for i, v in picked.items()}
     if mode == "move":
         for i in ids:
