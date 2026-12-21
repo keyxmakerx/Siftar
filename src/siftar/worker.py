@@ -158,6 +158,12 @@ def _run_claimed(
             if batch_stale(conn, cfg, row):
                 set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
                 return job_id
+        if kind is JobKind.TAG_MAP:
+            # Reads the database only: needs no key and no Immich.
+            from .tagging.tagmap import run_count_job
+
+            run_count_job(conn, cfg, instance, job_id=job_id, **kw)
+            return job_id
         try:
             client_cm = client_factory(cfg, instance)
         except SecretMissing:
@@ -363,6 +369,13 @@ def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(TEND_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_tag_map(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Keep the Tag map page's list of tags and labels current."""
+    from .tagging.tagmap import tend
+
+    tend(conn, cfg)
+
+
 def tend_servers(
     conn: sqlite3.Connection, cfg: Config, keyring: Keyring, *, ping: bool = False
 ) -> None:
@@ -543,6 +556,7 @@ def loop(
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()
                 tend_models(conn, cfg)
+                tend_tag_map(conn, cfg)
             tend_autotag(conn, cfg)
             tend_captions(conn, cfg)
             tend_speech(conn, cfg)

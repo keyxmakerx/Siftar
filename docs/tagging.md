@@ -102,7 +102,8 @@ The dry run counts labels left out this way (`tags_short_of_share`).
 Models have their own words for things: one says "dog", another "canine". If
 your mapping gives them different tags, you can merge the tags without
 editing the file. Siftar keeps these changes in its database, on top of
-`mapping.toml`, which it never rewrites:
+`mapping.toml`, which it never rewrites. Merge and split on the web page's
+[Tag map](#the-tag-map); the other two are in the [control API](api.md) for now:
 
 - **Merge** tags into one. Every label keeps the threshold it had. The merged
   tag's own family decides the per-item limit, how many models must agree and
@@ -137,6 +138,48 @@ What happens next:
   it.
 - Tags and labels that suggest a minor can't be used here. The child-safety
   check reads the models' own labels before any of this applies.
+
+## The Tag map
+
+**Tag map** on the web page shows every tag your mapping can give, with the
+model labels behind it, as a mind map you can zoom: groups first, then their
+tags, then each tag's labels. It is made for thousands of tags.
+
+- Scroll or pinch to zoom, drag to move, click an area to fly into it. The
+  small overview shows where you are. A tag's place depends only on the tags
+  you have, so nothing moves when you merge.
+- **Find a tag or label** flies to it. The filter fades everything but merged
+  tags, tags with or without items, or one model's tags.
+- **To merge**, zoom in until tags show as pills and drag one onto the other
+  (on a phone, hold it first). For tags far apart, open one and press **Merge
+  with...**. For many at once, press **Select** and click them or drag a box
+  around them. You pick the name to keep, and see which of your rules use the
+  tags, before anything is saved.
+- **Take out** and **Split all** on the open tag take a merge apart. **Undo**
+  puts back the last change.
+- **List** shows the same as text, for small screens and screen readers. With
+  the keyboard, the map takes the arrow keys, `+`, `-`, `0` for the whole map,
+  `Enter`, `M` to merge and `/` to search.
+
+**Look the same** in the filter lists pairs of tags that may mean one thing,
+with a dashed line between them. They come from the last count: either the
+names are the same words and most items of the smaller tag have both, or two
+different models put them on nearly the same items (20 or more). They are only
+suggestions. Siftar never merges a pair unless you press **Merge** and
+confirm. **Not the same** stops a suggestion for good, on every server, and has
+an **Undo** right after.
+
+**Count items** starts a job that works out how many items each tag would be
+on, on the chosen server, from the scores Siftar already has. It applies the
+child-safety check, cutoffs and agreement like a tag run does, but not the
+limits on tags per item, and it changes nothing in Immich. Items the last
+library check no longer saw don't count. A merged tag says
+"up to" until the next count, because one item can have had both tags. A count
+that was stopped starts over.
+
+The worker keeps the list of labels current: after a change to the mapping
+file, a model or one of your own tags, the map follows within about a minute.
+Groups that are switched off, and names that suggest a minor, are never on it.
 
 ## Adding your own tags later
 
