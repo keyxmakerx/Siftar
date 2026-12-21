@@ -22,6 +22,14 @@ the next start (a backup is made first). No compose change.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- **Switch off** on every active model in the Models table. Before, the only
+  way to turn a model off was Switch back on its last switch, which went away
+  as soon as another model was switched. It shows a dry run first, and
+  **Switch back** in History turns the model on again. The version stays
+  downloaded and tested.
+- Switching a model off never loosens the child-safety filter: an item it had
+  stopped stays stopped, whichever models are on. If it is the last model with
+  the child-safety labels, the page says so before you confirm.
 
 ### Changed
 

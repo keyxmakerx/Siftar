@@ -42,7 +42,7 @@ from ..jobs import (
 from ..models import store as mstore
 from ..rails import KillSwitch, PauseReason, SameTagStop, WriteBudget, WriteLimits
 from ..safelog import Report
-from ..tagging import safety
+from ..tagging import safety, scores
 from ..tagging.writer import TagWriter
 from . import blocks
 from .blocks import Kind
@@ -111,7 +111,10 @@ def settings_version(p: Producer) -> str:
 
 
 def image_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
-    """True if any active model's stored scores trip the minor-safety filter."""
+    """True if any active model's stored scores trip the minor-safety filter, or
+    the latest ones of a model that is switched off (as in the tag plan)."""
+    if scores.off_flagged(conn, instance, asset_id):
+        return True
     for r in conn.execute(
         "SELECT model, model_version, output FROM scores WHERE instance = ? AND asset_id = ?",
         (instance, asset_id),
