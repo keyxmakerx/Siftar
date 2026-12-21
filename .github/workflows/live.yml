@@ -1,0 +1,84 @@
+name: live
+
+# Siftar for real, before every release (release.yml) and on every pull
+# request (ci.yml):
+#   - "immich" builds the CPU image and runs its commands against a brand new
+#     Immich server with generated pictures: tags, rules and transfers are
+#     written, then undone, and the library must be as it was before;
+#   - "converter" runs the "Add" hand-off with the real converter child.
+# The Immich server lives and dies with the job. The moving tags (v3, v4) are
+# on purpose: they are what people's servers run today.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  immich:
+    name: immich ${{ matrix.immich }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - immich: v3
+            db: 14-vectorchord0.4.3-pgvectors0.2.0
+          - immich: v4
+            db: 19-vectorchord1.5.0-upgrade
+    env:
+      IMMICH_VERSION: ${{ matrix.immich }}
+      IMMICH_DB_TAG: ${{ matrix.db }}
+      COMPOSE_FILE: tests/live/immich.compose.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the Siftar image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: siftar:live
+          cache-from: type=gha,scope=cpu
+      - name: Install
+        run: |
+          python -m pip install --require-hashes -r requirements/cpu.lock
+          python -m pip install --no-deps -e .
+          python -m pip install pytest onnx
+      - name: Start a throwaway Immich
+        run: docker compose up -d --wait --wait-timeout 300
+      - name: Write, then undo, against it
+        env:
+          SIFTAR_LIVE_IMMICH: http://127.0.0.1:2283
+          SIFTAR_LIVE_IMAGE: siftar:live
+          SIFTAR_LOG_STRICT: "1"
+        run: pytest -v tests/test_live_immich.py
+      - name: Immich's log (made-up data only)
+        if: failure()
+        run: docker compose logs --tail 200
+
+  converter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --require-hashes -r requirements/converter.lock
+          python -m pip install --no-deps -e .
+          python -m pip install pytest
+      - name: The Add hand-off with the real converter
+        env:
+          SIFTAR_LOG_STRICT: "1"
+        run: |
+          python -c "import torch, safetensors"  # without them the test would be skipped
+          pytest -v tests/test_convert_handoff.py

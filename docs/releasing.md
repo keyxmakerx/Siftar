@@ -15,6 +15,10 @@ On every push to `main`, the `release` workflow checks whether the version in
 version, the workflow:
 
 - runs the linters and the tests with strict privacy logging,
+- runs the CPU image against brand new Immich servers (the current v3 and v4)
+  with generated pictures: tags, rules and transfers are written and undone,
+  and the library must end up as it began. It also runs the model converter's
+  hand-off with the real converter. If either fails, nothing is published,
 - builds the CPU, Vulkan and ROCm images, starts each one without a network
   or a GPU as a smoke test, and pushes them to `ghcr.io/<owner>/siftar` as
   `0.2.0`, `0.2` and `latest` (CPU), `0.2.0-vulkan` and `vulkan`, and

@@ -7,6 +7,12 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- Every release is now tested against real Immich servers (v3 and v4) before
+  it is published: tags, rules and transfers are written to a throwaway
+  server and undone, and the model converter's hand-off runs for real.
+
 ## [0.1.0-beta.6] - 2026-12-21
 
 A fix for beta 5's **Add** button for Hydra. No compose or database change.

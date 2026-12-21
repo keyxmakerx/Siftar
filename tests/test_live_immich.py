@@ -1,0 +1,457 @@
+"""Siftar against a real, throwaway Immich server: write, then undo.
+
+The other tests use an in-memory Immich, which only knows what we think
+Immich does. This one runs the real ``siftar`` command line against the real
+server, and looks at the result through Immich's own API. After each undo the
+whole library must be exactly as it was before.
+
+Skipped unless SIFTAR_LIVE_IMMICH holds the server's address. The server must
+be brand new: the test makes the first account itself and stops if there is
+one already, so it can't run against an Immich anyone uses. Pictures are
+generated flat colours. See tests/live/immich.compose.yaml, and
+.github/workflows/live.yml for how CI runs it.
+
+With SIFTAR_LIVE_IMAGE set, commands run in that Siftar image instead of from
+the source tree, read-only and without capabilities, as in compose.yaml.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+from PIL import Image
+from test_scoring import NAME, install_model
+
+from siftar.health import BreakerConfig, CircuitBreaker
+from siftar.immich.client import ImmichClient
+from siftar.models.store import ModelStore
+
+URL = os.environ.get("SIFTAR_LIVE_IMMICH", "").rstrip("/")
+IMAGE = os.environ.get("SIFTAR_LIVE_IMAGE", "")
+pytestmark = pytest.mark.skipif(not URL, reason="SIFTAR_LIVE_IMMICH is not set")
+
+ROOT = Path(__file__).parent.parent
+# What the tiny model answers for each colour (see test_scoring.W).
+COLOURS = {
+    "Sky": (40, 90, 230),
+    "Grass": (40, 200, 40),
+    "Sunset": (230, 60, 40),
+    "Night": (10, 10, 10),
+}
+PER_COLOUR = 3
+USER_TAG = "My own/Tag"
+KEYS = {
+    "main": ["Every key", "Tagging", "Rules: albums", "Rules: archive, favourite, rating"]
+    + ["Rules: stacks", "Rules: trash", "Rules: rename", "Rules: duplicates as stacks"]
+    + ["Transfers: the source", "Transfers in move mode"],
+    "backup": ["Every key", "Transfers: the target"],
+}
+
+
+def documented_permissions(rows: list[str]) -> list[str]:
+    """The permissions docs/install.md tells people to tick, so the docs are tested too."""
+    text = (ROOT / "docs/install.md").read_text()
+    out: set[str] = set()
+    for row in rows:
+        line = next(x for x in text.splitlines() if x.startswith(f"| {row}"))
+        out |= set(re.findall(r"`(\w+\.\w+)`", line.split("|")[2]))
+    return sorted(out)
+
+
+def picture(rgb: tuple[int, int, int], n: int) -> bytes:
+    """A flat colour; ``n`` changes one corner so that every file is different."""
+    im = Image.new("RGB", (640, 480), rgb)
+    im.paste((n * 7 % 256, n * 13 % 256, n * 29 % 256), (0, 0, 8, 8))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+@dataclass
+class Account:
+    """One Immich user, seen through Immich's own API with a full session."""
+
+    http: httpx.Client
+    user_id: str
+    ids: dict[str, list[str]] = field(default_factory=dict)  # colour -> asset ids
+
+    def call(self, method: str, path: str, **kw: Any) -> Any:
+        r = self.http.request(method, path, **kw)
+        # Everything on this server is made up, so its answer may be shown.
+        assert r.is_success, f"{method} {path}: {r.status_code} {r.text[:500]}"
+        return r.json() if r.content else None
+
+    def api_key(self, permissions: list[str]) -> str:
+        body = {"name": "siftar", "permissions": permissions}
+        return self.call("POST", "/api-keys", json=body)["secret"]
+
+    def upload(self, data: bytes, n: int, taken: dt.datetime) -> str:
+        when = taken.isoformat().replace("+00:00", "Z")
+        form = {"fileCreatedAt": when, "fileModifiedAt": when}
+        if self.call("GET", "/server/version")["major"] < 4:
+            form |= {"deviceAssetId": f"live-{n}", "deviceId": "live-test"}
+        files = {"assetData": (f"made-up-{n}.png", data, "image/png")}
+        return self.call("POST", "/assets", data=form, files=files)["id"]
+
+    def all_assets(self, **query: Any) -> list[str]:
+        body = {"size": 1000, **query}
+        return sorted(
+            a["id"] for a in self.call("POST", "/search/metadata", json=body)["assets"]["items"]
+        )
+
+    def snapshot(self) -> dict[str, dict[str, Any]]:
+        """All that Siftar could have changed, per asset."""
+        albums: dict[str, set[str]] = {}
+        for a in self.call("GET", "/albums"):
+            for i in self.all_assets(albumIds=[a["id"]]):
+                albums.setdefault(i, set()).add(a["albumName"])
+        out = {}
+        for i in sorted({x for ids in self.ids.values() for x in ids}):
+            a = self.call("GET", f"/assets/{i}")
+            out[i] = {
+                "tags": sorted(t["value"] for t in a.get("tags") or []),
+                "favorite": a["isFavorite"],
+                "visibility": a["visibility"],
+                "trashed": a["isTrashed"],
+                "rating": a["exifInfo"].get("rating"),
+                "description": a["exifInfo"].get("description") or "",
+                "stacked": a.get("stack") is not None,
+                "albums": sorted(albums.get(i, ())),
+            }
+        return out
+
+
+def wait_for(check, what: str, timeout_s: float = 120) -> None:  # noqa: ANN001
+    end = time.monotonic() + timeout_s
+    while not check():
+        assert time.monotonic() < end, f"timed out waiting for {what}"
+        time.sleep(0.5)
+
+
+def settles_at(acct: Account, want: dict[str, dict[str, Any]]) -> None:
+    """The library is ``want``, and still is once Immich's background jobs ran.
+
+    Immich writes tags and ratings to sidecar files and reads them back later;
+    a change that comes back that way would be a failed undo.
+    """
+    end = time.monotonic() + 30
+    while (got := acct.snapshot()) != want and time.monotonic() < end:
+        time.sleep(1)
+    assert got == want
+    time.sleep(5)
+    assert acct.snapshot() == want
+
+
+class Siftar:
+    """The real command line, one process per command, with its own folders."""
+
+    def __init__(self, home: Path, keys: dict[str, str]) -> None:
+        self.home = home
+        for d in ("data", "secrets", "models", "rules"):
+            (home / d).mkdir()
+        roles = {"main": ["tag", "reorganize", "source"], "backup": ["target"]}
+        toml = [
+            f'[siftar]\ndata_dir = "{home}/data"\nsecrets_dir = "{home}/secrets"',
+            f'[models]\ndir = "{home}/models"',
+            f'[tagging]\nmapping = "{home}/mapping.toml"',
+            f'[rules]\nfile = "{home}/rules/rules.toml"\nallow_trash = true',
+            "[rails]\nwrites_per_minute = 6000",
+            "[transfer]\nmin_free_bytes = 0",
+            "[retry]\nschedule_s = [1, 2]",
+        ]
+        for name, key in keys.items():
+            f = home / "secrets" / f"{name}.key"
+            f.write_text(key + "\n")
+            f.chmod(0o600)
+            toml.append(
+                f'[[instances]]\nname = "{name}"\nurl = "{URL}"\nkey_file = "{name}.key"\n'
+                f"roles = {json.dumps(roles[name])}"
+            )
+        (home / "siftar.toml").write_text("\n".join(toml) + "\n")
+        (home / "mapping.toml").write_text(
+            "".join(
+                f'[[labels]]\nmodel = "{NAME}"\nlabel = "{c.lower()}"\ntag = "Scene/{c}"\n'
+                "threshold = 0.6\n"
+                for c in COLOURS
+            )
+        )
+
+    def __call__(self, *args: str, code: int = 0) -> dict[str, Any]:
+        cmd = [sys.executable, "-m", "siftar"]
+        if IMAGE:
+            cmd = ["docker", "run", "--rm", "--read-only", "--cap-drop", "ALL"]
+            cmd += ["--security-opt", "no-new-privileges:true", "--network", "host"]
+            cmd += ["--tmpfs", "/tmp", "--user", f"{os.getuid()}:{os.getgid()}"]
+            cmd += ["-v", f"{self.home}:{self.home}", IMAGE]
+        cmd += ["--config", str(self.home / "siftar.toml"), *args]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        # Output is counts, codes and ids only, by design.
+        assert r.returncode == code, (
+            f"siftar {' '.join(args)}: {r.returncode}\n{r.stdout}{r.stderr}"
+        )
+        return json.loads(r.stdout)
+
+    def undo(self, kind: str, job: int, *where: str) -> dict[str, int]:
+        """Dry run, then for real. Returns the live counts; nothing may be left over."""
+        dry = self(kind, "undo", str(job), *where)["counts"]
+        live = self(kind, "undo", str(job), *where, "--live")["counts"]
+        assert "undo_conflicts" not in live, live
+        assert dry["assets_changed"] == live["assets_changed"]
+        return live
+
+
+@dataclass
+class Live:
+    main: Account
+    backup: Account
+    siftar: Siftar
+    keys: dict[str, str]
+
+
+@pytest.fixture(scope="module")
+def live(tmp_path_factory) -> Live:
+    # Two locks against ever running on someone's own server: this computer
+    # only, and only a server that has never had an account.
+    assert urlsplit(URL).hostname in ("127.0.0.1", "localhost"), "use a throwaway local server"
+    api = URL + "/api"
+
+    def session(email: str) -> Account:
+        c = httpx.Client(base_url=api, timeout=60)
+        r = c.post("/auth/login", json={"email": email, "password": "throwaway-1"})
+        assert r.is_success, r.status_code
+        body = r.json()
+        c.cookies.clear()
+        c.headers["authorization"] = f"Bearer {body['accessToken']}"
+        return Account(c, body["userId"])
+
+    config = httpx.get(f"{api}/server/config", timeout=60).json()
+    assert config["isInitialized"] is False, "this Immich already has an account: not touching it"
+    who = {"email": "main@example.org", "password": "throwaway-1", "name": "Main"}
+    assert httpx.post(f"{api}/auth/admin-sign-up", json=who, timeout=60).is_success
+    main = session("main@example.org")
+    who = {"email": "backup@example.org", "password": "throwaway-1", "name": "Backup"}
+    main.call("POST", "/admin/users", json=who)
+    backup = session("backup@example.org")
+
+    t0 = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+    n = 0
+    for c, (colour, rgb) in enumerate(COLOURS.items()):
+        for k in range(PER_COLOUR):
+            n += 1
+            # Pictures of one colour are 2 seconds apart (a burst), colours a day apart.
+            taken = t0 + dt.timedelta(days=c, seconds=2 * k)
+            main.ids.setdefault(colour, []).append(main.upload(picture(rgb, n), n, taken))
+    everything = [i for ids in main.ids.values() for i in ids]
+    for i in everything:
+        wait_for(
+            lambda i=i: (
+                main.http.get(f"/assets/{i}/thumbnail", params={"size": "preview"}).is_success
+            ),
+            "previews",
+        )
+
+    # Things the user did, which must survive all that follows.
+    sky, grass = main.ids["Sky"], main.ids["Grass"]
+    tag = main.call("PUT", "/tags", json={"tags": [USER_TAG]})[0]["id"]
+    main.call("PUT", "/tags/assets", json={"tagIds": [tag], "assetIds": sky[:2]})
+    main.call("POST", "/albums", json={"albumName": "My own album", "assetIds": grass})
+    main.call("PUT", "/assets", json={"ids": sky[:1], "isFavorite": True})
+    main.call("PUT", "/assets", json={"ids": grass[:1], "rating": 2})
+    main.call("PUT", f"/assets/{sky[0]}", json={"description": "Made-up words"})
+    wait_for(lambda: main.snapshot()[grass[0]]["rating"] == 2, "the rating")
+    time.sleep(5)  # sidecar jobs
+
+    keys = {
+        "main": main.api_key(documented_permissions(KEYS["main"])),
+        "backup": backup.api_key(documented_permissions(KEYS["backup"])),
+    }
+    siftar = Siftar(tmp_path_factory.mktemp("siftar"), keys)
+    store = ModelStore(siftar.home / "models")
+    m = install_model(store.root)
+    store.write_receipt(m, files=len(m.files), nbytes=sum(f.bytes or 0 for f in m.files))
+    siftar("models", "test", m.key)
+    siftar("models", "activate", m.key)
+    for name in keys:
+        siftar("pin", "--instance", name)
+    return Live(main, backup, siftar, keys)
+
+
+def tag_everything(live: Live) -> tuple[int, dict[str, int]]:
+    s = live.siftar
+    s("inventory", "--instance", "main")
+    s("score", "--instance", "main", "--model", NAME)
+    s("tag", "plan", "--instance", "main")
+    r = s("tag", "apply", "--instance", "main")
+    return r["job"], r["counts"]
+
+
+def test_tags_go_on_and_come_off(live):
+    before = live.main.snapshot()
+    n = len(before)
+    s = live.siftar
+    assert s("inventory", "--instance", "main")["state"] == "done"
+    assert s("score", "--instance", "main", "--model", NAME)["state"] == "done"
+
+    plan = s("tag", "plan", "--instance", "main")["counts"]
+    assert plan["tags_added"] == n and plan["assets_changed"] == n
+    assert live.main.snapshot() == before  # a dry run writes nothing
+
+    done = s("tag", "apply", "--instance", "main")
+    assert done["counts"]["tags_added"] == n
+    want = {i: dict(v) for i, v in before.items()}
+    for colour, ids in live.main.ids.items():
+        for i in ids:
+            want[i]["tags"] = sorted([*before[i]["tags"], f"Siftar/Scene/{colour}"])
+    settles_at(live.main, want)
+
+    again = s("tag", "apply", "--instance", "main")["counts"]
+    assert again["assets_unchanged"] == n and "tags_added" not in again
+
+    undone = s.undo("tag", done["job"], "--instance", "main")
+    assert undone["tags_removed"] == n
+    settles_at(live.main, before)
+
+
+RULES = """
+album_prefix = "Siftar: "
+stack_within_s = 5
+[[rules]]
+title = "Sky"
+when = { all = ["Scene/Sky"] }
+then = { album = "Sky", favorite = true }
+[[rules]]
+title = "Grass"
+when = { all = ["Scene/Grass"] }
+then = { archive = true, rating = 4 }
+[[rules]]
+title = "Sunset"
+when = { all = ["Scene/Sunset"] }
+then = { stack = true }
+[[rules]]
+title = "Night"
+when = { all = ["Scene/Night"] }
+then = { trash = true }
+"""
+
+
+def test_rules_apply_and_undo(live):
+    before = live.main.snapshot()
+    tag_job, _ = tag_everything(live)
+    tagged = live.main.snapshot()
+    s = live.siftar
+    (s.home / "rules/rules.toml").write_text(RULES)
+    s("rules", "plan", "--instance", "main")
+    assert live.main.snapshot() == tagged
+    done = s(
+        "rules", "apply", "--instance", "main", "--confirm-large", "--confirm-trash", "main"
+    )  # fmt: skip
+
+    want = {i: dict(v) for i, v in tagged.items()}
+    for i in live.main.ids["Sky"]:
+        want[i] |= {"favorite": True, "albums": ["Siftar: Sky"]}
+    for i in live.main.ids["Grass"]:
+        want[i] |= {"visibility": "archive", "rating": 4}
+    for i in live.main.ids["Sunset"]:
+        want[i] |= {"stacked": True}
+    for i in live.main.ids["Night"]:
+        want[i] |= {"trashed": True}
+    settles_at(live.main, want)
+
+    s.undo("rules", done["job"], "--instance", "main")
+    settles_at(live.main, tagged)
+    s.undo("tag", tag_job, "--instance", "main")
+    settles_at(live.main, before)
+
+
+@pytest.mark.parametrize(("mode", "colour"), [("copy", "Sunset"), ("move", "Night")])
+def test_transfer_and_undo(live, mode, colour):
+    main, backup, s = live.main, live.backup, live.siftar
+    before = main.snapshot()
+    ids = main.ids[colour]
+    title = f"Picked to {mode}"
+    album = main.call("POST", "/albums", json={"albumName": title, "assetIds": ids})["id"]
+    picked = main.snapshot()
+    sums = {main.call("GET", f"/assets/{i}")["checksum"] for i in ids}
+
+    args = ["--from", "main", "--to", "backup", "--album", album, "--into", colour]
+    confirm = []
+    if mode == "move":
+        args.append("--move")
+        confirm = ["--confirm-target", "backup"]
+    s("transfer", "plan", *args)
+    assert backup.all_assets() == []
+    done = s("transfer", "apply", *args, *confirm)
+    assert done["counts"]["copied"] == PER_COLOUR
+
+    copies = backup.all_assets()
+    assert {backup.call("GET", f"/assets/{i}")["checksum"] for i in copies} == sums
+    assert len(copies) == PER_COLOUR
+    want = {i: dict(v) for i, v in picked.items()}
+    if mode == "move":
+        for i in ids:
+            want[i] |= {"trashed": True}
+        # Items in the trash aren't listed in their album until they come back.
+        for i in ids:
+            want[i]["albums"] = main.snapshot()[i]["albums"]
+    settles_at(main, want)
+
+    s.undo("transfer", done["job"], "--to", "backup")
+    settles_at(main, picked)
+    assert backup.all_assets() == []
+    assert all(backup.call("GET", f"/assets/{i}")["isTrashed"] for i in copies)
+    main.call("DELETE", f"/albums/{album}")
+    assert main.snapshot() == before
+
+
+def test_the_other_calls_siftar_makes(live):
+    """Client calls the jobs above don't reach, against the real answers."""
+    main = live.main
+    before = main.snapshot()
+    a, b = main.ids["Sky"][1], main.ids["Sky"][0]
+    breaker = CircuitBreaker("main", BreakerConfig(consecutive_failures=5, cooldown_s=300))
+    with ImmichClient(URL, live.keys["main"], breaker) as c:
+        assert c.identity().key_owner == main.user_id
+        assert c.key_permissions() == documented_permissions(KEYS["main"])
+        assert isinstance(c.server_ocr(), bool)
+        assert c.duplicates() == []
+
+        # Text blocks: onto an empty description and back to empty, and onto the user's own.
+        for i, mine in ((a, ""), (b, "Made-up words")):
+            assert c.description(i) == mine
+            c.set_description(i, mine + "\nA block")
+            assert c.description(i) == mine + "\nA block"
+            c.set_description(i, mine)
+            assert c.description(i) == mine
+
+        # Small pages, and "changed since", which tag new uploads lives on.
+        seen = [x.id for page, _ in c.iter_assets(page_size=5) for x in page]
+        assert sorted(seen) == sorted(before) and len(seen) == len(set(seen))
+        future = [
+            x for page, _ in c.iter_assets(updated_after="2099-01-01T00:00:00.000Z") for x in page
+        ]
+        assert future == []
+
+        album = c.create_album("Siftar: made up")
+        c.rename_album(album, "Siftar: renamed")
+        assert c.album_ids_named("Siftar: renamed") == [album]
+        assert c.album_owner(album) == main.user_id
+        assert c.album_owner("00000000-0000-4000-8000-000000000000") is None
+        c.add_to_album(album, a)
+        assert c.album_members(album) == [a] and album in c.album_ids(a)
+        c.remove_from_album(album, a)
+        assert c.album_members(album) == []
+        main.call("DELETE", f"/albums/{album}")
+    settles_at(main, before)
