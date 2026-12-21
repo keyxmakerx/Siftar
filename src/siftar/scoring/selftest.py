@@ -5,7 +5,9 @@ Two parts:
 * **Generated pictures** (flat colours, a gradient, seeded noise, odd shapes,
   a transparent image) check that the model loads, gives one finite score
   per label between 0 and 1, and gives the same answer twice.
-* **Your test pictures** (optional): a folder of public, safe-for-work
+* **Generated sounds** instead, for a sound model (silence, a tone, noise, a
+  sweep, a short blip), with the same checks.
+* **Your test pictures** (optional, picture models): a folder of public, safe-for-work
   pictures with an ``expect.toml`` that lists labels each one should get,
   for example ``"beach.jpg" = ["beach", "sky"]``. At least ``min_hit_ratio``
   of the expected labels must reach ``threshold``.
@@ -70,8 +72,14 @@ def run_self_test(
 ) -> dict[str, int | bool]:
     counts: dict[str, int | bool] = {}
     passed = True
+    from . import sound
+
+    hears = sound.is_sound(m)
     try:
-        sc = scorer or Scorer(store, m)
+        if scorer is not None:
+            sc = scorer
+        else:
+            sc = sound.SoundScorer(store, m) if hears else Scorer(store, m)
     except SiftarError:
         counts["load_failed"] = 1
         passed = False
@@ -85,7 +93,7 @@ def run_self_test(
         minor_idx = [i for i, n in enumerate(sc.info.labels) if indicates_minor(n)]
         bad = unstable = safety_hits = 0
         times: list[float] = []
-        pics = generated()
+        pics = sound.generated(sc.rate) if hears else generated()
         for img in pics:
             try:
                 t0 = time.perf_counter()
@@ -109,7 +117,7 @@ def run_self_test(
         counts["ms_per_image"] = int(1000 * sorted(times)[len(times) // 2]) if times else 0
         passed = passed and bad == 0 and unstable == 0
 
-        if images is not None:
+        if images is not None and not hears:
             expect, threshold, min_ratio = _load_expect(images)
             want = hit = missing = 0
             for fname, labels in sorted(expect.items()):

@@ -333,7 +333,8 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
         return 0
     name, version = _split_key(args.key) if sub != "rollback" else (args.key, "")
     if sub == "test":
-        from .scoring.scorer import Scorer, pick_backend
+        from .scoring.job import make_scorer
+        from .scoring.scorer import pick_backend
         from .scoring.selftest import run_self_test
 
         m = store.get_manifest(name, version)
@@ -351,7 +352,7 @@ def cmd_models(cfg: Config, args: argparse.Namespace) -> int:
             _out({"tested": m.key, **res})
             return 0 if res["passed"] else 2
         try:
-            sc = Scorer(
+            sc = make_scorer(
                 store, m, backend=pick_backend(conn, cfg, name), threads=cfg.accel.cpu_threads
             )
         except SiftarError:

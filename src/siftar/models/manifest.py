@@ -71,6 +71,7 @@ class Task(enum.StrEnum):
     OCR = "ocr"
     CAPTION = "caption"
     SPEECH = "speech"
+    SOUND = "sound"  # labels scored from a video's sound (scoring/sound.py)
 
 
 class Style(enum.StrEnum):
@@ -286,6 +287,16 @@ class DetectSpec(_Strict):
     large_share: float = Field(0.15, gt=0, le=1)  # share of the picture for ":large"
 
 
+class AudioSpec(_Strict):
+    """How a sound model hears (task "sound"). See scoring/sound.py.
+
+    The model gets a mono float32 waveform (-1..1) at ``rate`` samples a
+    second and gives one row of label scores (0..1) per short patch.
+    """
+
+    rate: int = Field(16000, ge=8000, le=48000)
+
+
 class Manifest(_Strict):
     name: ModelName
     version: Version
@@ -300,6 +311,7 @@ class Manifest(_Strict):
     input: InputSpec | None = None
     labels: LabelsSpec | None = None
     detect: DetectSpec | None = None
+    audio: AudioSpec | None = None
     # The picture styles this model is for. Empty: every style. Routing may
     # skip a model for other styles, except a model whose labels include any on
     # the minor-safety list: that one runs on every picture (scoring/routing.py).
@@ -346,6 +358,15 @@ class Manifest(_Strict):
                 raise ManifestError("a detector needs an input spec and class names")
         elif self.detect is not None or self.output is Output.DETECTIONS:
             raise ManifestError("detection settings are for detectors")
+        if self.task is Task.SOUND:
+            if self.format is not Format.ONNX or self.output is not Output.MULTILABEL:
+                raise ManifestError("a sound model is ONNX with multilabel output")
+            if self.audio is None or self.input is not None or not has_labels:
+                raise ManifestError("a sound model has an audio spec and a labels file, no input")
+            if self.styles:
+                raise ManifestError("a sound model hears videos; picture styles do not apply")
+        elif self.audio is not None:
+            raise ManifestError("audio settings are for sound models")
         paths = [f.path for f in self.files]
         if len(paths) != len(set(paths)):
             raise ManifestError("duplicate file paths")
@@ -433,7 +454,8 @@ def dump_manifest(m: Manifest) -> str:
             out.append(f"sha256 = {q(f.sha256)}")
         if f.bytes:
             out.append(f"bytes = {q(f.bytes)}")
-    for section, spec in (("input", m.input), ("labels", m.labels), ("detect", m.detect)):
+    sections = (("input", m.input), ("labels", m.labels), ("detect", m.detect), ("audio", m.audio))
+    for section, spec in sections:
         if spec is None:
             continue
         out += ["", f"[{section}]"]

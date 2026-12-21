@@ -3105,6 +3105,9 @@
   const SAFETY_NEEDED = ["Needs a model with the child-safety labels",
     "Siftar adds this detector's tags only to items such a model has checked. Switch one on in Models (the drawing and 3D tagger from the catalogue has them) and use it in your tag mapping."];
 
+  const SOUND_SAFETY = ["Videos where something sounds like a child get no tags",
+    "On purpose: if this model hears anything that sounds like a child anywhere in a video, Siftar adds no tags from any model to that video and takes off its own. It hears videos only, and never counts as the picture model with the child-safety labels."];
+
   function catalogueCard(entries, safetyModel) {
     const slot = h("div");
     const rows = entries.map((e) => {
@@ -3127,8 +3130,9 @@
         h("div.t",
           h("b", e.title),
           h("span", e.summary),
-          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
-          e.needs_safety_model && !safetyModel ? checkLine("warn", ...SAFETY_NEEDED) : null),
+          h("span.meta", `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, ${e.hears ? "for the sound of videos" : "for " + styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
+          e.needs_safety_model && !safetyModel ? checkLine("warn", ...SAFETY_NEEDED) : null,
+          e.hears ? checkLine("warn", ...SOUND_SAFETY) : null),
         ...right.filter(Boolean));
     });
     return card("Add from catalogue",

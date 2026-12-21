@@ -9,6 +9,14 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Sounds in videos.** A new kind of model (manifest `task = "sound"`) hears
+  a video's sound, streamed through ffmpeg in memory like speech, and scores
+  labels that your mapping turns into tags, with the usual dry run and undo.
+  A sound counts only if it is there in two 10-second windows. Catalogue:
+  `yamnet-sounds` (Google YAMNet, 521 AudioSet sounds, Apache-2.0). On
+  purpose, a video where anything sounds like a child gets no tags from any
+  model. A sound model never unlocks detector or learned tags on a picture.
+  See [Sounds](docs/models.md#sounds).
 - **Hydra, a large tagger for drawings, converted on your machine.** Hydra
   3.5 (Apache-2.0) is published only as safetensors, so Siftar converts it
   to ONNX once, in a new converter image with no network

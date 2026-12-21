@@ -25,9 +25,16 @@ from ..models.store import ModelError, ModelStore
 from ..rails import KillSwitch
 from ..safelog import Report
 from ..tagging import scores
-from . import video
+from . import sound, video
 from .imaging import decode
 from .scorer import Scorer, pick_backend
+
+
+def make_scorer(store: ModelStore, m: Manifest, **kw: object) -> object:
+    """The scorer for a manifest: a picture model's Scorer or a SoundScorer."""
+    if sound.is_sound(m):
+        return sound.SoundScorer(store, m, **kw)  # type: ignore[arg-type]
+    return Scorer(store, m, **kw)  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
@@ -85,10 +92,13 @@ def _todo(
     videos: bool,
     flt: StyleFilter = NO_FILTER,
     redo_videos: bool = False,
+    *,
+    only_videos: bool = False,
 ) -> list[tuple[str, str]]:
     """Assets the model version hasn't scored. With ``redo_videos`` (ffmpeg is
-    there), also videos it scored before frame scores were kept, once each."""
-    types = "('image', 'video')" if videos else "('image')"
+    there), also videos it scored before frame scores were kept, once each.
+    ``only_videos``: a sound model's work (it hears videos, and keeps no frames)."""
+    types = "('video')" if only_videos else "('image', 'video')" if videos else "('image')"
     cond, args = flt.sql()
     rows = conn.execute(
         "SELECT a.asset_id, a.type FROM assets a WHERE a.instance = ?"  # noqa: S608
@@ -136,7 +146,7 @@ class AssetScorer:
         client: ImmichClient,
         model: str,
         *,
-        scorer_factory: Callable[..., Scorer] = Scorer,
+        scorer_factory: Callable[..., Scorer] | None = None,
     ) -> None:
         version = mstore.active_version(conn, model)
         if version is None:
@@ -149,12 +159,24 @@ class AssetScorer:
         self.client = client
         self.model = model
         self.version = version
-        self.scorer = scorer_factory(
-            store, m, backend=pick_backend(conn, cfg, model), threads=cfg.accel.cpu_threads
-        )
-        self.frame_px = min(1024, max(256, self.scorer.spec.size * 2))
-        self.styles = style_filter(cfg, m, self.scorer.info.labels)
-        self.has_ffmpeg = video.ffmpeg_paths() is not None
+        kw: dict[str, object] = {
+            "backend": pick_backend(conn, cfg, model),
+            "threads": cfg.accel.cpu_threads,
+        }
+        self.is_sound = sound.is_sound(m)
+        if self.is_sound:
+            kw.update(window_s=cfg.sound.window_s, min_windows=cfg.sound.min_windows)
+        self.scorer = (scorer_factory or make_scorer)(store, m, **kw)
+        if self.is_sound:
+            # Sound has no picture style: a sound model hears every video.
+            self.frame_px = 0
+            self.styles = NO_FILTER
+            self.ffmpeg = sound.audio.ffmpeg_path()
+            self.has_ffmpeg = self.ffmpeg is not None
+        else:
+            self.frame_px = min(1024, max(256, self.scorer.spec.size * 2))
+            self.styles = style_filter(cfg, m, self.scorer.info.labels)
+            self.has_ffmpeg = video.ffmpeg_paths() is not None
 
     def has(self, asset_id: str) -> bool:
         row = self.conn.execute(
@@ -165,7 +187,14 @@ class AssetScorer:
         return row is not None
 
     def runs_on(self, asset_id: str) -> bool:
-        """False only if routing sorted this asset into styles the model isn't for."""
+        """False only if routing sorted this asset into styles the model isn't for,
+        or for a sound model, if it is not a video (or there is no ffmpeg)."""
+        if self.is_sound:
+            row = self.conn.execute(
+                "SELECT type FROM assets WHERE instance = ? AND asset_id = ?",
+                (self.instance, asset_id),
+            ).fetchone()
+            return self.has_ffmpeg and row is not None and row["type"] == "video"
         if not self.styles.active:
             return True
         row = self.conn.execute(
@@ -180,9 +209,32 @@ class AssetScorer:
         img = decode(self.client.preview(asset_id), target=self.frame_px)
         return self.scorer.score(img)
 
+    def _hear(self, asset_id: str, report: Report) -> dict[str, float]:
+        sc = self.cfg.sound
+        assert self.ffmpeg is not None  # noqa: S101 - checked by the callers
+        got, seconds = sound.hear(
+            self.scorer,  # type: ignore[arg-type]
+            lambda write: self.client.video_chunks(asset_id, max_bytes=sc.max_bytes, sink=write),
+            ffmpeg=self.ffmpeg,
+            max_seconds=sc.max_seconds,
+            timeout=sc.timeout_s,
+        )
+        if got is None:
+            report.add("videos_no_sound")
+            return {}
+        report.add("videos_heard")
+        report.add("sound_seconds", int(seconds))
+        return got
+
     def score(self, asset_id: str, kind: str | None, report: Report) -> None:
         frames = None
-        if kind == "video" and self.has_ffmpeg:
+        if self.is_sound:
+            # Sound has no frames: its scores never take the frame or share path.
+            if kind != "video" or not self.has_ffmpeg:
+                report.add("sound_skipped")
+                return
+            sc = self._hear(asset_id, report)
+        elif kind == "video" and self.has_ffmpeg:
             redo = self.has(asset_id)
             got = video.score_video(
                 lambda dest, mx: self.client.video_to(asset_id, dest, max_bytes=mx),
@@ -226,7 +278,7 @@ def run_score_job(
     model: str,
     *,
     job_id: int | None = None,
-    scorer_factory: Callable[..., Scorer] = Scorer,
+    scorer_factory: Callable[..., Scorer] | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
@@ -259,10 +311,21 @@ def run_score_job(
     skipped = _skipped_by_style(conn, instance, cfg.video.enabled, one.styles)
     if skipped:
         runner.report.add("assets_skipped_other_style", skipped)
+    if one.is_sound:
+        pictures = conn.execute(
+            "SELECT COUNT(*) FROM assets WHERE instance = ? AND type = 'image'", (instance,)
+        ).fetchone()[0]
+        if pictures:
+            runner.report.add("pictures_skipped", int(pictures))  # sound models hear videos
+        if not one.has_ffmpeg:
+            # Every image ships ffmpeg; without it there is nothing to hear.
+            runner.report.add("sound_needs_ffmpeg")
     size = cfg.siftar.batch_size
     kinds: dict[str, str] = {}
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        if one.is_sound and not one.has_ffmpeg:
+            return [], None
         rows = _todo(
             conn,
             instance,
@@ -272,7 +335,8 @@ def run_score_job(
             size,
             cfg.video.enabled,
             one.styles,
-            redo_videos=one.has_ffmpeg,
+            redo_videos=one.has_ffmpeg and not one.is_sound,
+            only_videos=one.is_sound,
         )
         kinds.clear()
         kinds.update(rows)

@@ -87,14 +87,16 @@ def _library(conn: Any, instance: str, types: tuple[str, ...]) -> int:
 def _has_safety_model(conn: Any, cfg: Config) -> bool:
     """True if a model in the mapping carries child-safety labels. Without one,
     learned tags are held everywhere (the tag plan fails closed)."""
-    from ..tagging.job import model_versions, safety_models
+    from ..tagging.job import detector_models, model_versions, safety_models, sound_models
     from ..tagging.vocab import load_mapping
 
     try:
         versions = model_versions(conn, load_mapping(cfg.tagging.mapping))
     except (OSError, ValueError):
         return False
-    return bool(safety_models(cfg, versions))
+    # Detectors and sound models never unlock the gate (tagging/job.py).
+    seeing = safety_models(cfg, versions) - detector_models(cfg, versions)
+    return bool(seeing - sound_models(cfg, versions))
 
 
 def view(conn: Any, cfg: Config) -> dict[str, Any]:

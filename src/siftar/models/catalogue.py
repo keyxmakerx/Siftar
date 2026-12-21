@@ -77,6 +77,8 @@ class Entry:
             # A detector's tags are held until a model with the child-safety
             # labels has checked the item (tagging/job.py).
             "needs_safety_model": self.manifest.task is Task.DETECT,
+            # A sound model hears videos only (scoring/sound.py).
+            "hears": self.manifest.task is Task.SOUND,
         }
 
 

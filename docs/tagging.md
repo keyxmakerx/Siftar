@@ -68,7 +68,8 @@ A video is scored from several frames (see
 set `min_share`, the share of the video's frames (0 to 1) where the label
 must pass its threshold: `0.5` means "in at least half of the video". A
 family's setting covers all its tags; the `[min_share]` table sets single
-tags (it wins). Pictures ignore it, and so does the child-safety filter,
+tags (it wins). Pictures and sound models ignore it (sound has no frames;
+it has its own `[sound] min_windows`), and so does the child-safety filter,
 which still skips a video if any single frame shows a label on its list.
 
 ```toml

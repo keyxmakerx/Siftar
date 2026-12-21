@@ -1,0 +1,30 @@
+name = "yamnet-sounds"
+version = "1.0.0"
+task = "sound"
+format = "onnx"
+output = "multilabel"
+license = "apache-2.0"
+max_total_bytes = 21474836480
+
+[source]
+kind = "hf"
+repo = "zeropointnine/yamnet-onnx"
+revision = "ac2ca3bd45d12ec1f19f1144205ea529b4e9dedf"
+
+[[files]]
+path = "yamnet.onnx"
+role = "model"
+sha256 = "1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19"
+bytes = 16093603
+
+[[files]]
+path = "yamnet_class_map.csv"
+role = "labels"
+sha256 = "cdf24d193e196d9e95912a2667051ae203e92a2ba09449218ccb40ef787c6df2"
+bytes = 14096
+
+[labels]
+name = "display_name"
+
+[audio]
+rate = 16000
