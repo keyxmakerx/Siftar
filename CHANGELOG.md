@@ -7,6 +7,11 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Changed
+
+- An AI app's merge of two tags you marked "Not the same" on the Tag map always
+  waits for you and says so, also when merging is set to Allowed.
+
 ## [0.1.0-beta.7] - 2026-12-22
 
 The seventh public beta. Measure how good your tags are, merge tags on a map,

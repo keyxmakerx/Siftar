@@ -101,7 +101,9 @@ off stays off.
 a tag dry run. Items change when you write that dry run. A tag that an AI app
 put on an item itself keeps its old name. The merge shows on the
 [Tag map](tagging.md#the-tag-map) like your own. **Undo** next to it here takes
-it back, as long as nothing was saved to the mapping after it.
+it back, as long as nothing was saved to the mapping after it. A merge of two
+tags you marked **Not the same** on the Tag map always waits for you, and the
+list says so.
 
 An app can have five changes open at a time. If a name can't be used, the app
 gets the same answer whether it is hidden, unknown or not allowed.

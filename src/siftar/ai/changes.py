@@ -350,7 +350,7 @@ def propose(
     cid = int(cur.lastrowid or 0)
     if merge:
         # Nothing to count yet: saving it queues the dry run that counts.
-        if c.permissions[p] is Setting.ALLOWED:
+        if c.permissions[p] is Setting.ALLOWED and not _apart(conn, cfg, json.loads(body)):
             _merge(conn, cfg, row(conn, cid))
         return row(conn, cid)
     job = create_job(
@@ -437,6 +437,7 @@ def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
             "reason": r["reason"],
             "state": s.value,
             "items": r["items"],
+            "apart": s is State.WAITING and _apart(conn, cfg, json.loads(r["body"])),
             "shared_people": bool((r["shared"] or 0) & Sharing.PEOPLE),
             "shared_link": bool((r["shared"] or 0) & Sharing.LINK),
             "large": s is State.WAITING and _large(conn, cfg, r["instance"], r["items"] or 0),
@@ -520,6 +521,21 @@ def _write(conn: sqlite3.Connection, r: sqlite3.Row) -> int:
     )
     _set(conn, int(r["id"]), live_job=job)
     return job
+
+
+def _apart(conn: sqlite3.Connection, cfg: Config, body: Mapping[str, Any]) -> bool:
+    """Whether a merge would make one tag of two the operator marked "Not the
+    same" on the Tag map, also through tags merged before."""
+    if body["op"] != "merge":
+        return False
+    cut = len(cfg.siftar.parent_tag) + 1
+    layer = tag_layer.load(conn)
+    one = {layer.tag(t[cut:]) for t in (*body["tags"], body["into"])}
+    for r in conn.execute("SELECT tag_a, tag_b FROM tag_map_apart"):
+        a, b = layer.tag(r["tag_a"]), layer.tag(r["tag_b"])
+        if a != b and a in one and b in one:
+            return True
+    return False
 
 
 def _merge(conn: sqlite3.Connection, cfg: Config, r: sqlite3.Row) -> None:
