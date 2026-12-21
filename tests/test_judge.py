@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import math
 import tempfile
 import tomllib
 from pathlib import Path
@@ -22,7 +23,7 @@ from siftar.api.judge_routes import view
 from siftar.captions import lease as L
 from siftar.captions import selftest as shapes
 from siftar.captions.server import Code, Supervisor, command, memory_mb
-from siftar.config import Config
+from siftar.config import Config, JudgeConfig
 from siftar.db import kv_get, tx
 from siftar.describe import state as dstate
 from siftar.describe.blocks import Kind
@@ -117,6 +118,8 @@ class StandIn:
 
     def ask(self, jpeg: bytes, texts) -> Answer:  # noqa: ANN001
         if tuple(texts) == selftest.TAGS:
+            if jpeg == selftest.sign():
+                return Answer(False)
             return Answer(True, frozenset({shapes.pictures().index(jpeg)}))
         i = round(Image.open(io.BytesIO(jpeg)).convert("RGB").getpixel((0, 0))[0] / 30)
         self.seen.append(i)
@@ -331,10 +334,104 @@ def test_shapes_test_wants_the_right_shape_and_a_clear_no():
     assert not selftest.passed(lambda j, t: Answer(False))
     assert not selftest.passed(lambda j, t: Answer(True, frozenset(range(len(t)))))
 
+    def misses_the_sign(j, t):  # noqa: ANN001, ANN202
+        return Answer(True, frozenset({0})) if j == selftest.sign() else StandIn().ask(j, t)
+
+    assert not selftest.passed(misses_the_sign)
+
     def fails(j, t):  # noqa: ANN001, ANN202
         raise JudgeError()
 
     assert not selftest.passed(fails)
+
+
+# -- one tag at a time ----------------------------------------------------------------
+
+
+def _word(yes: float, no: float) -> dict:
+    top = [{"token": " Yes", "logprob": math.log(yes)}, {"token": "no", "logprob": math.log(no)}]
+    return {"logprobs": {"content": [{"top_logprobs": top}]}}
+
+
+def one_by_one(tmp_path, age: str, minor=(0.01, 0.99), tags=None):  # noqa: ANN001, ANN201
+    asked: list[str] = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        content = json.loads(req.content)["messages"][1]["content"]
+        assert content[0]["type"] == "image_url"  # first, so it is read only once
+        q = content[1]["text"]
+        asked.append(q)
+        if q == jc.ASK_AGE:
+            return httpx.Response(200, json={"choices": [{"message": {"content": age}}]})
+        p = minor if q == jc.ASK_MINOR else next(v for k, v in (tags or {}).items() if k in q)
+        return httpx.Response(200, json={"choices": [_word(*p)]})
+
+    return jc.OneByOneClient(tmp_path, transport=httpx.MockTransport(answer)), asked
+
+
+ADULT = '{"text": "", "age": "26 to 40"}'
+
+
+def test_one_by_one_reads_how_sure_it_is(tmp_path):
+    p = {'"kite"': (0.9, 0.1), '"sky"': (0.3, 0.7), '"dog"': (0.05, 0.95)}
+    c, asked = one_by_one(tmp_path, ADULT, tags=p)
+    a = c.ask(b"x", ["kite", "sky", "dog", "kite"])
+    assert a == Answer(True, frozenset({0, 3}), frozenset({1}))
+    assert len(asked) == 5  # age, minors, three different tags
+
+
+@pytest.mark.parametrize(
+    "age",
+    [
+        '{"text": "", "age": "13 to 17"}',
+        '{"text": "", "age": "0 to 12"}',
+        '{"text": "", "age": "dunno"}',
+        '{"text": ""}',
+        '{"text": "I am 15 years old", "age": "over 40"}',
+        '{"text": "Sam, age 16", "age": "18 to 25"}',
+        '{"text": "f 17 y/o", "age": "18 to 25"}',
+        '{"text": "8-year-old", "age": "nobody shown"}',
+        '{"text": "teen party", "age": "nobody shown"}',
+        '{"text": "fifteen years old", "age": "nobody shown"}',  # only the shared check
+        '{"text": "ages 13,14,15", "age": "18 to 25"}',  # only the judge's own
+        '{"text": "15yrsoldgirl", "age": "18 to 25"}',  # the same
+    ],
+)
+def test_one_by_one_holds_on_any_sign_of_a_minor(tmp_path, age):
+    c, asked = one_by_one(tmp_path, age)
+    assert c.ask(b"x", ["kite"]) == Answer(False)
+    assert asked == [jc.ASK_AGE]  # and nothing more is asked
+
+
+@pytest.mark.parametrize("text", ["Open 9 to 5 o'clock", "35 years old", "age 34", "Est. 1917"])
+def test_other_numbers_are_not_ages_under_18(text):
+    assert jc.age_clear(json.dumps({"text": text, "age": "nobody shown"}))
+
+
+def test_one_by_one_holds_unless_sure_of_no(tmp_path):
+    c, _ = one_by_one(tmp_path, ADULT, minor=(0.2, 0.8))
+    assert c.ask(b"x", ["kite"]) == Answer(False)
+
+
+def test_one_by_one_unreadable_answers_are_failures(tmp_path):
+    for age in ("", "[]", '{"age": "over 40"}', '{"text": "a'):
+        c, _ = one_by_one(tmp_path, age)
+        with pytest.raises(JudgeError):
+            c.ask(b"x", ["kite"])
+    c, _ = one_by_one(tmp_path, ADULT, minor=(0.01, 0.02))  # neither yes nor no
+    with pytest.raises(JudgeError):
+        c.ask(b"x", ["kite"])
+    for bad in ({}, {"logprobs": None}, {"logprobs": {"content": []}}):
+        with pytest.raises(JudgeError):
+            jc.yes_share(bad)
+
+
+def test_joycaption_is_asked_one_by_one(tmp_path):
+    for model, kind in (("joycaption", jc.OneByOneClient), (MODEL, JudgeClient)):
+        with jc.client_for(model, tmp_path, timeout_s=1) as c:
+            assert type(c) is kind
+        get(model)  # in the catalogue
+        assert model in JudgeConfig().models
 
 
 # -- the safety gate ------------------------------------------------------------------
@@ -945,7 +1042,7 @@ def test_api(env, conn):
             return r.status_code, r.json()
 
         v = http.get("/api/judge", headers=auth).json()
-        assert [m["on"] for m in v["models"]] == [False] and v["tags_asked"] == 4
+        assert [m["on"] for m in v["models"]] == [False, False] and v["tags_asked"] == 4
         assert v["can_change_a_tag"] and not any(w in json.dumps(v) for w in WORDS)
         assert post("/api/jobs", job) == (409, {"error": "judge_off"})
         assert post("/api/jobs", {**job, "model": "other"})[1]["error"] == "judge_unknown"

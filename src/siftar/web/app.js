@@ -3733,12 +3733,18 @@
     });
   }
 
+  // The captioner's memory limit for a model: what it needs, and some room.
+  function captionerRoom(bytes) {
+    const gib = bytes / 1024 ** 3;
+    return Math.ceil(gib + Math.max(3, gib * 0.15));
+  }
+
   function confirmLarge(e) {
     return confirmDialog({
       title: `Download ${e.title}?`,
       body: [
         `It is a ${gbytes(e.bytes)} download, and needs that much disk space plus 1 GB in the models folder.`,
-        `While it runs it needs about ${gbytes(e.ram_bytes)} of memory. The captioner service starts with 6 GB: set SIFTAR_CAPTIONER_MEMORY=32g in the .env file next to your compose file, then start it again. With less, Siftar refuses to start the model and says so.`,
+        `While it runs it needs about ${gbytes(e.ram_bytes)} of memory. The captioner service starts with 6 GB: set SIFTAR_CAPTIONER_MEMORY=${captionerRoom(e.ram_bytes)}g in the .env file next to your compose file, then start it again. With less, Siftar refuses to start the model and says so.`,
         "Nothing is switched on: you do that yourself, with the usual dry run.",
       ],
       ok: "Download",
@@ -3878,7 +3884,7 @@
     no_llama_server: "Its image has no llama.cpp. Use the vulkan or rocm image for the captioner.",
     start_failed: "The model wouldn't start, on the GPU or the CPU. Check its memory limit.",
     self_test_failed: "The model failed its test on generated pictures, so it isn't used.",
-    not_enough_memory: "There isn't enough memory for this model. Set SIFTAR_CAPTIONER_MEMORY (32g for the second-opinion model) next to your compose file, check the server has that much free, then start the captioner again.",
+    not_enough_memory: "There isn't enough memory for this model. Set SIFTAR_CAPTIONER_MEMORY (32g for Qwen4, 14g for JoyCaption) next to your compose file, check the server has that much free, then start the captioner again.",
     crashed: "The model stopped several times, so it isn't used until the next run.",
   };
 

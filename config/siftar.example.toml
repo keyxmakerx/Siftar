@@ -137,7 +137,7 @@ threads = 4
 # captioner service. Switch it on on the web page (Models > Second opinion) or
 # with `siftar judge on`; off by default. See docs/judge.md. The night window
 # and time zone are the ones in [captions].
-models = ["qwen4-35b"]                  # from the catalogue
+models = ["qwen4-35b", "joycaption"]    # from the catalogue
 dry_run_sample = 20                     # a dry run asks about this many pictures
 dry_run_max_age_h = 720                 # runs that start by themselves need one this recent
 preview_px = 768

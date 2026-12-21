@@ -48,12 +48,27 @@ saved on top of the mapping count here too. It is still asked about each tag
 in your file, and "sure" counts for the tag it is written as. A `[judge_alone]`
 entry of a merged tag still holds, but only for what was asked about that tag.
 
+## The two models
+
+| | `qwen4-35b` | `joycaption` |
+|---|---|---|
+| Download | 37 GB | 9 GB |
+| Free memory | about 30 GB | about 12 GB |
+| Good at | Following your wording, seeing the whole scene | Every kind of picture, adult ones and drawings included |
+| How it is asked | All your tags in one go | One tag at a time, yes or no |
+| Licence | Apache-2.0 | Llama 3.1 Community License |
+
+You can use one or both. Each counts as one model, so a tag with
+`min_sources = 3` can ask for a tagger and both. They take turns: the run that
+started first is finished before the other goes on, as loading a model takes
+minutes.
+
 ## Switching it on
 
 1. **Give the captioner enough memory.** The model runs in the same
-   no-network service as [picture descriptions](captions.md). The catalogue's
-   `qwen4-35b` is a 37 GB download and needs about 30 GB of free memory. In
-   `.env`:
+   no-network service as [picture descriptions](captions.md). `qwen4-35b`
+   needs the setting below; for `joycaption` alone, `14g` is enough. Only one
+   runs at a time, so you don't add them up. In `.env`:
 
    ```sh
    SIFTAR_CAPTIONER_MEMORY=32g
@@ -65,7 +80,7 @@ entry of a merged tag still holds, but only for what was asked about that tag.
 
    With too little memory the captioner refuses to load the model and says so
    on the page; nothing else is affected.
-2. **Models > Add from catalogue > Second opinion**. The fetcher downloads and
+2. **Models > Add from catalogue**, one of the two **Second opinion** models. The fetcher downloads and
    checks it. Switch it on in the models list like any other model.
 3. **Models > Second opinion**: switch it on, then **Dry run**. It looks at
    20 random pictures and keeps only counts.
@@ -116,8 +131,14 @@ others go first and then goes on by itself.
   the model is probably confused, and a hold can't be taken back. Continuing
   needs your OK, with the count shown. It releases nothing.
 
-Each time the model is loaded it is first tested on plain shapes Siftar draws
-itself. If it gets those wrong, it is shown no pictures.
+- JoyCaption says "no" too easily when asked about minors, even to a sign that
+  gives an age. So it also has to copy out the words in the picture and give an
+  age for the youngest person. Any words or age that point to a minor hold the
+  picture.
+
+Each time the model is loaded it is first tested on plain shapes and a sign
+that Siftar draws itself. If it gets a shape wrong, or doesn't stop at the
+sign, it is shown no pictures.
 
 ## Privacy
 
