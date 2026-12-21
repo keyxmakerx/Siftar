@@ -28,6 +28,18 @@ uv pip compile cpu.in --generate-hashes --python-version 3.12 \
   --python-platform x86_64-manylinux_2_34 -o cpu.lock
 ```
 
+The tests use an in-memory Immich. To try a change on a real, throwaway one
+(needs Docker; CI does this on every pull request):
+
+```sh
+docker compose -f tests/live/immich.compose.yaml up -d --wait
+SIFTAR_LIVE_IMMICH=http://127.0.0.1:2283 pytest tests/test_live_immich.py
+docker compose -f tests/live/immich.compose.yaml down -v
+```
+
+It makes the first account itself and refuses a server that already has one,
+so start a new server for each run. Never point it at an Immich you use.
+
 ## Schema changes
 
 Append a migration to `src/siftar/db/schema.py`. Never edit one that has

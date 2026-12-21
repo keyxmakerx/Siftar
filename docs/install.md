@@ -100,7 +100,7 @@ later and paste it in with **Edit** on the web page.
 | Rules: duplicates as stacks | `duplicate.read`, `asset.read`, `stack.create`, `stack.read`, `stack.delete` |
 | Rules: duplicates in an album | `duplicate.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
 | Transfers: the source server | `asset.read`, `asset.download`, `album.read`, `tag.read` |
-| Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `server.storage` |
+| Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` (undo), `server.storage` |
 | Transfers in move mode: also on the source | `asset.delete` |
 
 Never tick `all`. Siftar can't reach Immich's locked folder, whatever the key

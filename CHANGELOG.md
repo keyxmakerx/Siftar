@@ -34,12 +34,23 @@ else works without it.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- Every release is now tested against real Immich servers (v3 and v4) before
+  it is published: tags, rules and transfers are written to a throwaway
+  server and undone, and the model converter's hand-off runs for real.
 - Merge tags that mean the same, set a cutoff for one model label, and ask for
   several models to agree on a tag, without editing the mapping file. The
   changes are kept in Siftar's database on top of the file, are checked first,
   can be undone, and need a new dry run before anything is written. This is
   the control API only (`/api/mapping`); the page for it comes next. See
   "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **Switch off** on every active model in the Models table. Before, the only
+  way to turn a model off was Switch back on its last switch, which went away
+  as soon as another model was switched. It shows a dry run first, and
+  **Switch back** in History turns the model on again. The version stays
+  downloaded and tested.
+- Switching a model off never loosens the child-safety filter: an item it had
+  stopped stays stopped, whichever models are on. If it is the last model with
+  the child-safety labels, the page says so before you confirm.
 - **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
   It is off until you turn it on. Each app gets its own key and permissions
   (allowed, ask me or denied), which you can change at any time. For now an
@@ -63,10 +74,20 @@ else works without it.
 - A job that was running when the worker restarted stayed "Running" for ever,
   and held up tag new uploads. It now goes back in the queue.
 - **Continue** started a job's counts again from zero.
+- With Immich v3 or newer, videos could not be copied or moved to another
+  server, and using one of your own albums in rules (adopt) failed. Immich
+  changed how it reports a video's length and an album's owner.
+- The install guide left out a permission that undoing a transfer into an
+  album needs on the target server: `albumAsset.delete`. Without it the undo
+  pauses; make a new key with it and press **Continue**.
 - **Continue** showed on jobs that would only stop again (the runaway-tag
   check, or changed rules). They now say what to do, with **New dry run**.
 - Changes from jobs older than the last 50 had no **Undo** in History.
 - The page stopped refreshing while a button on it had the focus.
+- The child-safety filter now counts what every model found on an item. Before,
+  after a switch to a new version, what the old one had flagged stopped
+  counting until the new one had checked the item. And tagging didn't see
+  flags from a model that is on but not in your tag mapping.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

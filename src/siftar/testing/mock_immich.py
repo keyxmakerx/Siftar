@@ -122,8 +122,18 @@ class MockImmich:
         }
         # Stacks: id -> asset ids, the first one on top.
         self.stacks: dict[str, list[str]] = {}
+        for a in self.assets:
+            if a["type"] == "VIDEO":
+                a["duration"] = 5000 if self.version[0] >= 3 else "0:00:05.00000"
         # Immich's own duplicate groups (lists of asset ids), set by tests.
         self.duplicate_groups: list[list[str]] = []
+
+    def _owner(self, user_id: str) -> dict[str, Any]:
+        """How an album names its owner: v3 moved it into the album's users."""
+        if self.version[0] < 3:
+            return {"ownerId": user_id}
+        other = {"user": {"id": str(uuid.uuid4()), "name": CANARY}, "role": "editor"}
+        return {"albumUsers": [other, {"user": {"id": user_id, "name": CANARY}, "role": "owner"}]}
 
     def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
         """An album the user made (tests), named with the canary."""
@@ -417,7 +427,7 @@ class MockImmich:
                 json={
                     "id": alb["id"],
                     "albumName": alb["albumName"],
-                    "ownerId": alb.get("ownerId", self.owner_id),
+                    **self._owner(alb.get("ownerId", self.owner_id)),
                     "assetCount": len(alb["assets"]),
                 },
             )

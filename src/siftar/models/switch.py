@@ -65,6 +65,7 @@ class Refusal(enum.StrEnum):
     NO_DRY_RUN = "dry_run_first"
     CHANGED = "changed_since"
     NOTHING = "nothing_to_undo"
+    NOT_ACTIVE = "not_active"
 
 
 class SwitchRefused(SiftarError):
@@ -550,6 +551,84 @@ def switch(conn: sqlite3.Connection, cfg: Config, name: str, version: str, *, ac
     return jid
 
 
+def _last_safety(conn: sqlite3.Connection, cfg: Config, name: str, version: str) -> bool:
+    """True if ``name`` is the last model in use with child-safety labels that
+    checks pictures. Without one, new pictures aren't checked by such a model,
+    and learned and detector tags wait (tagging/job.py)."""
+    from ..tagging.job import model_versions, seeing_models
+    from ..tagging.vocab import load_mapping
+
+    try:
+        if ModelStore(cfg.models.dir).get_manifest(name, version).task is not Task.TAG:
+            return False
+    except (KeyError, OSError, ValueError, TypeError, SiftarError):
+        pass  # can't be read: err towards saying so
+    if not seeing_models(cfg, {name: version}):
+        return False
+    try:
+        others = model_versions(conn, load_mapping(cfg.tagging.mapping))
+    except (OSError, ValueError):
+        others = {}
+    others.pop(name, None)
+    return not seeing_models(cfg, others)
+
+
+def switch_off(
+    conn: sqlite3.Connection, cfg: Config, name: str, *, live: bool, actor: str
+) -> dict[str, Any]:
+    """Switch a model off (no version active). Dry run unless ``live``; live
+    needs a recent dry run. The version goes back to "tested", so it can be
+    switched on again, and "Switch back" in History undoes this like any switch.
+    Items it had flagged for safety stay stopped (tagging/scores.py).
+    """
+    active = mstore.active_version(conn, name)
+    if active is None:
+        raise SwitchRefused(Refusal.NOT_ACTIVE)
+    params = _params(name, "", active)
+    scored = conn.execute(
+        "SELECT COUNT(*) FROM scores WHERE model = ? AND model_version = ?", (name, active)
+    ).fetchone()[0]
+    counts = {"assets_scored": int(scored)}
+    out: dict[str, Any] = {"name": name, "from": active, "to": None, **counts}
+    out["last_safety"] = _last_safety(conn, cfg, name, active)
+    if not live:
+        with tx(conn):
+            jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.DRY_RUN, params, counts)
+            _audit(conn, actor, "models.switch_off.dry_run", jid)
+        return {**out, "job": jid, "mode": "dry_run"}
+    _rails(conn, cfg)
+    if not _recent_dry_run(conn, params):
+        raise SwitchRefused(Refusal.NO_DRY_RUN)
+    with tx(conn):
+        if mstore.active_version(conn, name) != active:
+            raise SwitchRefused(Refusal.CHANGED)
+        jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.LIVE, params, counts)
+        conn.execute(
+            "UPDATE models SET status = 'tested', updated_at = ? WHERE name = ? AND"
+            " status = 'active'",
+            (utcnow(), name),
+        )
+        # With nothing on, it stands as a first version: ready to switch on
+        # again by hand (the auto policy never switches a first version on).
+        kv_set(conn, _kv_compared(name, active), json.dumps(None))
+        record(
+            conn,
+            jid,
+            0,
+            Change(
+                instance=LEDGER_INSTANCE,
+                asset_id=None,
+                action=Action.MODEL_SWITCH,
+                target=name,
+                before=active,
+                after=None,
+            ),
+        )
+        _audit(conn, actor, "models.switch_off", jid)
+    safelog.emit(MODEL_SWITCHED, model=Ref(name), job=Ref(f"job-{jid}"))
+    return {**out, "job": jid, "mode": "live"}
+
+
 def undo_switch(
     conn: sqlite3.Connection, cfg: Config, job_id: int, *, live: bool, actor: str
 ) -> dict[str, Any]:
@@ -571,9 +650,14 @@ def undo_switch(
     now = mstore.active_version(conn, name)
     if now != e.after:
         raise SwitchRefused(Refusal.CHANGED)
-    if back is not None and mstore.status(conn, name, back) is not ModelStatus.RETIRED:
+    # After a switch, the old version is retired; after a switch off, it is
+    # back to tested.
+    was = ModelStatus.TESTED if e.after is None else ModelStatus.RETIRED
+    if back is not None and mstore.status(conn, name, back) is not was:
         raise SwitchRefused(Refusal.CHANGED)
     out: dict[str, Any] = {"name": name, "from": now, "to": back, "live": live}
+    if back is None and now is not None:  # this switches the model off
+        out["last_safety"] = _last_safety(conn, cfg, name, now)
     if not live:
         return out
     _rails(conn, cfg, paused_ok=True)

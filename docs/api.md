@@ -92,6 +92,7 @@ the API itself, and always start as dry runs.
 | Path | What |
 |---|---|
 | `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route", "instance": "main", "model": "..."}` | Queue a dry run. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
+| `POST /api/models/switch-off` `{"name": "wd-vit-tagger", "live": false}` | Switch a model off, dry run first. `last_safety` is true when it is the last one in use with the child-safety labels. 409 `not_active`, `dry_run_first`, `paused`, `busy` or `changed_since` |
 | `POST /api/models/catalogue` `{"name": "wd-vit-tagger"}` | Ask the fetcher to add and download a starter model. 404 `not_in_catalogue`, 503 `fetcher_unreachable` |
 | `GET /api/text` | Text in pictures, describing pictures and speech in videos: switches, model, night window, the captioner's state, whether the speech tools are there, counts only |
 | `POST /api/text/ocr` `{"on": true}` | Switch reading text in pictures on or off; jobs use `"kind": "ocr"` (409 `ocr_off`) |
