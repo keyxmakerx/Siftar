@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import sqlite3
 from typing import Any
@@ -13,6 +14,28 @@ from ..jobs import JobKind, JobMode, JobState, job_row
 from ..rails import PAUSE_KV, KillSwitch
 
 PAGE = 50
+# The worker notes it is alive every 15 s; after this long without a note
+# the page says it isn't running.
+WORKER_GONE_S = 90
+
+
+def _progress(r: sqlite3.Row) -> dict[str, Any] | None:
+    """A running (or paused) job's progress: numbers and times only."""
+    try:
+        p = json.loads(r["progress"] or "null")
+    except ValueError:
+        return None
+    if not isinstance(p, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k in ("done", "total", "since_done"):
+        v = p.get(k)
+        out[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+    for k in ("since", "at"):
+        v = p.get(k)
+        out[k] = v if isinstance(v, str) and len(v) <= 40 else None
+    out["waiting"] = p.get("waiting") if p.get("waiting") in ("service",) else None
+    return out
 
 
 def _job(r: sqlite3.Row) -> dict[str, Any]:
@@ -35,8 +58,70 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "reason": r["pause_reason"],
         "batch": r["batch"],
         "counts": json.loads(r["counters"] or "{}"),
+        "progress": _progress(r),
+        # a live job: the dry run it was written from (None: from before, or not one)
+        "from_job": r["from_job"],
         "created_at": r["created_at"],
         "updated_at": r["updated_at"],
+    }
+
+
+def _more(conn: sqlite3.Connection, out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What a job's own row can't say: the real run written from a dry run,
+    and whether a running job was asked to stop."""
+    from ..jobs import stop_asked
+
+    written = _written(conn, [j["id"] for j in out if j["mode"] == JobMode.DRY_RUN.value])
+    for j in out:
+        j["written_as"] = written.get(j["id"])
+        j["stopping"] = j["state"] == JobState.RUNNING.value and stop_asked(conn, j["id"])
+    return out
+
+
+def _written(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict[str, Any]]:
+    """For dry runs: the newest live job written from each, with its state."""
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT id, from_job, state, pause_reason FROM jobs WHERE from_job IN ({marks})"  # noqa: S608
+        " ORDER BY id",
+        ids,
+    )
+    return {
+        r["from_job"]: {"id": r["id"], "state": r["state"], "reason": r["pause_reason"]}
+        for r in rows
+    }
+
+
+def worker(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Is the worker running? From its alive note (see worker.ALIVE_KV)."""
+    from ..worker import ALIVE_KV
+
+    seen: str | None = None
+    try:
+        doc = json.loads(kv_get(conn, ALIVE_KV) or "null")
+        if isinstance(doc, dict) and isinstance(doc.get("at"), str):
+            seen = doc["at"]
+    except ValueError:
+        seen = None
+    state = "unknown"  # never seen: not started yet, or older than this page
+    if seen is not None:
+        try:
+            at = _dt.datetime.fromisoformat(seen)
+            age = (_dt.datetime.now(_dt.UTC) - at).total_seconds()
+            state = "running" if age <= WORKER_GONE_S else "stopped"
+        except (ValueError, TypeError):  # not a time, or one without a zone
+            seen = None
+    busy = conn.execute(
+        "SELECT id FROM jobs WHERE state = 'running' ORDER BY id LIMIT 1"
+    ).fetchone()
+    queued = conn.execute("SELECT COUNT(*) FROM jobs WHERE state = 'pending'").fetchone()[0]
+    return {
+        "state": state,
+        "seen_at": seen,
+        "job": busy["id"] if busy and state != "stopped" else None,
+        "queued": queued,
     }
 
 
@@ -105,24 +190,33 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "jobs": jobs,
         "waiting": waiting,
         "totals": totals,
+        "worker": worker(conn),
     }
 
 
 def jobs(conn: sqlite3.Connection, *, page: int = 0) -> dict[str, Any]:
     rows = conn.execute(
-        "SELECT * FROM jobs ORDER BY id DESC LIMIT ? OFFSET ?", (PAGE, page * PAGE)
+        "SELECT * FROM jobs ORDER BY id DESC LIMIT ? OFFSET ?", (PAGE + 1, page * PAGE)
     ).fetchall()
-    return {"page": page, "jobs": [_job(r) for r in rows]}
+    more, rows = len(rows) > PAGE, rows[:PAGE]
+    if page == 0 and more:
+        # Jobs that run, queue or wait for you always show, however old.
+        rows += conn.execute(
+            "SELECT * FROM jobs WHERE state IN ('pending', 'running', 'paused') AND id < ?"
+            " ORDER BY id DESC",
+            (rows[-1]["id"],),
+        ).fetchall()
+    return {"page": page, "more": more, "jobs": _more(conn, [_job(r) for r in rows])}
 
 
 def job(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
-    return _job(job_row(conn, job_id))
+    return _more(conn, [_job(job_row(conn, job_id))])[0]
 
 
 def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     """A dry run's result, with the checks the web page shows before writing."""
     r = job_row(conn, job_id)
-    j = _job(r)
+    j = _more(conn, [_job(r)])[0]
     c = j["counts"]
     checks = [
         {
@@ -256,8 +350,9 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
 
 
 def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:
-    """Changes by job and batch. Tag new uploads makes many small batches, so
-    those are grouped by server and day (UTC), with the day's jobs listed."""
+    """Changes by job, newest first, with how many batches each made. Tag new
+    uploads makes many small jobs, so those are grouped by server and day
+    (UTC), with the day's jobs listed."""
     sql = (
         "SELECT l.job_id, l.batch, j.kind, j.instance, j.params, j.mode, j.created_at,"
         " MIN(l.at) AS at, l.action, COUNT(*) AS n,"
@@ -273,6 +368,7 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
         if json.loads(r["params"] or "{}").get("auto")
     }
     groups: dict[tuple[object, ...], dict[str, Any]] = {}
+    seen: dict[tuple[object, ...], set[tuple[int, int]]] = {}
     for row in conn.execute(sql):
         params = json.loads(row["params"] or "{}")
         auto = row["job_id"] in autos or (
@@ -280,13 +376,17 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
             row["kind"] == JobKind.UNDO.value and params.get("target") in autos
         )
         day = row["created_at"][:10]
-        key = (row["kind"], row["instance"], day) if auto else (row["job_id"], row["batch"])
+        key = (row["kind"], row["instance"], day) if auto else (row["job_id"],)
         g = groups.setdefault(
             key,
             {
                 "job": row["job_id"],
-                "batch": row["batch"],
+                "batches": 0,
                 "kind": row["kind"],
+                "mode": row["mode"],
+                "instance": row["instance"],
+                "move": row["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
+                "source": params.get("source") if row["kind"] == JobKind.TRANSFER.value else None,
                 "at": row["at"],
                 "changes": {},
                 "undone": 0,
@@ -294,21 +394,28 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
                 "undoable": 0,
             },
         )
+        seen.setdefault(key, set()).add((row["job_id"], row["batch"]))
+        g["at"] = min(g["at"], row["at"])
         if auto:
-            g.update(auto=True, day=day, instance=row["instance"])
+            g.update(auto=True, day=day)
             g.setdefault("jobs", [])
             if row["job_id"] not in g["jobs"]:
                 g["jobs"].append(row["job_id"])
-            g["at"] = min(g["at"], row["at"])
         g["changes"][row["action"]] = g["changes"].get(row["action"], 0) + row["n"]
         g["undone"] += row["undone"]
         g["total"] += row["n"]
         if not row["action"].endswith(".create"):  # made tags and albums are kept on undo
             g["undoable"] += row["n"]
+    for key, g in groups.items():
+        g["batches"] = len(seen[key])
     items = list(groups.values())
     if undone is not None:
         items = [g for g in items if (g["undoable"] > 0 and g["undone"] >= g["undoable"]) == undone]
-    return {"page": page, "batches": items[page * PAGE : (page + 1) * PAGE]}
+    return {
+        "page": page,
+        "more": len(items) > (page + 1) * PAGE,
+        "batches": items[page * PAGE : (page + 1) * PAGE],
+    }
 
 
 def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
