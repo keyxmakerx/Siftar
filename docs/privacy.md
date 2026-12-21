@@ -25,6 +25,31 @@ a private temporary folder (a RAM disk in the example compose file) while a
 few frames are read, then deleted. ffmpeg runs with local files only and its
 output discarded.
 
+## Pictures in the accuracy check
+
+The marking screen of the accuracy check is the only place where Siftar shows
+a picture.
+
+- The worker fetches the previews of a check's sample from Immich, makes them
+  smaller, drops their metadata and puts them in a RAM disk (`tmpfs`) under
+  random names. A folder that isn't in memory is refused. The web service
+  reads them there; it still has no Immich key and no way to reach Immich.
+- One is served only to a fully signed-in session, only while its check is
+  open and it is not answered, and never cached.
+- A picture is deleted after the answer to the next one (so the last answer
+  can be undone), when the check ends, after 24 hours at the latest, and when
+  Siftar is stopped.
+- The child-safety check runs when the sample is drawn, when a picture is
+  fetched and each time it is served. A picture that any model ever flagged,
+  that is held, or that an active model with the child-safety labels hasn't
+  scored is never shown. Without such a model there are no checks at all.
+- Like any memory, a RAM disk can reach the swap file of a machine that is
+  short of memory. Encrypt or switch off swap if that matters to you.
+
+Your answers, with the item id and the tag, stay in the local database.
+**Forget all answers** deletes them, and those of an item that left Immich go
+by themselves.
+
 ## What logs, metrics and reports may hold
 
 - Counts, ratios, durations and sizes.
@@ -60,7 +85,7 @@ Their messages go to `/dev/null`; only exit codes are logged.
 
 ## What the database holds
 
-Ids, scores, plans, the ledger and history. No table has a column for a file
+Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
 name, path, caption or description. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.

@@ -75,6 +75,9 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use, styles each is for (and `every_style`), the starter catalogue with each entry's state, and items per style (counts only) |
 | `GET /api/mapping` | Changes to the tag mapping saved on top of the file (merged tags, cutoffs, agreement), its version, trash rules waiting for an OK, and recent saves |
+| `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
+| `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
+| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. The only route that returns one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
@@ -105,6 +108,10 @@ the API itself, and always start as dry runs.
 | `POST /api/mapping` `{"base": "<version>", "changes": [...]}` | Save them. A change is `{"op": "merge", "tags": [...], "into": "..."}`, `{"op": "split", "tag": "..."}`, `{"op": "cutoff", "model": "...", "label": "...", "at": 0.6}` or `{"op": "agree", "tag": "...", "models": 2}` (`null` goes back to the mapping file's). 409 `mapping_changed` if something was saved since `base` |
 | `POST /api/mapping/saves/{id}/undo` | Put back what a save replaced, if nothing was saved after it |
 | `POST /api/mapping/trash-ok` `{"rule": 0, "fingerprint": "..."}` | Confirm a trash rule that names a merged tag, for exactly the merges it has now |
+| `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
+| `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |
+| `POST /api/check/rounds/{id}/back`, `.../pictures`, `.../end` | Take the last answer back; get pictures again after they expired; end the check early (answers stay) |
+| `POST /api/check/forget` | Delete all answers and checks |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |

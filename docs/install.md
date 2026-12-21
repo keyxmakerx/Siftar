@@ -365,6 +365,32 @@ docker compose run --rm siftar tag check-mapping
 3. Do the same for your rules on the **Rules** page.
 4. Anything Siftar did can be undone from **History and undo**.
 
+### Accuracy check
+
+The **Accuracy** page shows you a sample of your pictures and asks whether a
+tag fits. It holds them in memory only, in a small volume that the worker and
+the web service share. The example `compose.yaml` has it. If you installed
+Siftar before this was added, add one line to the `volumes:` of both the
+`siftar` and the `web` service:
+
+```yaml
+      - siftar-check:/run/siftar-check
+```
+
+and this under the `volumes:` at the end of the file:
+
+```yaml
+  siftar-check:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,uid=1000,gid=1000,mode=0700"
+```
+
+Then run `docker compose up -d`. It also needs a model with the child-safety
+labels switched on, such as `wd-vit-tagger`, that has scored your pictures.
+
 ## Stopping everything at once
 
 Any one of these stops every write before the next item:

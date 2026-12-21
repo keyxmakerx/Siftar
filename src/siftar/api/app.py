@@ -37,6 +37,7 @@ from . import (
     account_routes,
     auth_routes,
     autotag_routes,
+    check_routes,
     learned_routes,
     mapping_routes,
     model_routes,
@@ -539,6 +540,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *mapping_routes.routes(cfg, endpoint),
+        *check_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

@@ -218,6 +218,10 @@ def _run_claimed(
                 from .learned.job import run_learn_job
 
                 run_learn_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.CHECK:
+                from .check.job import run_check_job
+
+                run_check_job(conn, cfg, instance, client, job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 
@@ -448,6 +452,17 @@ def tend_learned(
         safelog.emit(LEARNED_CHECK_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
+    """Accuracy check: delete pictures nobody needs any more, close rounds
+    whose job ended badly."""
+    from .check.store import tidy
+
+    try:
+        tidy(conn, cfg, between_jobs=True)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
@@ -462,6 +477,7 @@ def loop(
             tend_disk(conn, cfg)
         tend_servers(conn, cfg, keyring, ping=due)
         tend_learned(conn, cfg)
+        tend_check(conn, cfg)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()

@@ -48,8 +48,9 @@ Images are published to the GitHub Container Registry for each release:
 ## The web page
 
 Siftar has its own web page, laid out like Immich's, in light and dark. It
-shows counts, states and job numbers only, never photos, file names or which
-item got which tag. From it you set and change your rules, start dry runs, write for real, copy
+shows counts, states and job numbers, never file names or which item got which
+tag. Only the accuracy check shows pictures: one at a time, from memory, so you
+can say whether a tag fits. From it you set and change your rules, start dry runs, write for real, copy
 albums to another server, switch to newer model versions, undo jobs and pause
 everything.
 

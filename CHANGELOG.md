@@ -7,11 +7,23 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-Jobs are easier to follow. The database gets two new columns on its own at
-the next start (a backup is made first). No compose change.
+Jobs are easier to follow, and you can measure how good the tags are. The
+database is brought up to date on its own at the next start (a backup is made
+first). The accuracy check needs a small change to `compose.yaml`; everything
+else works without it.
 
 ### Added
 
+- **Accuracy**: a new page that shows how often each model is right, on your
+  own pictures. Siftar draws a sample, shows you one picture at a time and
+  asks whether the tag fits. Do a quick check of 100 random tags, or look
+  closer at one tag. This is the first and only screen that shows pictures.
+  They are held in memory only and deleted soon after you answer, and the
+  child-safety check runs again before each one. Nothing is written to Immich.
+  See [docs/tagging.md](docs/tagging.md#how-good-are-the-tags). Database
+  version 19.
+  **Compose change**: add the `siftar-check` volume to `siftar` and `web`
+  ([docs/install.md](docs/install.md#accuracy-check)).
 - Jobs show progress: a bar, items done and in all, about how long is left,
   and when the job last moved.
 - The sidebar and Overview say whether the worker is busy, idle or not

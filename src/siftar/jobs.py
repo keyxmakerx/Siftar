@@ -40,6 +40,7 @@ class JobKind(enum.StrEnum):
     CAPTION = "caption"  # describe pictures overnight into a Siftar block
     SPEECH = "speech"  # write down speech in videos overnight into a Siftar block
     LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
+    CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):
