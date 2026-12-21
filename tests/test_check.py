@@ -705,10 +705,11 @@ def test_nothing_private_in_logs_reports_or_audit(env, logbuf):
     rid = env.start()
     q = env.web.get(f"/api/check/rounds/{rid}/next").json()
     env.web.get(f"/api/check/items/{q['item']}/picture")
+    tokens = {f.stem for f in env.files()}
+    assert len(tokens) == 40
     env.answer_all(rid)
     env.start("tag", TAG)
     env.web.post("/api/check/forget", json={})
-    tokens = {f.stem for f in env.files()}
     rows = [
         json.dumps([tuple(r) for r in env.conn.execute(sql)], default=str)
         for sql in ("SELECT * FROM jobs", "SELECT * FROM audit", "SELECT * FROM kv")
