@@ -969,3 +969,33 @@ def test_api(env, conn):
 def test_state_key_is_the_databases_own(env, conn):
     c2, _, _, _ = env
     assert questions.build(jjob.load(c2), dstate.key(conn))
+
+
+def test_the_tag_map_counts_what_a_tag_run_writes(env, conn, clock):
+    from siftar.tagging import tagmap
+
+    c2, client, immich, ids = env
+
+    def compare() -> dict[str, int]:
+        tag_now(conn, c2, client, clock)
+        assert tagmap.run_count_job(conn, c2, "main")[1].state is JobState.DONE
+        v = tagmap.view(conn, c2, "main")
+        got = {t: n for t, n in zip(v["tags"], v["items"], strict=True) if n}
+        written = [t.removeprefix("Siftar/") for a in ids for t in tags(immich, a)]
+        assert got == {t: written.count(t) for t in set(written)}
+        # Counts and names only: never a question's hashed label.
+        asked = {q.label for q in _q(key=dstate.key(conn))}
+        assert not asked & {label for _, _, label, _ in v["labels"]}
+        return got
+
+    before = compare()  # no second opinion yet: Scene needs two models
+    assert "Scene/Skylark" not in before and "Object/Marblerun" not in before
+    on(conn)
+    go(conn, c2, client, clock)
+    go(conn, c2, client, clock, live=True)
+    assert not tagmap.view(conn, c2, "main")["counted"]["current"]
+    after = compare()
+    assert after["Scene/Skylark"] == 1  # the tagger and the second opinion agree
+    assert after["Object/Marblerun"] == 1  # allowed alone
+    state.set_on(conn, MODEL, False)
+    assert compare() == before
