@@ -49,7 +49,7 @@ from ..rails import (
 )
 from ..safelog import Report
 from . import layer as tag_layer
-from . import registry, safety, scores, settle
+from . import registry, scores, settle
 from . import shares as tag_shares
 from .plan import Plan, family_of, plan_tags
 from .safety import held, indicates_minor
@@ -186,6 +186,14 @@ def sound_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def seeing_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """The models that can open the safety gate for learned and detector tags:
+    child-safety labels, and neither a detector nor a sound model."""
+    return (
+        safety_models(cfg, versions) - detector_models(cfg, versions) - sound_models(cfg, versions)
+    )
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
     from ..scoring.labels import model_labels
@@ -265,8 +273,8 @@ class _Planner:
         if held(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        # The safety check sees every output, gated ones too, before anything else.
-        if any(safety.flagged(o.scores) for o in outs):
+        # The safety check sees every model's output, gated ones too, before anything else.
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         n_learned = n_detector = 0
         gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}

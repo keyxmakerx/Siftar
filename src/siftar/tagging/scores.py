@@ -12,6 +12,7 @@ import zlib
 from collections.abc import Mapping
 
 from ..db import utcnow
+from . import safety
 from .plan import Frames, ModelScores
 
 
@@ -85,6 +86,32 @@ def get(
             )
         )
     return out
+
+
+def safety_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    """True if any model's stored scores flag this item for safety.
+
+    The one check behind the tag plan and the text jobs. It reads every model
+    that has scored the item, on or off, in the tag mapping or not: the version
+    in use if that has scored the item, else the latest that did. So neither
+    switching a model off, nor changing its version, nor leaving it out of the
+    mapping lets go of an item it stopped.
+    """
+    seen: set[str] = set()
+    for r in conn.execute(
+        "SELECT s.model, s.output FROM scores s LEFT JOIN models m ON m.name = s.model"
+        " AND m.version = s.model_version AND m.status = 'active'"
+        " WHERE s.instance = ? AND s.asset_id = ?"
+        " ORDER BY m.name IS NULL, s.created_at DESC, s.rowid DESC",
+        (instance, asset_id),
+    ):
+        if r["model"] in seen:
+            continue
+        seen.add(r["model"])
+        body = json.loads(zlib.decompress(r["output"]))
+        if safety.flagged({str(k): float(v) for k, v in body.get("s", {}).items()}):
+            return True
+    return False
 
 
 def _frames(body: dict) -> Frames | None:
