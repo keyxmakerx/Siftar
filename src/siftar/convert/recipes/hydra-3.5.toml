@@ -1,0 +1,16 @@
+# Hydra 3.5 by Project RedRocket: a SigLIP2 so400m NaFlex image tagger with
+# about 8,900 labels. Licence: Apache-2.0 (model card and file metadata).
+# Published only as safetensors, so Siftar converts it to ONNX once, on your
+# machine, with no network (docs/models.md). Its labels come from the file and
+# never from this repository; your mapping file decides which become tags.
+name = "hydra"
+version = "3.5.0"
+kind = "hydra2"
+license = "apache-2.0"
+repo = "RedRocket/Hydra"
+revision = "cfa9b0a1ffcf2b8df8553be7673210fd60fba23b"
+path = "models/hydra-3.5.safetensors"
+sha256 = "5e9337c21019c51f2bb5b33d053ea3e2c0412e5ca972b5ea3c4c21e6987452ca"
+bytes = 1064526448
+architecture = "naflexvit_so400m_patch16_siglip+rr_hydra2"
+reference = "hydra-3.5-reference.json"

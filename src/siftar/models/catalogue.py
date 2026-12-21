@@ -32,7 +32,7 @@ from .. import safelog
 from ..failures import SiftarError
 from ..safelog import Event, Ref
 from .fetcher import Fetcher
-from .manifest import Manifest, ManifestError, load_manifest
+from .manifest import Manifest, ManifestError, Task, load_manifest
 from .store import ModelStore
 from .update import DISK_MARGIN, REQUEST_DIR
 
@@ -74,6 +74,9 @@ class Entry:
             "upstream": self.upstream,
             "bytes": self.bytes,
             "styles": [s.value for s in self.manifest.styles],
+            # A detector's tags are held until a model with the child-safety
+            # labels has checked the item (tagging/job.py).
+            "needs_safety_model": self.manifest.task is Task.DETECT,
         }
 
 

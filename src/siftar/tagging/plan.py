@@ -3,8 +3,8 @@
 Pure functions: no I/O, no logging. The input is what the models said about
 the asset; the output is the tag paths (under the parent tag) Siftar wants
 on it. Rules are applied in order: safety filter, mapping, family threshold,
-tag-path safety check, per-family limit (highest scores first), per-asset
-limit.
+tag-path safety check, agreement (how many different models must back a
+tag), per-family limit (highest scores first), per-asset limit.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ class ModelScores:
     model: str
     scores: dict[str, float]
     categories: dict[str, str] = field(default_factory=dict)
+    detector: bool = False  # made from a detector's boxes (held like learned tags)
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class Plan:
     dropped_by_limit: int = 0
     blocked: int = 0  # candidate tags whose own path names a minor; never written
     learned_held: int = 0  # learned tags held back: the safety models haven't scored it
+    detector_held: int = 0  # detector outputs held back for the same reason
+    short_of_agreement: int = 0  # tags fewer models backed than the mapping asks for
 
 
 def plan_tags(
@@ -42,10 +45,10 @@ def plan_tags(
         if safety.flagged(o.scores):
             return Plan(frozenset(), safety_skip=True)
 
-    # 2. Mapping: candidate (family, path) -> best score.
+    # 2. Mapping: candidate path -> (family, best score per model that backs it).
     by_label = {(r.model, r.label): r for r in mapping.labels}
     by_cat = {(c.model, c.category): c for c in mapping.categories}
-    cand: dict[str, tuple[str, float]] = {}
+    backing: dict[str, tuple[str, dict[str, float]]] = {}
     blocked: set[str] = set()
     for o in outputs:
         for label, score in o.scores.items():
@@ -68,8 +71,19 @@ def plan_tags(
             if safety.indicates_minor(path):
                 blocked.add(path)
                 continue
-            if path not in cand or cand[path][1] < score:
-                cand[path] = (fam, score)
+            per_model = backing.setdefault(path, (fam, {}))[1]
+            per_model[o.model] = max(per_model.get(o.model, 0.0), score)
+
+    # Agreement: a tag needs this many different models; its score is the
+    # n-th best of theirs (with n = 1, the best, as before).
+    cand: dict[str, tuple[str, float]] = {}
+    short = 0
+    for path, (fam, per_model) in backing.items():
+        need = mapping.sources_needed(path, fam)
+        if len(per_model) < need:
+            short += 1
+            continue
+        cand[path] = (fam, sorted(per_model.values(), reverse=True)[need - 1])
 
     # 3. Per-family limit, best first, then the per-asset limit.
     per_fam: dict[str, list[tuple[float, str]]] = defaultdict(list)
@@ -85,7 +99,7 @@ def plan_tags(
     kept.sort(key=lambda x: (-x[0], x[1]))
     dropped += max(0, len(kept) - max_per_asset)
     tags = frozenset(f"{parent}/{p}" for _, p in kept[:max_per_asset])
-    return Plan(tags, dropped_by_limit=dropped, blocked=len(blocked))
+    return Plan(tags, dropped_by_limit=dropped, blocked=len(blocked), short_of_agreement=short)
 
 
 def family_of(path: str, parent: str) -> str:

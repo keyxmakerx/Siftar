@@ -1,0 +1,45 @@
+name = "nudenet-320n"
+version = "3.4.0"
+task = "detect"
+format = "onnx"
+output = "detections"
+# The model card says Apache-2.0; the file's own metadata says the YOLOv8 base
+# is Ultralytics AGPL-3.0. The stricter one is listed (Siftar is AGPL-3.0 too).
+license = "AGPL-3.0"
+max_total_bytes = 21474836480
+# Trained on photos; it has no child-safety labels, so routing may skip it
+# on drawings.
+styles = ["photo", "3d"]
+
+[source]
+kind = "hf"
+repo = "deepghs/nudenet_onnx"
+revision = "44956a0587943016350c7815f9e0dec089d45cae"
+
+[[files]]
+path = "320n.onnx"
+role = "model"
+sha256 = "c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f"
+bytes = 12150158
+
+[input]
+size = 320
+layout = "nchw"
+channels = "rgb"
+scale = 0.00392156862745098
+mean = [0.0, 0.0, 0.0]
+std = [1.0, 1.0, 1.0]
+resize = "pad"
+pad = [114, 114, 114]
+activation = "none"
+
+# Class names are kept in the model file's own metadata (pinned by sha256 with it).
+[labels]
+metadata_key = "names"
+
+[detect]
+decode = "yolov8"
+conf_min = 0.25
+iou = 0.45
+max_boxes = 100
+large_share = 0.15

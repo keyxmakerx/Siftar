@@ -34,6 +34,32 @@ tag = "Scene/Beach"
 For models with thousands of labels, a `[[categories]]` rule maps every label
 in one of the model's categories to `<Family>/<Label In Title Case>`.
 
+### When several models must agree
+
+Several rules, from different models, may map to the same tag. By default
+any one of them passing its threshold is enough. To ask for more, set
+`min_sources`: how many *different models* must each pass the threshold for
+that tag. A family's setting covers all its tags, and the `[min_sources]`
+table sets single tags (it wins over the family's).
+
+```toml
+[families.Scene]
+min_sources = 2                    # every Scene tag needs two models
+
+[min_sources]
+"Scene/Sky" = 1                    # except this one
+"Animal/Dog" = 3
+```
+
+Several labels of one model count once. Your own learned tags count as their
+own model. The tag's score is then the lowest of the agreeing models' scores
+(the n-th best), which is what the family limit sorts by. The dry run counts
+tags left out this way (`tags_short_of_agreement`), and
+`siftar tag check-mapping` and the dry run count settings that no mapping can
+meet, because fewer models map to that tag or family than asked for
+(`agreement_settings_unreachable`). Those tags are never planned; nothing
+stops.
+
 `siftar tag check-mapping` checks the file and prints counts.
 
 ## Adding your own tags later

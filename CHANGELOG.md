@@ -9,6 +9,26 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Hydra, a large tagger for drawings, converted on your machine.** Hydra
+  3.5 (Apache-2.0) is published only as safetensors, so Siftar converts it
+  to ONNX once, in a new converter image with no network
+  (`ghcr.io/keyxmakerx/siftar:converter`, torch CPU only, never in the
+  runtime images). The three steps are `models fetch-source`, `convert` and
+  `models import`. See [Converted models](docs/models.md#converted-models-hydra).
+- **Patch-based (NaFlex) models.** `resize = "naflex"` in a manifest keeps
+  each picture's shape and cuts it into patches.
+- **`wd-eva02-tagger`** in the catalogue: WD EVA02 Large v3, the same
+  labels as the drawing tagger, larger and more accurate.
+- Docs: how to switch Immich's smart search to SigLIP2.
+- Detector models (manifest `task = "detect"`): boxes become three scores per
+  class (`<class>`, `<class>:count>=2`, `<class>:large`) and are never stored.
+  Class names can come from the ONNX file's own metadata, checked as untrusted
+  text. Detector tags are held until a model with the child-safety labels has
+  scored the item; with no such model, none are planned. See docs/models.md.
+- Catalogue: `nudenet-320n` (ONNX by deepghs, AGPL-3.0).
+- Agreement: `min_sources` per family and a `[min_sources]` table per tag ask
+  for that many different models to agree before a tag is added (default 1,
+  as before). The dry run counts tags left out and settings no mapping can meet.
 - **Describe your own tags in words.** A learned tag can have a short
   description; Siftar starts learning from the words (Immich's CLIP text
   embedding) and then from your examples, so fewer examples go further.

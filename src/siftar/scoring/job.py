@@ -194,7 +194,15 @@ class AssetScorer:
         else:
             sc = self._from_preview(asset_id)
         with tx(self.conn):
-            scores.put(self.conn, self.instance, asset_id, self.model, self.version, sc)
+            scores.put(
+                self.conn,
+                self.instance,
+                asset_id,
+                self.model,
+                self.version,
+                sc,
+                detector=bool(getattr(self.scorer, "is_detector", False)),
+            )
         report.add("assets_scored")
         report.add("scores_stored", len(sc))
 
