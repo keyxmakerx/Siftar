@@ -77,10 +77,6 @@ class RateLimit:
         self._seen: OrderedDict[int, list[float]] = OrderedDict()
         self._lock = threading.Lock()
 
-    def full(self, key: int) -> bool:
-        with self._lock:
-            return len(self._recent(key)) >= self.per_minute
-
     def take(self, key: int) -> bool:
         with self._lock:
             times = self._recent(key)
@@ -463,7 +459,10 @@ def routes(cfg: Config, db: Callable[[], sqlite3.Connection]) -> list[Route]:
                 return _refuse(405, "Use POST", {"Allow": "POST"})
             scheme, _, key = request.headers.get("authorization", "").partition(" ")
             c = None
-            if scheme.lower() == "bearer" and key and not bad_keys.full(0):
+            # Always looked up, also while the wrong-key limit is full: others'
+            # wrong keys must never lock a right one out, and 256 random bits
+            # can't be guessed. The limit only slows wrong keys down.
+            if scheme.lower() == "bearer" and key:
                 c = store.by_key(conn, key.strip())
             if c is None:
                 if key and not bad_keys.take(0):

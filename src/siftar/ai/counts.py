@@ -4,6 +4,7 @@ Only the worker can ask Immich which items carry a hidden tag, so it does the
 counting, when an app asked and the last count is too old. An item counts only
 if
 
+* the last library check still saw it,
 * the child-safety check has cleared it (check/gate.py), and
 * it carries no tag whose items are hidden, by Siftar's ledger and by asking
   Immich, which also knows the tags the operator put on by hand.
@@ -28,6 +29,7 @@ from ..config import Config
 from ..db import kv_get, kv_set, tx, utcnow
 from ..immich.client import ImmichClient
 from ..instances import verify
+from ..inventory import seen_since
 from ..ledger import Action
 from ..safelog import Event, Ref
 from ..tagging import registry
@@ -55,7 +57,9 @@ def version(conn: sqlite3.Connection, cfg: Config, h: Hidden, instance: str) -> 
     held = conn.execute(
         "SELECT COUNT(*) FROM safety_holds WHERE instance = ?", (instance,)
     ).fetchone()[0]
-    return hashlib.sha256(json.dumps([h.version(), models, held]).encode()).hexdigest()[:16]
+    return hashlib.sha256(
+        json.dumps([h.version(), models, held, seen_since(conn, instance)]).encode()
+    ).hexdigest()[:16]
 
 
 def stored(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, int] | None:
@@ -132,14 +136,15 @@ def count(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichCl
 
 
 def _written(conn: sqlite3.Connection, instance: str) -> dict[str, set[str]]:
-    """Item -> ids of the tags Siftar has on it, for items still in the library."""
+    """Item -> ids of the tags Siftar has on it, for items the last library check
+    still saw."""
     out: dict[str, set[str]] = defaultdict(set)
     for r in conn.execute(
         "SELECT l.asset_id, l.action, l.target FROM ledger l JOIN assets a"
-        " ON a.instance = l.instance AND a.asset_id = l.asset_id"
+        " ON a.instance = l.instance AND a.asset_id = l.asset_id AND a.seen_at >= ?"
         " WHERE l.instance = ? AND l.undone_by IS NULL AND l.target IS NOT NULL"
         " AND l.action IN (?, ?) ORDER BY l.id",
-        (instance, Action.TAG_ADD.value, Action.TAG_REMOVE.value),
+        (seen_since(conn, instance), instance, Action.TAG_ADD.value, Action.TAG_REMOVE.value),
     ):
         if r["action"] == Action.TAG_ADD.value:
             out[r["asset_id"]].add(r["target"])

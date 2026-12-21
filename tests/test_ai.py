@@ -217,6 +217,15 @@ def test_calls_and_wrong_keys_are_limited(env, monkeypatch):
     assert codes[-1] == 429 and set(codes[:-1]) == {401}
 
 
+def test_others_wrong_keys_never_lock_a_right_one_out(env):
+    env.on()
+    _, key = env.connect()
+    for _ in range(mcp.BAD_KEYS_PER_MINUTE + 5):
+        last = env.rpc("siftar_ai_x", "ping").status_code
+    assert last == 429
+    assert env.rpc(key, "ping").status_code == 200
+
+
 def test_rate_limit_window_moves():
     t = [0.0]
     rl = mcp.RateLimit(2, clock=lambda: t[0])
@@ -470,6 +479,28 @@ def test_held_flagged_and_unscored_items_never_count(env):
     with tx(env.conn):
         safety.hold(env.conn, "main", env.ids[3], "ocr")
     assert env.call(key, "count_tags")["status"] == "counting"
+
+
+def test_items_the_last_library_check_did_not_see_never_count(env):
+    from siftar.jobs import JobKind, JobMode, JobState, create_job, set_state
+
+    for a in env.ids[:3]:
+        env.tag(a, SKY)
+    env.on()
+    _, key = env.connect()
+    assert _ready(env, key) == {SKY: 3}
+    with tx(env.conn):
+        env.conn.execute(
+            "UPDATE assets SET seen_at = '2020-01-01T00:00:00+00:00' WHERE asset_id = ?",
+            (env.ids[0],),
+        )
+    job = create_job(env.conn, JobKind.INVENTORY, JobMode.DRY_RUN, instance="main")
+    with tx(env.conn):
+        env.conn.execute(
+            "UPDATE jobs SET created_at = '2021-01-01T00:00:00+00:00' WHERE id = ?", (job,)
+        )
+        set_state(env.conn, job, JobState.DONE)
+    assert _ready(env, key) == {SKY: 2}  # and the old count was gone at once
 
 
 def test_no_safety_model_no_counts(env, monkeypatch):

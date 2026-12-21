@@ -90,9 +90,13 @@ Only items that passed the [child-safety check](tagging.md) count. Without an
 active model that has those labels, nothing does. If Immich can't be reached,
 there is no count.
 
+Items that the last library check (**Check library** on Jobs) no longer saw
+don't count: they were deleted, or moved to the trash or the Locked folder.
+
 **A limit**: Immich doesn't return items in its Locked folder when Siftar looks
-for a tag. If you hide a tag of your own, and a locked item has it, that item
-can still be part of a count for one of Siftar's tags.
+for a tag. If you hide a tag of your own, and an item that has it was locked
+after the last library check, that item can still be part of a count for one of
+Siftar's tags until the next check.
 
 ## How it is kept safe
 
