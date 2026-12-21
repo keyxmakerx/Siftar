@@ -40,6 +40,7 @@ class JobKind(enum.StrEnum):
     CAPTION = "caption"  # describe pictures overnight into a Siftar block
     SPEECH = "speech"  # write down speech in videos overnight into a Siftar block
     JUDGE = "judge"  # ask a large picture model which tags fit (see judge/)
+    TAG_MAP = "tag_map"  # count the items per tag for the Tag map page (reads the database only)
     LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
     CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
 

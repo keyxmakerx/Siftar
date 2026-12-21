@@ -51,6 +51,7 @@
     save: "M5 3h11l3 3v15H5z M8 3v5h8 M8 21v-7h8v7",
     spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z",
     target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+    map: "M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M19 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M19 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M6.5 6.5l4 4 M17.5 6.5l-4 4 M6.5 17.5l4-4 M17.5 17.5l-4-4",
     pencil: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   };
 
@@ -130,6 +131,7 @@
     learn: "Learn your own tag",
     judge: "Second opinion on tags",
     check: "Get pictures for the accuracy check",
+    tag_map: "Count items for the tag map",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -499,6 +501,9 @@
     too_soon: "Wait half a minute between tests.",
     not_set_up: "This one isn't set up in Siftar's settings file yet.",
     no_change: "It's already like that.",
+    // tag map
+    mapping_changed: "The tags were changed in another window since this page loaded. Reload the page and try again.",
+    change_invalid: "Siftar can't make that change any more. Reload the page to see how the tags are now.",
     already_undone: "That change was already undone.",
     changed_since: "It has changed since then, so that change can't be undone. Undo the newer change first.",
     // settings: security
@@ -812,6 +817,7 @@
     ["rules", "Rules", "sliders"],
     ["transfers", "Transfers", "swap"],
     ["learned", "Your own tags", "spark"],
+    ["tag-map", "Tag map", "map"],
     "System",
     ["models", "Models", "chip"],
     ["accuracy", "Accuracy", "target"],
@@ -1577,10 +1583,11 @@
     if (!full) {
       // Don't pull the page out from under someone using it.
       if (document.querySelector("dialog[open]")) return;
-      // Settings is mostly forms and changes only when you change it.
-      if (p === "settings") return;
       // The marking screen moves on by itself, picture by picture.
       if (p === "accuracy" && routeArgs()[0] === "mark") return;
+      // Settings is mostly forms and changes only when you change it. The
+      // tag map refreshes itself.
+      if (p === "settings" || p === "tag-map") return;
       const at = document.activeElement;
       if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
@@ -1627,6 +1634,7 @@
     inventory: "Checking the library only reads it. Siftar now knows which items are there, for the other jobs.",
     score: "Testing a model keeps its scores in Siftar's own database and changes nothing in Immich. Tag photos uses them next.",
     route: "Sorting by style is kept in Siftar's own database and changes nothing in Immich. Models and rules can use the styles.",
+    tag_map: "Counting reads the scores Siftar already has and changes nothing in Immich. The Tag map page shows the numbers.",
     learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
@@ -3505,6 +3513,9 @@
     out.push(h("p.note", "Siftar keeps the picture model's numbers for these photos in its own database only, to learn again quickly. The child-safety filter runs first on every item, and Siftar never makes a tag about children."));
     return out;
   };
+
+  // The tag map has its own file, tagmap.js.
+  SCREENS["tag-map"] = () => window.SiftarTagMap.screen({ h, icon, btn, api, act, confirmDialog, errorLine, progressBlock, instanceId, when, head });
 
   // --------------------------------------------------------------- models
 

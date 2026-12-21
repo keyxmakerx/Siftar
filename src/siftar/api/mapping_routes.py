@@ -20,6 +20,7 @@ from ..config import Config
 from ..rules import merged
 from ..rules.model import Rules, load_rules
 from ..tagging import layer as tag_layer
+from ..tagging import tagmap
 
 
 class TrashOkBody(BaseModel):
@@ -75,7 +76,11 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
     }
 
 
-def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[Route]:
+def routes(
+    cfg: Config,
+    endpoint: Callable[[Callable[..., Any]], Any],
+    servers: Callable[[Any], Config],
+) -> list[Route]:
     def get_layer(conn, request, body):  # noqa: ANN001, ANN202
         return JSONResponse(view(conn, cfg))
 
@@ -112,7 +117,13 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         merged.confirm(conn, ok.fingerprint)
         return JSONResponse({"rule": ok.rule, "confirmed": True})
 
+    def get_map(conn, request, body):  # noqa: ANN001, ANN202
+        instance = request.query_params.get("instance", "")
+        servers(conn).instance(instance)  # KeyError -> 404 for an unknown server
+        return JSONResponse(tagmap.view(conn, cfg, instance))
+
     return [
+        Route("/api/tag-map", endpoint(get_map)),
         Route("/api/mapping", endpoint(get_layer)),
         Route("/api/mapping", endpoint(post_save), methods=["POST"]),
         Route("/api/mapping/check", endpoint(post_check), methods=["POST"]),

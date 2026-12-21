@@ -40,9 +40,13 @@ first). The accuracy check and second opinions each need a small change to
 - Merge tags that mean the same, set a cutoff for one model label, and ask for
   several models to agree on a tag, without editing the mapping file. The
   changes are kept in Siftar's database on top of the file, are checked first,
-  can be undone, and need a new dry run before anything is written. This is
-  the control API only (`/api/mapping`); the page for it comes next. See
+  can be undone, and need a new dry run before anything is written. See
   "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **Tag map**, a new page: every tag and the model labels behind it as a mind
+  map you can zoom, made for thousands of tags. Drag one tag onto another to
+  merge them, or search, or pick several at once; split and undo at any time.
+  **Count items** shows how many items each tag would be on. There is a list
+  view for small screens and screen readers. Database version 19.
 - **Switch off** on every active model in the Models table. Before, the only
   way to turn a model off was Switch back on its last switch, which went away
   as soon as another model was switched. It shows a dry run first, and

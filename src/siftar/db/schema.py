@@ -646,4 +646,25 @@ MIGRATIONS: list[str] = [
         body        TEXT NOT NULL                   -- JSON {tag: items}
     )
     """,
+    # 21: what the Tag map page shows, prepared by the worker (see
+    # tagging/tagmap.py): the tag each model label feeds, and per server how
+    # many items each tag would be on. "together" is the count for a merged
+    # tag with everything in it, each item once (NULL: not merged). Never
+    # holds a label or tag on the minor-safety list.
+    """
+    CREATE TABLE tag_map (
+        model       TEXT NOT NULL,
+        label       TEXT NOT NULL,
+        tag         TEXT NOT NULL,
+        threshold   REAL NOT NULL,
+        PRIMARY KEY (model, label)
+    ) WITHOUT ROWID;
+    CREATE TABLE tag_map_counts (
+        instance    TEXT NOT NULL,
+        tag         TEXT NOT NULL,
+        items       INTEGER NOT NULL,
+        together    INTEGER,
+        PRIMARY KEY (instance, tag)
+    ) WITHOUT ROWID
+    """,
 ]

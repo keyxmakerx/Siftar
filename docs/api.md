@@ -80,6 +80,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
 | `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
 | `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. The only route that returns one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
@@ -91,7 +92,7 @@ the API itself, and always start as dry runs.
 
 | Path | What |
 |---|---|
-| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route", "instance": "main", "model": "..."}` | Queue a dry run. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
+| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route"\|"tag_map", "instance": "main", "model": "..."}` | Queue a dry run. `tag_map` (count items per tag) reads stored scores only. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
 | `POST /api/models/switch-off` `{"name": "wd-vit-tagger", "live": false}` | Switch a model off, dry run first. `last_safety` is true when it is the last one in use with the child-safety labels. 409 `not_active`, `dry_run_first`, `paused`, `busy` or `changed_since` |
 | `POST /api/models/catalogue` `{"name": "wd-vit-tagger"}` | Ask the fetcher to add and download a starter model. 404 `not_in_catalogue`, 503 `fetcher_unreachable` |
 | `GET /api/text` | Text in pictures, describing pictures and speech in videos: switches, model, night window, the captioner's state, whether the speech tools are there, counts only |
