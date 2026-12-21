@@ -7,6 +7,42 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-21
+
+The fifth public beta: add Hydra from the Models page, with no commands.
+Catalogue downloads also show as they happen, and say why when one fails.
+Read **Changed** below before you update: your compose file needs the
+converter service, its `convert-work` volume and one new line in the
+fetcher. There is no database change.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.5/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.5` (CPU),
+`0.1.0-beta.5-vulkan`, `0.1.0-beta.5-rocm`, and the model converter
+`0.1.0-beta.5-converter`.
+
+### Added
+
+- **Add Hydra from the Models page.** Hydra is now in **Add from catalogue**.
+  Press Add, read what will happen, and Siftar downloads the pinned file,
+  converts it with no network, stores and tests it, without any commands.
+  The converter now runs as a small idle service that waits for the fetcher's
+  note (the web page still can't start containers). Each conversion runs in
+  a child process, so torch is only loaded while it works.
+- Before it starts, Siftar checks free disk, free memory and the converter's
+  memory limit. The page shows each step (downloading, converting, not
+  running) and, if one stops, why, as a sentence. **Cancel** stops it at any
+  step and removes what it made. Nothing is retried on its own.
+
+### Changed
+
+- `compose.yaml`: the `converter` service is no longer behind the `convert`
+  profile. It runs `siftar converter`, mounts `./models` read-only and a new
+  `convert-work` volume, which the fetcher mounts too. `./models/converted`
+  is no longer used; by hand, convert to `/work/out` and import from there.
+  Copy the converter service, the volume and the fetcher's new volume line
+  into your compose file, then run `docker compose up -d`.
+
 ### Fixed
 
 - `models import` for a converted model (Hydra) failed in the worker, whose
@@ -320,7 +356,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.4...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.5...HEAD
+[0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.2

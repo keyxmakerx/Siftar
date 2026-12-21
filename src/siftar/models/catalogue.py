@@ -24,6 +24,7 @@ import re
 import shutil
 import sqlite3
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -130,8 +131,21 @@ def _requests(root: Path) -> Path:
 
 
 def request_add(root: Path, name: str) -> None:
-    """Ask the fetcher to add and download a catalogue entry."""
-    get(name)  # only names from the catalogue reach the file system
+    """Ask the fetcher to add and download a catalogue entry.
+
+    A converted model (a converter recipe, such as Hydra) is asked for the same
+    way; the fetcher then hands it to the converter service (convert/service.py).
+    """
+    from ..convert import service as conv
+
+    try:
+        get(name)  # only names from the catalogue reach the file system
+    except NotInCatalogue:
+        try:
+            conv.request_convert(root, name)
+        except KeyError:
+            raise NotInCatalogue(name) from None
+        return
     d = _requests(root)
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{ADD_PREFIX}{name}").write_text(_utcnow())
@@ -169,6 +183,47 @@ def take_requests(store: ModelStore) -> list[Manifest]:
     if out:
         _write_status(store.root, status)
     return out
+
+
+def request_cancel(root: Path, name: str) -> None:
+    """Stop a conversion that hasn't finished (only converted models can be cancelled)."""
+    from ..convert import service as conv
+
+    try:
+        conv.request_cancel(root, name)
+    except KeyError:
+        raise NotInCatalogue(name) from None
+
+
+def note_conversions(root: Path, words: Mapping[str, object]) -> None:
+    """Fetcher: put the converter hand-off's word for each model into the status.
+
+    Writes only when something changed, so a long conversion doesn't rewrite
+    the file every round.
+    """
+    if not words:
+        return
+    from ..convert import service as conv
+
+    status = read_status(root)
+    changed = False
+    for name, w in words.items():
+        rec = conv.recipe_for_model(name)
+        if rec is None or not isinstance(w, conv.Word):
+            continue
+        old = status.get(name)
+        if w.state == "cancelled":
+            if old is not None:
+                status.pop(name)
+                changed = True
+            continue
+        if old and old.get("state") == w.state and old.get("why") == w.why:
+            continue
+        status[name] = w.entry(rec)
+        changed = True
+        safelog.emit(CATALOGUE_FETCHED, model=Ref(name), ok=w.state == "fetched")
+    if changed:
+        _write_status(root, status)
 
 
 def fetch_requested(fetcher: Fetcher, manifests: list[Manifest]) -> dict[str, str]:
@@ -235,9 +290,26 @@ def _replace(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-_STATES = {"downloading", "fetched", "refused", "failed", "disk_space"}
-# Why a download didn't finish, as codes only.
-_WHY = {r.value for r in Refusal} | {c.value for c in ErrorCode} | {"verify", "io"}
+_STATES = {
+    "downloading",
+    "fetched",
+    "refused",
+    "failed",
+    "disk_space",
+    # Converted models only (convert/service.py):
+    "converting",
+    "no_converter",
+}
+
+
+def _conv_whys() -> set[str]:
+    from ..convert.service import Why
+
+    return {w.value for w in Why}
+
+
+# Why a download or conversion didn't finish, as codes only.
+_WHY = {r.value for r in Refusal} | {c.value for c in ErrorCode} | {"verify", "io"} | _conv_whys()
 
 
 def read_status(root: Path, name: str = STATUS_FILE) -> dict[str, dict[str, str]]:
@@ -297,35 +369,82 @@ def overview(conn: sqlite3.Connection | None, root: Path) -> list[dict[str, obje
     asked = requested(root)
     out = []
     for e in entries():
-        st = None
-        if conn is not None:
-            row = conn.execute(
-                "SELECT status FROM models WHERE name = ? AND version = ?",
-                (e.name, e.manifest.version),
+        out.append(_with_state(conn, e.card(), status, e.name in asked))
+    from ..convert import service as conv
+
+    asked_conv = conv.requested(root)
+    for card in converted_cards():
+        out.append(_with_state(conn, card, status, card["name"] in asked_conv))
+    return out
+
+
+def converted_cards() -> list[dict[str, object]]:
+    """Converter recipes that can be added from the page, as catalogue cards."""
+    from ..convert import load_recipe, recipe_names
+    from ..convert.service import RAM_NEED, out_bytes
+
+    out: list[dict[str, object]] = []
+    for key in recipe_names():
+        r = load_recipe(key)
+        if not (r.title and r.summary):
+            continue
+        out.append(
+            {
+                "name": r.name,
+                "version": r.version,
+                "title": r.title,
+                "summary": r.summary,
+                "license": r.license,
+                "upstream": r.upstream or r.repo,
+                "bytes": out_bytes(r),
+                "source_bytes": r.bytes,
+                "ram_bytes": RAM_NEED,
+                "styles": [],  # its labels include the safety list: it runs on every item
+                "needs_safety_model": False,
+                "hears": False,
+                "converts": True,
+            }
+        )
+    return out
+
+
+_OPEN = ("downloading", "refused", "failed", "disk_space", "converting", "no_converter")
+
+
+def _with_state(
+    conn: sqlite3.Connection | None,
+    card: dict[str, object],
+    status: dict[str, dict[str, str]],
+    asked: bool,
+) -> dict[str, object]:
+    name, version = str(card["name"]), str(card["version"])
+    st = None
+    if conn is not None:
+        row = conn.execute(
+            "SELECT status FROM models WHERE name = ? AND version = ?", (name, version)
+        ).fetchone()
+        st = row["status"] if row else None
+        if (
+            st is None
+            and conn.execute(
+                "SELECT 1 FROM models WHERE name = ? AND status = 'active'", (name,)
             ).fetchone()
-            st = row["status"] if row else None
-            if (
-                st is None
-                and conn.execute(
-                    "SELECT 1 FROM models WHERE name = ? AND status = 'active'", (e.name,)
-                ).fetchone()
-            ):
-                st = "active"  # a newer version of it is already on
-        fs = status.get(e.name, {})
-        why = None
-        if st is not None:
-            state = st
-        elif e.name in asked:
-            state = "waiting"
-        elif fs.get("state") in ("downloading", "refused", "failed", "disk_space"):
-            state = str(fs["state"])
-            why = fs.get("why") if state in ("refused", "failed") else None
-        elif fs.get("state") == "fetched":
-            state = "downloaded"
-        else:
-            state = "not_added"
-        card = {**e.card(), "state": state}
-        if why in _WHY:
-            card["why"] = why
-        out.append(card)
+        ):
+            st = "active"  # a newer version of it is already on
+    fs = status.get(name, {})
+    why = None
+    if st is not None:
+        state = st
+    elif asked:
+        state = "waiting"
+    elif fs.get("state") in _OPEN:
+        state = str(fs["state"])
+        why = fs.get("why") if state in ("refused", "failed") else None
+    elif fs.get("state") == "fetched":
+        state = "downloaded"
+    else:
+        state = "not_added"
+    out = {**card, "state": state}
+    if why in _WHY:
+        out["why"] = why
     return out

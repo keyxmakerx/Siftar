@@ -79,6 +79,11 @@ class Recipe(BaseModel):
     # Reference scores from the model's own code (by label number, never names),
     # checked after the export; see convert/hydra.py.
     reference: str | None = Field(None, pattern=r"^[a-z0-9.-]{1,64}\.json$")
+    # For the catalogue on the Models page ("Add" converts it on your server).
+    title: str | None = Field(None, min_length=1, max_length=80)
+    summary: str | None = Field(None, min_length=1, max_length=300)
+    upstream: str | None = Field(None, min_length=1, max_length=200)
+    out_bytes: int = Field(0, ge=0)  # about how big the converted files are
 
     @property
     def filename(self) -> str:

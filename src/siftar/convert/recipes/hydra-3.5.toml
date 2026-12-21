@@ -14,3 +14,9 @@ sha256 = "5e9337c21019c51f2bb5b33d053ea3e2c0412e5ca972b5ea3c4c21e6987452ca"
 bytes = 1064526448
 architecture = "naflexvit_so400m_patch16_siglip+rr_hydra2"
 reference = "hydra-3.5-reference.json"
+# What the Models page shows. "Add" downloads the file above and converts it
+# with the converter service (compose.yaml); about 2 minutes and 9 GB of RAM.
+title = "Furry and drawing tagger (Hydra)"
+summary = "Tags drawings and furry art in detail, about 8,900 labels (Hydra 3.5). Converted once on your server; slower than the other taggers."
+upstream = "RedRocket/Hydra"
+out_bytes = 2130000000
