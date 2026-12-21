@@ -66,6 +66,8 @@ the next start (a backup is made first). No compose change.
   fifteen". Before, it only knew words such as "child". Items already read are
   checked for ages only when they are read again, for example after a switch
   to another model for that text.
+- The child-safety filter checked only the part of a text that is short enough
+  to write. It now checks all the text that was read.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

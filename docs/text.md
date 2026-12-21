@@ -64,14 +64,15 @@ The rules:
 
 ## Child safety
 
-The child-safety filter screens the text before anything is written, with the
-same word list it uses for model labels, and there is no setting for it. It
-also looks for written ages from 0 to 17, in digits or words, such as "15
-years old" or "aged fifteen". A picture whose text names a child or gives such
-an age, or whose model scores trip the filter, is treated as a hit: Siftar's block and Siftar's tags come off it, it is held so
-nothing from Siftar goes on it later, and only a count is kept. The filter
-errs towards skipping, so ordinary words such as "kid" or "son" in a sign
-also mean that picture gets nothing, and so does "a 12 year old whisky".
+The child-safety filter screens the text before anything is written, also any
+part too long to write, with the same word list it uses for model labels, and
+there is no setting for it. It also looks for written ages from 0 to 17, in
+digits or words, such as "15 years old" or "aged fifteen". A picture whose text
+names a child or gives such an age, or whose model scores trip the filter, is
+treated as a hit: Siftar's block and Siftar's tags come off it, it is held so
+nothing from Siftar goes on it later, and only a count is kept. The filter errs
+towards skipping, so ordinary words such as "kid" or "son" in a sign also mean
+that picture gets nothing, and so does "a 12 year old whisky".
 
 ## Privacy
 
