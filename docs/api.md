@@ -68,11 +68,11 @@ passes or `siftar auth unlock` is run on the server.
 
 | Path | What |
 |---|---|
-| `GET /api/status` | Paused or not, write caps, instances (each with its tag new uploads state and counts), job counts by state, what waits for you, totals |
-| `GET /api/jobs?page=N` | Jobs, newest first, with their counts |
+| `GET /api/status` | Paused or not, write caps, instances (each with its tag new uploads state and counts), job counts by state, what waits for you, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
+| `GET /api/jobs?page=N` | Jobs, newest first, with their counts, 50 a page (`more` says if there are older ones). Page 0 also holds every unfinished job, however old. `progress` has the items looked at (`done`), how many in all when known (`total`), when it last moved (`at`) and `waiting` while Immich doesn't answer. `from_job` on a real run is its dry run, and `written_as` on a dry run is its real run |
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A dry run's counts, its safety checks, and whether it can be written |
-| `GET /api/history?page=N&undone=0\|1` | Ledger batches: counts per kind of change, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
+| `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use, styles each is for (and `every_style`), the starter catalogue with each entry's state, and items per style (counts only) |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -86,15 +86,16 @@ the API itself, and always start as dry runs.
 | Path | What |
 |---|---|
 | `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route", "instance": "main", "model": "..."}` | Queue a dry run. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
+| `POST /api/models/switch-off` `{"name": "wd-vit-tagger", "live": false}` | Switch a model off, dry run first. `last_safety` is true when it is the last one in use with the child-safety labels. 409 `not_active`, `dry_run_first`, `paused`, `busy` or `changed_since` |
 | `POST /api/models/catalogue` `{"name": "wd-vit-tagger"}` | Ask the fetcher to add and download a starter model. 404 `not_in_catalogue`, 503 `fetcher_unreachable` |
 | `GET /api/text` | Text in pictures, describing pictures and speech in videos: switches, model, night window, the captioner's state, whether the speech tools are there, counts only |
 | `POST /api/text/ocr` `{"on": true}` | Switch reading text in pictures on or off; jobs use `"kind": "ocr"` (409 `ocr_off`) |
 | `POST /api/text/caption` `{"on": true, "nightly": true}` | Switch describing pictures, and every night, on or off; jobs use `"kind": "caption"` (409 `captions_off`). Live caption runs wait for the night window |
 | `POST /api/text/speech` `{"on": true, "nightly": true}` | Switch speech in videos, and every night, on or off; jobs use `"kind": "speech"` (409 `speech_off`, 422 `speech_model_missing`). Live speech runs wait for the night window |
-| `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run |
+| `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run. 409 `already_written` if it has one that didn't fail or get stopped |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
-| `POST /api/jobs/{id}/stop` | Stop a queued or paused job |
+| `POST /api/jobs/{id}/stop` | Stop a queued, paused or running job. A running one answers `stopping` and ends after the item it is on; what it wrote can be undone |
 | `POST /api/pause`, `POST /api/resume` | Pause everything, and resume |
 | `POST /api/autotag/{server}` `{"on": true}` | Switch tag new uploads on (or approve again after a change), or off. 409 `dry_run_required`, `needs_backfill`, `no_models` or `mapping_missing` when it can't go on yet |
 | `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |

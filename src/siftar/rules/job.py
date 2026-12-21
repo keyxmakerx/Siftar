@@ -646,7 +646,16 @@ def run_rules_job(
                 _drop_hold(conn, instance, asset_id, f)
             rep.add("fields_restored")
 
-    return job_id, runner.run(fetch, work)
+    def remaining(cursor: str | None) -> int:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) FROM assets WHERE instance = ? AND type IN ('image', 'video')"
+                " AND asset_id > ?",
+                (instance, cursor or ""),
+            ).fetchone()[0]
+        )
+
+    return job_id, runner.run(fetch, work, remaining=remaining)
 
 
 def _drop_hold(conn: sqlite3.Connection, instance: str, asset_id: str, field: str) -> None:

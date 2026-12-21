@@ -551,12 +551,35 @@ def switch(conn: sqlite3.Connection, cfg: Config, name: str, version: str, *, ac
     return jid
 
 
+def _last_safety(conn: sqlite3.Connection, cfg: Config, name: str, version: str) -> bool:
+    """True if ``name`` is the last model in use with child-safety labels that
+    checks pictures. Without one, new pictures aren't checked by such a model,
+    and learned and detector tags wait (tagging/job.py)."""
+    from ..tagging.job import model_versions, seeing_models
+    from ..tagging.vocab import load_mapping
+
+    try:
+        if ModelStore(cfg.models.dir).get_manifest(name, version).task is not Task.TAG:
+            return False
+    except (KeyError, OSError, ValueError, TypeError, SiftarError):
+        pass  # can't be read: err towards saying so
+    if not seeing_models(cfg, {name: version}):
+        return False
+    try:
+        others = model_versions(conn, load_mapping(cfg.tagging.mapping))
+    except (OSError, ValueError):
+        others = {}
+    others.pop(name, None)
+    return not seeing_models(cfg, others)
+
+
 def switch_off(
     conn: sqlite3.Connection, cfg: Config, name: str, *, live: bool, actor: str
 ) -> dict[str, Any]:
     """Switch a model off (no version active). Dry run unless ``live``; live
     needs a recent dry run. The version goes back to "tested", so it can be
     switched on again, and "Switch back" in History undoes this like any switch.
+    Items it had flagged for safety stay stopped (tagging/scores.py).
     """
     active = mstore.active_version(conn, name)
     if active is None:
@@ -567,6 +590,7 @@ def switch_off(
     ).fetchone()[0]
     counts = {"assets_scored": int(scored)}
     out: dict[str, Any] = {"name": name, "from": active, "to": None, **counts}
+    out["last_safety"] = _last_safety(conn, cfg, name, active)
     if not live:
         with tx(conn):
             jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.DRY_RUN, params, counts)
@@ -632,6 +656,8 @@ def undo_switch(
     if back is not None and mstore.status(conn, name, back) is not was:
         raise SwitchRefused(Refusal.CHANGED)
     out: dict[str, Any] = {"name": name, "from": now, "to": back, "live": live}
+    if back is None and now is not None:  # this switches the model off
+        out["last_safety"] = _last_safety(conn, cfg, name, now)
     if not live:
         return out
     _rails(conn, cfg, paused_ok=True)

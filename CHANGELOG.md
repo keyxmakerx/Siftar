@@ -7,24 +7,50 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-## [0.1.0-beta.7] - 2026-12-21
-
-A **Switch off** button for each model in use. No compose or database change.
-
-Install it with the
-[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.7/docs/install.md).
-Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.7` (CPU),
-`0.1.0-beta.7-vulkan`, `0.1.0-beta.7-rocm`, and the model converter
-`0.1.0-beta.7-converter`.
+Jobs are easier to follow. The database gets two new columns on its own at
+the next start (a backup is made first). No compose change.
 
 ### Added
 
+- Jobs show progress: a bar, items done and in all, about how long is left,
+  and when the job last moved.
+- The sidebar and Overview say whether the worker is busy, idle or not
+  running. A queued job says what it is waiting for.
+- A running job can be stopped. It ends after the item it is on, and what it
+  wrote can be undone from History.
+- A dry run and its real run link to each other. Finished dry runs show under
+  "Waiting for you", on Jobs and on Overview.
+- **Show older** on Jobs and on History, which stopped at 50 entries.
+- The page says so when it can't reach Siftar, instead of showing old numbers.
 - **Switch off** on every active model in the Models table. Before, the only
   way to turn a model off was Switch back on its last switch, which went away
-  as soon as another model was switched. It shows a dry run first (what stops
-  and how many items keep their scores), and is recorded like any switch, so
-  **Switch back** in History turns it on again. The version stays downloaded
-  and tested, and can be switched on again from the Models page.
+  as soon as another model was switched. It shows a dry run first, and
+  **Switch back** in History turns the model on again. The version stays
+  downloaded and tested.
+- Switching a model off never loosens the child-safety filter: an item it had
+  stopped stays stopped, whichever models are on. If it is the last model with
+  the child-safety labels, the page says so before you confirm.
+
+### Changed
+
+- **Dry runs** is no longer a page of its own: Jobs lists everything, sorted
+  into running now, waiting for you, and earlier. "Live" is now "Real run".
+- A dry run can be written for real once. If that run fails or you stop it,
+  you can write it again.
+- Counts of a dry run say "Tags to add", not "Tags added".
+- History lists one line per job instead of one per batch.
+
+### Fixed
+
+- Finished dry runs of text, captions, speech, model tests and library checks
+  had no button to open them.
+- A job that was running when the worker restarted stayed "Running" for ever,
+  and held up tag new uploads. It now goes back in the queue.
+- **Continue** started a job's counts again from zero.
+- **Continue** showed on jobs that would only stop again (the runaway-tag
+  check, or changed rules). They now say what to do, with **New dry run**.
+- Changes from jobs older than the last 50 had no **Undo** in History.
+- The page stopped refreshing while a button on it had the focus.
 
 ## [0.1.0-beta.6] - 2026-12-21
 
@@ -394,8 +420,7 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.7...HEAD
-[0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.6...HEAD
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4

@@ -30,7 +30,7 @@ from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
-from ..jobs import JobKind, JobMode, JobState, create_job, job_row
+from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row
 from ..rails import PAUSE_KV
 from ..server_settings import effective
 from . import (
@@ -379,6 +379,10 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
+        done = p["job"]["written_as"]
+        if done and done["state"] != JobState.FAILED.value:
+            # Written already (or on its way): one dry run, one real run.
+            return _err("already_written", 409)
         params = json.loads(r["params"] or "{}")
         # Moves and trashing rules need the server's name typed out.
         if params.get("mode") == "move" or params.get("trash"):
@@ -393,6 +397,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             instance=r["instance"],
             rules_version=r["rules_version"],
             params=params,
+            from_job=int(r["id"]),
         )
         with tx(conn):
             audit(conn, f"write.{r['kind']}", jid)
@@ -441,7 +446,14 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
 
     def post_stop(conn, request, body):  # noqa: ANN001, ANN202
         r = job_row(conn, _int(request, "id"))
-        if r["state"] not in (JobState.PENDING.value, JobState.PAUSED.value):
+        if r["state"] == JobState.RUNNING.value and views.worker(conn)["state"] == "running":
+            # The worker stops it after the item it is on (see JobRunner).
+            with tx(conn):
+                ask_stop(conn, r["id"])
+                audit(conn, "stop.running", r["id"])
+            return JSONResponse({"job": r["id"], "state": "stopping"})
+        stoppable = (JobState.PENDING.value, JobState.PAUSED.value, JobState.RUNNING.value)
+        if r["state"] not in stoppable:
             return _err("not_stoppable", 409)
         with tx(conn):
             conn.execute(

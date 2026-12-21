@@ -30,6 +30,7 @@ from ..failures import ErrorCode, SiftarError
 from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
 from ..jobs import (
+    ALL,
     JobKind,
     JobMode,
     JobResult,
@@ -41,7 +42,7 @@ from ..jobs import (
 from ..models import store as mstore
 from ..rails import KillSwitch, PauseReason, SameTagStop, WriteBudget, WriteLimits
 from ..safelog import Report
-from ..tagging import safety
+from ..tagging import safety, scores
 from ..tagging.writer import TagWriter
 from . import blocks
 from .blocks import Kind
@@ -110,7 +111,10 @@ def settings_version(p: Producer) -> str:
 
 
 def image_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
-    """True if any active model's stored scores trip the minor-safety filter."""
+    """True if any active model's stored scores trip the minor-safety filter, or
+    the latest ones of a model that is switched off (as in the tag plan)."""
+    if scores.off_flagged(conn, instance, asset_id):
+        return True
     for r in conn.execute(
         "SELECT model, model_version, output FROM scores WHERE instance = ? AND asset_id = ?",
         (instance, asset_id),
@@ -236,12 +240,15 @@ def run_describe_job(
         if new_mac is not None:
             stop.observe([new_mac])
 
+    def remaining(cursor: str | None) -> int:
+        return len(p.todo(cursor or "", ALL if live else p.sample, live))
+
     if session is None:
-        return job_id, runner.run(fetch, work)
+        return job_id, runner.run(fetch, work, remaining=remaining)
     try:
         reason = session.begin(rep)
         if reason is not None:
             return job_id, runner.pause(reason)
-        return job_id, runner.run(fetch, work)
+        return job_id, runner.run(fetch, work, remaining=remaining)
     finally:
         session.finish()

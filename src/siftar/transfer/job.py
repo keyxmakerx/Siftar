@@ -433,5 +433,14 @@ def run_transfer_job(
             runner.guard(snapshot)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
-        return job_id, runner.run(fetch_listed, work)
+        return job_id, runner.run(
+            fetch_listed,
+            work,
+            remaining=lambda c: int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM transfers WHERE job_id = ? AND source_asset > ?",
+                    (job_id, c or ""),
+                ).fetchone()[0]
+            ),
+        )
     return job_id, runner.run(fetch, work)

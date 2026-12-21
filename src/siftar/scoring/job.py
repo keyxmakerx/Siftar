@@ -18,7 +18,7 @@ from ..db import tx, utcnow
 from ..failures import ErrorCode
 from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
-from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
+from ..jobs import ALL, JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
 from ..models import store as mstore
 from ..models.manifest import Manifest
 from ..models.store import ModelError, ModelStore
@@ -346,4 +346,22 @@ def run_score_job(
     def work(asset_id: str, batch: int) -> None:
         one.score(asset_id, kinds.get(asset_id), runner.report)
 
-    return job_id, runner.run(fetch, work)
+    def remaining(cursor: str | None) -> int:
+        if one.is_sound and not one.has_ffmpeg:
+            return 0
+        return len(
+            _todo(
+                conn,
+                instance,
+                model,
+                version,
+                cursor or "",
+                ALL,
+                cfg.video.enabled,
+                one.styles,
+                redo_videos=one.has_ffmpeg and not one.is_sound,
+                only_videos=one.is_sound,
+            )
+        )
+
+    return job_id, runner.run(fetch, work, remaining=remaining)

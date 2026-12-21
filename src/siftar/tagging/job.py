@@ -180,6 +180,14 @@ def sound_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def seeing_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """The models that can open the safety gate for learned and detector tags:
+    child-safety labels, and neither a detector nor a sound model."""
+    return (
+        safety_models(cfg, versions) - detector_models(cfg, versions) - sound_models(cfg, versions)
+    )
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
     from ..scoring.labels import model_labels
@@ -258,7 +266,10 @@ class _Planner:
             return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
         # The safety check sees every output, gated ones too, before anything else.
-        if any(safety.flagged(o.scores) for o in outs):
+        # A switched-off model's flags still count, for this check only.
+        if any(safety.flagged(o.scores) for o in outs) or scores.off_flagged(
+            self.conn, self.instance, asset_id
+        ):
             return Plan(frozenset(), safety_skip=True)
         n_learned = n_detector = 0
         gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}
@@ -457,7 +468,12 @@ def run_tag_job(
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
 
-    return job_id, runner.run(fetch, work)
+    def remaining(cursor: str | None) -> int:
+        if scope is not None:
+            return sum(1 for a in scoped if a > (cursor or ""))
+        return scores.count_after(conn, instance, planner.all_versions, cursor)
+
+    return job_id, runner.run(fetch, work, remaining=remaining)
 
 
 def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:

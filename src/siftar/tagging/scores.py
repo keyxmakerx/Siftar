@@ -12,6 +12,7 @@ import zlib
 from collections.abc import Mapping
 
 from ..db import utcnow
+from . import safety
 from .plan import Frames, ModelScores
 
 
@@ -87,6 +88,29 @@ def get(
     return out
 
 
+def off_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    """True if a model that is switched off had flagged this item for safety.
+
+    Switching a model off must not let go of items it stopped. So for every
+    model with no active version, its latest stored scores for the item still
+    go through the minor-safety filter. They are used for nothing else.
+    """
+    seen: set[str] = set()
+    for r in conn.execute(
+        "SELECT s.model, s.output FROM scores s WHERE s.instance = ? AND s.asset_id = ?"
+        " AND NOT EXISTS (SELECT 1 FROM models m WHERE m.name = s.model"
+        " AND m.status = 'active') ORDER BY s.created_at DESC, s.rowid DESC",
+        (instance, asset_id),
+    ):
+        if r["model"] in seen:
+            continue
+        seen.add(r["model"])
+        body = json.loads(zlib.decompress(r["output"]))
+        if safety.flagged({str(k): float(v) for k, v in body.get("s", {}).items()}):
+            return True
+    return False
+
+
 def _frames(body: dict) -> Frames | None:
     n = body.get("n")
     if not isinstance(n, int) or n <= 0:
@@ -95,6 +119,23 @@ def _frames(body: dict) -> Frames | None:
     return Frames(
         n, {str(k): tuple(float(x) for x in v) for k, v in raw.items() if isinstance(v, list)}
     )
+
+
+def count_after(
+    conn: sqlite3.Connection, instance: str, versions: Mapping[str, str], after: str | None
+) -> int:
+    """How many asset ids ``page`` would still walk after ``after``."""
+    if not versions:
+        return 0
+    clauses = " OR ".join("(model = ? AND model_version = ?)" for _ in versions)
+    args: list[object] = [instance, after or ""]
+    for m, v in sorted(versions.items()):
+        args += [m, v]
+    sql = (
+        "SELECT COUNT(DISTINCT asset_id) FROM scores WHERE instance = ? AND asset_id > ?"  # noqa: S608
+        f" AND ({clauses})"  # clauses hold placeholders only
+    )
+    return int(conn.execute(sql, args).fetchone()[0])
 
 
 def page(

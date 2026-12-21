@@ -432,7 +432,7 @@ def run_undo(
                     count(c)
                 mark_undone(conn, e.id, job_id)
 
-    return job_id, runner.run(fetch, work)
+    return job_id, runner.run(fetch, work, remaining=lambda c: max(0, len(order) - int(c or 0)))
 
 
 def _undo_block(

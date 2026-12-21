@@ -8,6 +8,9 @@
   const THEME = "siftar.theme";    // localStorage: "light", "dark" or unset
   const INST = "siftar.instance";  // localStorage: the chosen instance id
   const POLL_MS = 5000;
+  const POLL_BUSY_MS = 2000; // while a job runs or waits in the queue
+  const ERROR_HOLD_MS = 15000; // how long the refresh leaves an error on the page
+  const ACT_MAX_MS = 60000; // an action that never answers doesn't stop the refresh
 
   // ---------------------------------------------------------------- helpers
 
@@ -278,7 +281,28 @@
     dup_already_stacked: "Duplicate groups already in a stack",
     dup_stacked_before: "Duplicate groups stacked before",
   };
-  const countName = (k) => COUNTS[k] || words(k);
+  // The same counts read differently before and after: a dry run hasn't
+  // added anything, and a real run has.
+  const COUNTS_DRY = {
+    tags_added: "Tags to add",
+    tags_removed: "Tags to remove",
+    tags_created: "New tags to create",
+    fields_set: "Details to set",
+    fields_restored: "Details to put back",
+    albums_created: "Albums to create",
+    album_adds: "To add to albums",
+    album_removes: "To take out of albums",
+    blocks_added: "Text blocks to add",
+    blocks_replaced: "Text blocks to update",
+    blocks_removed: "Text blocks to take out",
+    copies_trashed: "Copies to move to the trash",
+    originals_restored: "To take out of the trash",
+    stacks_taken_apart: "Stacks to take apart",
+    assets_ok: "Items checked",
+  };
+  const COUNTS_REAL = { assets_changed: "Items changed" };
+  // mode: "dry_run" or "live" (left out: the plain names)
+  const countName = (k, mode) => (mode === "dry_run" && COUNTS_DRY[k]) || (mode === "live" && COUNTS_REAL[k]) || COUNTS[k] || words(k);
 
   const ACTIONS = {
     "tag.add": "tags added",
@@ -321,7 +345,8 @@
     rules_missing: "There is no rules file yet.",
     rules_invalid: "The rules file has a mistake in it. Run siftar rules check on the server to see where.",
     not_a_finished_dry_run: "Only a finished dry run can be written for real.",
-    cannot_undo: "Only a finished live job can be undone.",
+    already_written: "This dry run has already been written for real. Start a new dry run to write again.",
+    cannot_undo: "Only a finished real run can be undone.",
     not_paused: "That job isn't paused.",
     not_stoppable: "That job can't be stopped now.",
     roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
@@ -540,8 +565,10 @@
     return h(kind ? `span.pill.${kind}` : "span.pill", text);
   }
 
+  // A dry run works out what would change and writes nothing; a real run
+  // writes it. The same two words everywhere on the page.
   function modePill(mode) {
-    return mode === "live" ? pill("Live", "p") : pill("Dry run");
+    return mode === "live" ? pill("Real run", "p") : pill("Dry run");
   }
 
   function statePill(state, reason) {
@@ -559,6 +586,23 @@
     return h("section.card", title ? h("h2", title) : null, ...kids);
   }
 
+  // Whole seconds since an ISO time (null if there isn't one).
+  function secsSince(iso) {
+    const t = iso ? new Date(iso).getTime() : NaN;
+    return Number.isNaN(t) ? null : Math.max(0, Math.round((Date.now() - t) / 1000));
+  }
+
+  // A length of time in words: "40 s", "3 min", "1 h 5 min".
+  function span(s) {
+    if (s < 60) return `${Math.max(1, Math.round(s))} s`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min`;
+    const hrs = Math.floor(m / 60);
+    const rest = m % 60;
+    if (hrs >= 48) return `${Math.round(hrs / 24)} days`;
+    return rest ? `${hrs} h ${rest} min` : `${hrs} h`;
+  }
+
   function stat(label, value, sub) {
     return h("div.card.stat", h("i", label), h("b", num(value)), sub ? h("span.note", sub) : null);
   }
@@ -570,12 +614,63 @@
     return h("div.bar", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct }, inner);
   }
 
-  function countRow(counts, keys) {
+  // A bar that moves without a number: the job runs, but how many items it
+  // has in all isn't known.
+  function busyBar(label) {
+    return h("div.bar.busy", { role: "progressbar", "aria-label": label || "Working" }, h("div"));
+  }
+
+  // Where a running job is: a bar, "340 of 2,000 items", time left, and
+  // whether it is still moving. Counts and times only.
+  function progressBlock(j) {
+    const p = j.progress || {};
+    const W = S.status?.worker || {};
+    const done = Number.isInteger(p.done) ? p.done : null;
+    const total = Number.isInteger(p.total) && p.total > 0 ? p.total : null;
+    const parts = [];
+    if (j.state === "running") parts.push(total ? bar(done || 0, total) : busyBar(`${jobTitle(j)} is working`));
+    let text;
+    if (done === null) text = j.state === "running" ? "Working." : "";
+    else if (total) text = `${num(done)} of ${num(total)} items (${Math.min(100, Math.floor((done / total) * 100))}%)`;
+    else text = `${num(done)} ${done === 1 ? "item" : "items"} so far`;
+    if (j.state === "running" && total && done !== null) {
+      const el = secsSince(p.since);
+      const moved = done - (Number.isInteger(p.since_done) ? p.since_done : 0);
+      if (el !== null && el >= 20 && moved > 0 && done < total) text += `, about ${span(((total - done) * el) / moved)} left`;
+    }
+    if (j.state === "paused" && done !== null) text = `Stopped part way: ${text}.`;
+    if (text) parts.push(h("p.prog.n", text));
+    if (j.state === "running") {
+      const quiet = secsSince(p.at || j.updated_at);
+      let line;
+      if (j.stopping) line = ["warn", "Stopping after the item it is on."];
+      else if (W.state === "stopped") line = ["warn", `Siftar's worker stopped checking in ${span(secsSince(W.seen_at) || 0)} ago, so this job isn't moving. When the worker starts again, the job carries on from its last batch.`];
+      else if (p.waiting === "service") line = ["warn", "Waiting for Immich to answer. Siftar tries again on its own."];
+      else if (quiet !== null && quiet > 180) line = ["warn", `No progress for ${span(quiet)}. It may be on a big item, or loading a model.`];
+      else if (quiet !== null) line = [null, quiet < 5 ? "Moving: last step just now." : `Moving: last step ${span(quiet)} ago.`];
+      if (line) parts.push(h(line[0] ? "p.note.warn" : "p.note", line[1]));
+    }
+    return parts.length ? h("div.progress", ...parts) : null;
+  }
+
+  // Why a queued job hasn't started.
+  function queueLine(j) {
+    const W = S.status?.worker || {};
+    if (W.state === "stopped") return h("p.note.warn", `Queued, but Siftar's worker hasn't checked in for ${span(secsSince(W.seen_at) || 0)}. The job starts when the worker runs again.`);
+    if (W.state === "unknown") return h("p.note", "Queued. It starts when Siftar's worker picks it up.");
+    const ahead = (S.jobs || []).filter((x) => x.state === "pending" && x.id < j.id).length;
+    if (W.job && W.job !== j.id) {
+      return h("p.note", ahead ? `Queued: starts after job #${W.job} and ${num(ahead)} more ${ahead === 1 ? "job" : "jobs"} ahead of it.` : `Queued: starts when job #${W.job} is done.`);
+    }
+    return h("p.note", ahead ? `Queued behind ${num(ahead)} ${ahead === 1 ? "job" : "jobs"}.` : "Queued: starts in a few seconds.");
+  }
+
+  function countRow(counts, keys, mode) {
     const row = h("div.counts.n");
     const list = keys || Object.keys(counts).filter((k) => typeof counts[k] === "number");
     for (const k of list) {
       if (counts[k] === undefined) continue;
-      add(row, [h("span", countName(k), nb(counts[k]))]);
+      add(row, [h("span", countName(k, mode), nb(counts[k]))]);
     }
     return row;
   }
@@ -626,21 +721,32 @@
   }
 
   // Run an action from a button: busy while it runs, a plain error after it.
+  // The page's own refresh waits meanwhile, and leaves an error up long
+  // enough to read.
   async function act(button, slot, fn) {
     button.disabled = true;
     slot.replaceChildren();
+    S.acting += 1;
+    S.actingAt = Date.now();
     try {
       await fn();
     } catch (e) {
       slot.replaceChildren(errorLine(e));
+      S.holdUntil = Date.now() + ERROR_HOLD_MS;
     } finally {
+      S.acting -= 1;
       button.disabled = false;
     }
   }
 
   // ------------------------------------------------------------------ state
 
-  const S = { status: null, q: "", timer: null, route: "" };
+  const S = {
+    status: null, q: "", timer: null, route: "",
+    jobs: null, older: [], olderPage: 0, moreJobs: false, // the jobs list, and pages asked for with "Show older"
+    acting: 0, actingAt: 0, holdUntil: 0, pressed: false, // what the quiet refresh must not disturb
+    lostAt: 0, // when Siftar stopped answering this page
+  };
 
   function instanceId() {
     const ids = (S.status?.instances || []).map((i) => i.id);
@@ -653,7 +759,6 @@
   const NAV = [
     ["overview", "Overview", "home"],
     ["jobs", "Jobs", "list"],
-    ["dry-runs", "Dry runs", "flask"],
     ["history", "History and undo", "undo"],
     "Library",
     ["rules", "Rules", "sliders"],
@@ -675,11 +780,11 @@
         if (e.key !== "Enter") return;
         const n = Number(S.q.replace(/^#/, ""));
         if (Number.isInteger(n) && n > 0) location.hash = `#/plan/${n}`;
-        else if (!["jobs", "dry-runs", "history", "rules"].includes(page())) location.hash = "#/jobs";
+        else if (!["jobs", "history", "rules"].includes(page())) location.hash = "#/jobs";
       },
     });
     instEl = h("div.inst", { id: "inst" });
-    sideEl = h("nav.side", { "aria-label": "Sections" });
+    sideEl = h("nav.side", { "aria-label": "Sections", "aria-live": "off" });
     for (const item of NAV) {
       if (typeof item === "string") add(sideEl, [h("small", item)]);
       else add(sideEl, [h("a", { href: `#/${item[0]}`, "data-p": item[0] }, icon(item[2]), item[1])]);
@@ -688,14 +793,15 @@
     add(sideEl, [safeEl]);
     sideEl.addEventListener("click", (e) => { if (e.target.closest("a")) sideEl.classList.remove("open"); });
     stripEl = h("div.strip", { hidden: true, role: "status" });
-    mainEl = h("main", { id: "main", tabindex: "-1" });
+    // Not a live region: it repaints every few seconds. Errors are alerts.
+    mainEl = h("main", { id: "main", tabindex: "-1", "aria-live": "off" });
     app.replaceChildren(
       h("header.top",
         h("button.icon-btn.menu-btn", {
           type: "button", "aria-label": "Menu",
           onclick: () => sideEl.classList.toggle("open"),
         }, icon("menu")),
-        h("a.logo", { href: "#/overview" }, icon("sieve"), "Siftar"),
+        h("a.logo", { href: "#/overview", "aria-label": "Siftar" }, icon("sieve"), h("span", "Siftar")),
         h("label.search", icon("search"), search),
         h("div.end",
           instEl,
@@ -724,7 +830,7 @@
     if (inst && inst.url) ib.href = inst.url;
 
     for (const a of sideEl.querySelectorAll("a[data-p]")) {
-      const on = a.dataset.p === page() || (page() === "plan" && a.dataset.p === "dry-runs");
+      const on = a.dataset.p === page() || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
       a.classList.toggle("cur", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
@@ -735,22 +841,43 @@
       : btn("Pause everything", { kind: "x", icon: "pause", disabled: st.paused, onclick: (e) => act(e.currentTarget, slot, async () => { await api("pause", {}); await refresh(); }) });
     const state = st.paused_by_you ? "Paused by you" : st.paused ? "Paused: safety switch" : "All clear";
     const dot = h(st.paused ? "span.dot.warn" : "span.dot");
-    safeEl.replaceChildren(
+    swap(safeEl, [
+      workerLine(st.worker),
       h("b", dot, state),
       h("span", `Up to ${num(st.write_cap_per_minute)} writes a minute, ${num(st.write_cap_per_run)} a run`),
-      toggle, slot);
+      toggle, slot]);
 
-    if (st.paused) {
+    if (S.lostAt) {
       stripEl.hidden = false;
-      stripEl.replaceChildren(icon("pause"),
+      swap(stripEl, [icon("alert"), h("span", `Can't reach Siftar. This page shows how things were at ${new Date(S.lostAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}. Trying again.`)]);
+    } else if (st.paused) {
+      stripEl.hidden = false;
+      swap(stripEl, [icon("pause"),
         h("span", st.paused_by_you
           ? "Siftar is paused by you. Nothing will be written."
           : "Siftar is paused by a safety switch outside this page (a PAUSE file or setting)."),
-        st.paused_by_you ? btn("Resume", { kind: "g", onclick: (e) => act(e.currentTarget, h("div"), async () => { await api("resume", {}); await refresh(); }) }) : null);
+        st.paused_by_you ? btn("Resume", { kind: "g", onclick: (e) => act(e.currentTarget, h("div"), async () => { await api("resume", {}); await refresh(); }) }) : null]);
     } else {
       stripEl.hidden = true;
       stripEl.replaceChildren();
     }
+  }
+
+  // Is Siftar's worker (the service that runs jobs) there, and busy?
+  function workerState(W) {
+    if (!W || W.state === "unknown") return ["muted", "Worker: not seen yet", "Siftar's worker hasn't checked in yet. Jobs wait in the queue until it does."];
+    if (W.state === "stopped") return ["warn", "Worker not running", `Siftar's worker last checked in ${span(secsSince(W.seen_at) || 0)} ago. Jobs wait in the queue until it is running again.`];
+    if (W.job) return ["busy", `Working on job #${W.job}`, W.queued ? `${num(W.queued)} more in the queue.` : "Nothing else in the queue."];
+    return ["ok", "Worker: idle", W.queued ? `${num(W.queued)} in the queue, starting now.` : "Ready. Nothing in the queue."];
+  }
+
+  function workerLine(W) {
+    const [kind, label, title] = workerState(W);
+    const dot = h(kind === "ok" ? "span.dot" : kind === "busy" ? "span.dot.busy" : `span.dot.${kind}`, { "aria-hidden": "true" });
+    const inner = [dot, h("span", label)];
+    return W && W.job
+      ? h("a.wk", { href: `#/plan/${W.job}`, title }, ...inner)
+      : h("span.wk", { title, class: kind === "warn" ? "wk warn" : "wk" }, ...inner);
   }
 
   // ------------------------------------------------------- server switcher
@@ -830,9 +957,20 @@
   });
 
   async function refresh() {
-    S.status = await api("status");
+    try {
+      S.status = await api("status");
+      S.lostAt = 0;
+      S.seenAt = Date.now();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "network" && mainEl) {
+        S.lostAt = S.lostAt || S.seenAt || Date.now();
+        paintShell();
+      }
+      throw e;
+    }
+    if (!mainEl) return;
     paintShell();
-    render(false);
+    await render(false);
   }
 
   // -------------------------------------------------------------- sign-in
@@ -1349,6 +1487,40 @@
   const SCREENS = {};
   let renderSeq = 0;
 
+  // Pages that move on their own. The others are mostly forms, so a refresh
+  // leaves them alone while anything on them has the focus.
+  const LIVE_PAGES = new Set(["overview", "jobs", "dry-runs", "plan", "history", "transfers"]);
+  const typing = (el) => el.matches("textarea, select, input:not([type=checkbox]):not([type=radio])");
+
+  function sameNodes(el, kids) {
+    if (el.childNodes.length !== kids.length) return false;
+    return kids.every((k, i) => {
+      const was = el.childNodes[i];
+      if (!was.isEqualNode(k)) return false;
+      if (!(k instanceof Element)) return true;
+      // A box ticked since doesn't show in the markup.
+      const a = [...was.querySelectorAll("input")];
+      return [...k.querySelectorAll("input")].every((x, n) => x.checked === a[n].checked);
+    });
+  }
+
+  // Put new content in place of old, only if it differs, and keep the
+  // keyboard focus on the same button or link.
+  function swap(el, content) {
+    const kids = [...add(h("div"), [content]).childNodes];
+    if (sameNodes(el, kids)) return;
+    const key = (x) => `${x.tagName}|${x.id}|${x.getAttribute("href") || ""}|${x.textContent}`;
+    const focusable = () => [...el.querySelectorAll("a, button, input")];
+    const at = document.activeElement;
+    let want = null;
+    if (at && at !== el && el.contains(at)) {
+      const twins = focusable().filter((x) => key(x) === key(at));
+      want = [key(at), twins.indexOf(at)];
+    }
+    el.replaceChildren(...kids);
+    if (want) focusable().filter((x) => key(x) === want[0])[want[1]]?.focus({ preventScroll: true });
+  }
+
   // full = true on navigation (shows skeletons); false for a quiet refresh.
   async function render(full) {
     if (!mainEl) return;
@@ -1358,7 +1530,8 @@
       if (document.querySelector("dialog[open]")) return;
       // Settings is mostly forms and changes only when you change it.
       if (p === "settings") return;
-      if (mainEl.contains(document.activeElement) && document.activeElement !== mainEl) return;
+      const at = document.activeElement;
+      if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
     const seq = ++renderSeq;
     if (full) mainEl.replaceChildren(...skeleton());
@@ -1369,9 +1542,15 @@
       if (e instanceof ApiError && e.code === "unauthorised") return;
       out = [h("div.head", h("h1", "Couldn't load this page")), errorLine(e, () => render(true))];
     }
-    if (seq !== renderSeq) return; // a newer render won
-    mainEl.replaceChildren(...[].concat(out));
-    if (full) mainEl.focus({ preventScroll: true });
+    if (seq !== renderSeq || !mainEl) return; // a newer render won, or signed out
+    if (full) {
+      mainEl.replaceChildren(...[].concat(out).filter(Boolean));
+      mainEl.focus({ preventScroll: true });
+      return;
+    }
+    // Mid-click, or a dialog opened while this loaded: the next tick does it.
+    if (S.pressed || document.querySelector("dialog[open]")) return;
+    swap(mainEl, out);
   }
 
   function head(title, ...actions) {
@@ -1389,58 +1568,219 @@
 
   const MAIN_COUNTS = ["assets_ok", "assets_changed", "assets_unchanged", "assets_failed", "assets_parked", "tags_added", "tags_removed", "album_adds", "fields_set", "assets_scored", "assets_sorted", "assets_skipped_other_style", "to_copy", "already_there", "copied", "to_move", "moved", "to_trash", "trashed", "stacks_to_make", "stacks_made"];
 
+  // Kinds whose dry run can be written for real. The rest only look (check
+  // the library, test a model, sort by style, learn a tag): they keep their
+  // results in Siftar and change nothing in Immich.
+  const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech"]);
+  const LOOK_ONLY = {
+    inventory: "Checking the library only reads it. Siftar now knows which items are there, for the other jobs.",
+    score: "Testing a model keeps its scores in Siftar's own database and changes nothing in Immich. Tag photos uses them next.",
+    route: "Sorting by style is kept in Siftar's own database and changes nothing in Immich. Models and rules can use the styles.",
+    learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
+    model_switch: "Switching a model's version changes Siftar only.",
+  };
+  const looksOnly = (j) => j.kind !== "undo" && !WRITABLE.has(j.kind);
+
+  // Nothing for a finished dry run to write.
+  function nothingToWrite(j) {
+    const c = j.counts || {};
+    if (j.kind === "reorganize") return !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename);
+    if (j.kind === "transfer") return !(c.to_copy || c.to_move || (c.already_there && j.into));
+    if (["ocr", "caption", "speech"].includes(j.kind)) return !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped);
+    return !(c.tags_added || c.tags_removed);
+  }
+
+  // A finished dry run you can still write: the next step is yours.
+  function readyToWrite(j) {
+    if (j.kind === "undo") {
+      return j.mode === "dry_run" && j.state === "done" && !j.replaced && !j.undone && undoParts(j.counts || {}) !== "changes nothing";
+    }
+    return j.mode === "dry_run" && j.state === "done" && WRITABLE.has(j.kind) && !j.replaced
+      && !(j.written_as && (j.written_as.state !== "failed" || j.written_as.reason === "operator")) && !nothingToWrite(j);
+  }
+
+  // Paused jobs where Continue would only stop again: say what to do instead.
+  function continueHelp(j) {
+    if (j.reason === "rules_changed") return "The tag mapping, rules or models changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
+    return null;
+  }
+
+  function continueButton(j, run) {
+    const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason)
+      || (j.auto && j.reason === "same_tag");
+    const killed = j.reason === "kill_switch" && S.status?.paused;
+    return run(needsOk ? "Confirm and continue" : "Continue", {
+      icon: "play", disabled: killed, title: killed ? "Resume Siftar first (Pause everything is on)." : undefined,
+    }, async () => {
+      if (needsOk) {
+        const yes = await confirmDialog({
+          title: "Continue this job?",
+          body: [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
+          ok: "Continue",
+        });
+        if (!yes) return;
+      }
+      await api(`jobs/${j.id}/continue`, { confirm: needsOk });
+    });
+  }
+
+  // A new dry run of the same kind, on the same server (for a job that
+  // waits because things changed since its own dry run).
+  const AGAIN = { tag: "tag", reorganize: "rules", ocr: "ocr", caption: "caption", speech: "speech" };
+
+  function againButton(j, slot) {
+    const kind = AGAIN[j.kind];
+    if (!kind || j.auto) return null;
+    const b = btn("New dry run", { icon: "flask" });
+    b.addEventListener("click", () => act(b, slot, async () => {
+      const r = await api("jobs", { kind, instance: j.instance });
+      location.hash = `#/plan/${r.job}`;
+    }));
+    return b;
+  }
+
+  function stopButton(j, run) {
+    if (j.state === "running" && j.stopping) return null;
+    const running = j.state === "running";
+    return run(running ? "Stop…" : "Stop", { kind: "g", icon: "stop" }, async () => {
+      if (running) {
+        const yes = await confirmDialog({
+          title: `Stop ${jobTitle(j)}?`,
+          body: [j.mode === "live"
+            ? "It stops after the item it is on. What it has written so far stays, and you can undo it from History."
+            : "It stops after the item it is on. Nothing has been written: it's a dry run."],
+          ok: "Stop it",
+        });
+        if (!yes) return;
+      }
+      await api(`jobs/${j.id}/stop`, {});
+    });
+  }
+
+  // The dry run and real run of one change, linked both ways.
+  function pairLine(j) {
+    if (j.mode === "dry_run" && j.written_as) {
+      const w = j.written_as;
+      if (w.state === "failed") {
+        return h("p.note", "Its real run, ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`),
+          w.reason === "operator" ? ", was stopped by you part way." : ", didn't finish.", " You can write this dry run again.");
+      }
+      const st = w.state === "pending" ? "queued" : w.state;
+      return h("p.note", "Written for real as ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`), ` (${st}).`);
+    }
+    if (j.mode === "live" && j.from_job) {
+      return h("p.note", "From ", h("a", { href: `#/plan/${j.from_job}` }, `dry run #${j.from_job}`), ".");
+    }
+    return null;
+  }
+
+  // The progress line counts items; the saved counts lag behind it.
+  const keysFor = (j) => (j.progress && ["running", "paused"].includes(j.state) ? MAIN_COUNTS.filter((k) => k !== "assets_ok") : MAIN_COUNTS);
+  // Jobs that only look have done what they count, whatever their mode says.
+  const modeOf = (j) => (looksOnly(j) ? undefined : j.mode);
+
+  // What happens next, in one line, for a finished job.
+  function nextLine(j) {
+    if (j.state !== "done") return null;
+    if (looksOnly(j)) return h("p.note", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write.");
+    if (j.mode !== "dry_run") return null;
+    if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
+    if (j.kind === "undo" && j.undone) return h("p.note", "Undone for real as ", h("a", { href: `#/plan/${j.undone}` }, `job #${j.undone}`), ".");
+    if (j.written_as) return null;
+    if (j.replaced) return h("p.note", "A newer dry run, ", h("a", { href: `#/plan/${j.replaced}` }, `#${j.replaced}`), ", took its place.");
+    if (nothingToWrite(j)) return h("p.note", "Nothing would change, so there is nothing to write.");
+    return null;
+  }
+
   function jobCard(j, onChange) {
     const slot = h("div");
+    const c = j.counts || {};
     const acts = h("div.act");
     const run = (label, opts, fn) => {
       const b = btn(label, opts);
       b.addEventListener("click", () => act(b, slot, async () => { await fn(); await onChange(); }));
       return b;
     };
+    const help = j.state === "paused" ? continueHelp(j) : null;
     if (j.state === "paused" && j.reason !== "operator") {
-      const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason)
-        || (j.auto && j.reason === "same_tag");
-      acts.appendChild(run(needsOk ? "Confirm and continue" : "Continue", { icon: "play" }, async () => {
-        if (needsOk) {
-          const yes = await confirmDialog({
-            title: "Continue this job?",
-            body: [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
-            ok: "Continue",
-          });
-          if (!yes) return;
-        }
-        await api(`jobs/${j.id}/continue`, { confirm: needsOk });
-      }));
+      if (help) { const a = againButton(j, slot); if (a) acts.appendChild(a); }
+      else acts.appendChild(continueButton(j, run));
     }
-    if (j.state === "pending" || (j.state === "paused" && j.reason !== "operator")) {
-      acts.appendChild(run("Stop", { kind: "g", icon: "stop" }, () => api(`jobs/${j.id}/stop`, {})));
+    if (["pending", "running"].includes(j.state) || (j.state === "paused" && j.reason !== "operator")) {
+      const s = stopButton(j, run);
+      if (s) acts.appendChild(s);
     }
-    if (j.mode === "dry_run" && ["tag", "reorganize", "undo", "transfer"].includes(j.kind)) {
-      acts.appendChild(linkBtn(j.state === "done" ? "Review" : "Open", `#/plan/${j.id}`, "o"));
+    if (readyToWrite(j)) acts.appendChild(linkBtn("Review", `#/plan/${j.id}`));
+    else acts.appendChild(linkBtn(j.state === "done" ? "Details" : "Open", `#/plan/${j.id}`, "o"));
+    if (j.mode === "live" && ["done", "failed"].includes(j.state) && Object.keys(c).length && ["tag", "reorganize", "transfer", "ocr", "caption", "speech"].includes(j.kind)) {
+      acts.appendChild(linkBtn("Undo…", "#/history", "g"));
     }
-    if (j.mode === "live" && j.state === "done" && ["tag", "reorganize", "transfer"].includes(j.kind)) {
-      acts.appendChild(linkBtn("Undo…", `#/history`, "g"));
-    }
-    const c = j.counts || {};
-    const done = (c.assets_ok || 0) + (c.assets_changed || 0) + (c.assets_unchanged || 0);
-    const left = c.assets_left || 0;
+    const moment = j.state === "done" ? `finished ${when(j.updated_at)}`
+      : j.state === "failed" ? `ended ${when(j.updated_at)}`
+        : j.state === "paused" ? `paused ${when(j.updated_at)}`
+          : `${j.state === "pending" ? "queued" : "started"} ${when(j.created_at)}`;
     const desc = [
       j.source ? `from ${j.source} to ${j.instance}` : j.instance,
-      j.batch ? `batch ${num(j.batch)}` : null,
-      j.state === "paused" || (j.state === "failed" && j.reason) ? reasonName(j.reason) : null,
-      `started ${when(j.created_at)}`,
-    ].filter(Boolean).join(", ");
+      moment,
+    ].join(", ") + (j.state === "paused" || (j.state === "failed" && j.reason) ? `. ${reasonName(j.reason)}.` : "");
+    const keys = keysFor(j);
+    const pills = [looksOnly(j) ? pill("Reads only") : modePill(j.mode), j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason)];
     return h("section.card.job",
-      h("h3", jobTitle(j), modePill(j.mode), statePill(j.state, j.reason)),
+      h("h3", jobTitle(j), ...pills),
       acts,
       h("p", desc),
-      countRow(c, MAIN_COUNTS),
-      j.state === "running" && left ? bar(done, done + left) : null,
+      j.state === "pending" ? queueLine(j) : null,
+      ["running", "paused"].includes(j.state) ? progressBlock(j) : null,
+      countRow(c, keys, modeOf(j)),
+      help ? h("p.note.warn", help) : null,
+      pairLine(j),
+      nextLine(j),
       slot);
   }
 
   async function jobs() {
-    return (await api("jobs")).jobs;
+    const r = await api("jobs");
+    if (!S.olderPage) S.moreJobs = !!r.more;
+    const have = new Set(r.jobs.map((j) => j.id));
+    S.jobs = [...r.jobs, ...S.older.filter((j) => !have.has(j.id))].sort((a, b) => b.id - a.id);
+    markReplaced(S.jobs);
+    return S.jobs;
+  }
+
+  async function olderJobs() {
+    const r = await api(`jobs?page=${S.olderPage + 1}`);
+    S.olderPage += 1;
+    S.moreJobs = !!r.more;
+    const have = new Set(S.older.map((j) => j.id));
+    S.older.push(...r.jobs.filter((j) => !have.has(j.id)));
+  }
+
+  // A dry run is out of date once a newer one of the same kind on the same
+  // server is done. Transfers can be about different albums, so never those.
+  function markReplaced(list) {
+    const newest = new Map();
+    const undone = new Map();
+    // Real runs from before Siftar kept the link: the next one of the same kind.
+    const loose = list.filter((j) => j.mode === "live" && !j.from_job && !j.auto && WRITABLE.has(j.kind));
+    for (const j of list) {
+      if (j.mode === "dry_run" && !j.written_as) {
+        const w = loose.find((x) => x.id > j.id && x.kind === j.kind && x.instance === j.instance && x.source === j.source && x.move === j.move);
+        if (w) j.written_as = { id: w.id, state: w.state, reason: w.reason };
+      }
+      if (j.kind === "undo" && j.mode === "live" && j.state !== "failed") undone.set(j.target, j.id);
+      if (j.kind === "undo" && j.mode === "dry_run" && undone.has(j.target)) j.undone = undone.get(j.target);
+      if (j.kind === "undo" && j.mode === "dry_run" && j.state === "done") {
+        const key = `undo|${j.target}`;
+        if (newest.has(key)) j.replaced = newest.get(key);
+        else newest.set(key, j.id);
+        continue;
+      }
+      if (j.mode !== "dry_run" || j.state !== "done" || !WRITABLE.has(j.kind) || j.kind === "transfer") continue;
+      const key = `${j.kind}|${j.instance}`;
+      if (newest.has(key)) j.replaced = newest.get(key);
+      else newest.set(key, j.id);
+    }
   }
 
   // ------------------------------------------------------------- overview
@@ -1450,8 +1790,11 @@
     const st = S.status;
     const inst = instanceId();
     const running = list.filter((j) => j.state === "running");
-    const waits = st.waiting || [];
-    const waitN = waits.reduce((n, w) => n + (w.jobs || 0) + (w.items || w.servers ? 1 : 0), 0);
+    const queued = list.filter((j) => j.state === "pending").sort((a, b) => a.id - b.id);
+    const ready = list.filter(readyToWrite);
+    const waits = (st.waiting || []).filter((w) => !w.items);
+    const parked = (st.waiting || []).find((w) => w.items);
+    const waitN = ready.length + waits.reduce((n, w) => n + (w.jobs || 0) + (w.servers ? 1 : 0), 0);
     const out = [head("Overview")];
 
     if (!st.instances.length) {
@@ -1462,9 +1805,13 @@
     }
 
     let say;
-    if (running.length) {
+    if (st.worker?.state === "stopped" && (running.length || queued.length)) {
+      say = "Siftar's worker isn't running, so jobs aren't moving.";
+    } else if (running.length) {
       const r = running[0];
-      say = `${jobTitle(r)} is running on ${r.instance} as a ${r.mode === "live" ? "live run" : "dry run"}.`;
+      say = `${jobTitle(r)} is running on ${r.instance}${looksOnly(r) ? "" : ` as a ${r.mode === "live" ? "real run" : "dry run"}`}.`;
+    } else if (queued.length) {
+      say = `${num(queued.length)} ${queued.length === 1 ? "job is" : "jobs are"} in the queue.`;
     } else {
       say = "Nothing is running right now.";
     }
@@ -1483,25 +1830,40 @@
         h("div.head", b), slot));
     }
 
-    for (const r of running) out.push(jobCard(r, () => render(false)));
+    const W = st.worker || {};
+    if (W.state === "stopped" || (W.state === "unknown" && queued.length)) {
+      const [, label, text] = workerState(W);
+      out.push(h("section.card.line", checkLine("warn", label,
+        `${text} The worker is the Siftar service that runs jobs. Check on the server that it is started.`)));
+    }
+    for (const r of [...running, ...queued.slice(0, 3)]) out.push(jobCard(r, () => refresh()));
+    if (queued.length > 3) out.push(h("p.note", h("a", { href: "#/jobs" }, `${num(queued.length - 3)} more in the queue`)));
 
     const here = st.instances.find((i) => i.id === inst);
     if (here && here.autotag) out.push(autotagCard(here));
 
     const waitCard = card("Waiting for you");
-    if (!waits.length) add(waitCard, [h("p.note", "Nothing waits for you.")]);
+    if (!waitN) add(waitCard, [h("p.note", "Nothing waits for you.")]);
+    for (const j of ready.slice(0, 5)) {
+      add(waitCard, [h("div.wait", h("span.dot"),
+        h("div.t", h("b", "Dry run ready to review"), h("span", `${jobTitle(j)} on ${j.instance}, finished ${when(j.updated_at)}`)),
+        linkBtn("Review", `#/plan/${j.id}`))]);
+    }
     for (const w of waits) {
-      const detail = w.servers ? `On ${w.instance}` : w.jobs ? `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}` : `${num(w.items)} items`;
+      const detail = w.servers ? `On ${w.instance}` : `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}`;
       add(waitCard, [h("div.wait", h("span.dot.warn"),
         h("div.t", h("b", reasonName(w.reason)), h("span", detail)),
-        linkBtn("Review", w.servers ? "#/overview" : "#/jobs", "g"))]);
+        w.servers ? null : linkBtn("Open", "#/jobs", "g"))]);
     }
+    // Nothing to press for these, so they don't count as waiting.
+    if (parked) add(waitCard, [h("p.note", `${items(parked.items)} set aside: Siftar couldn't read ${parked.items === 1 ? "it" : "them"} after several tries, so jobs leave ${parked.items === 1 ? "it" : "them"} out.`)]);
 
     const backend = (models.models || []).map((m) => m.backend).find(Boolean);
     const health = card("Health",
       ...st.instances.map((i) => h("div.check",
         healthDot(i),
         h("div", h("b", i.id), h("div.note", healthOf(i)[1])))),
+      (() => { const [kind, label, text] = workerState(W); return checkLine(kind === "warn" || kind === "muted" ? "warn" : "ok", label, text); })(),
       checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (siftar bench) on the server."),
       checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Siftar is paused." : "On"));
     out.push(h("div.g2", waitCard, health));
@@ -1677,8 +2039,8 @@
         close(r.job);
       }));
       add(d, [
-        h("h2", { id: "nj-t" }, "New job"),
-        h("p.note", "Every new job starts as a dry run. Nothing is written until you look at the result and choose to."),
+        h("h2", { id: "nj-t" }, "New dry run"),
+        h("p.note", "Every job starts as a dry run. Nothing is written until you review the result and choose Write for real."),
         h("label.f", { for: "nj-kind" }, "What to do", kind),
         h("label.f", { for: "nj-inst" }, "Immich server", inst),
         modelRow,
@@ -1702,22 +2064,56 @@
     return shown.map((j) => jobCard(j, () => refresh()));
   }
 
+  // How a change is made, in three steps, at the top of Jobs.
+  function stepsStrip() {
+    const step = (n, title, text) => h("li", h("b", h("span.nr", String(n)), title), h("span", text));
+    return h("ol.steps", { "aria-label": "How jobs work" },
+      step(1, "Dry run", "Siftar works out what it would change. Nothing is written."),
+      step(2, "Review", "Open it to see the counts and safety checks."),
+      step(3, "Write for real", "A real run makes the changes, in steps. Undo it any time from History."));
+  }
+
+  // One Jobs page: what runs now, what waits for you, then everything else.
   SCREENS.jobs = async () => {
     const list = await jobs();
-    return [
-      head("Jobs", btn("New job", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
-      ...jobList(list, "No jobs yet. Start one with New job."),
-      h("p.note", "Every new job starts as a dry run. Writing for real is a separate step you take from its result, and every write can be undone from History."),
+    const now = list.filter((j) => j.state === "running" || j.state === "pending").sort((a, b) => (a.state === b.state ? a.id - b.id : a.state === "running" ? -1 : 1));
+    const ready = list.filter(readyToWrite);
+    const paused = list.filter((j) => j.state === "paused" && j.reason !== "operator");
+    const yours = [...paused, ...ready];
+    const ids = new Set([...now, ...yours].map((j) => j.id));
+    const rest = list.filter((j) => !ids.has(j.id));
+    const out = [
+      head("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      stepsStrip(),
     ];
+    if (!list.length) {
+      out.push(card(null, h("p.say", "No jobs yet. Start one with New dry run.")));
+      return out;
+    }
+    const section = (title, items) => {
+      const shown = items.filter((j) => matches(jobTitle(j), j.instance, j.state, j.kind));
+      if (!shown.length) return;
+      out.push(h("h2.sub", title, h("span.pill", String(shown.length))));
+      out.push(...shown.map((j) => jobCard(j, () => refresh())));
+    };
+    section(now.some((j) => j.state === "running") ? "Running now" : "In the queue", now);
+    section("Waiting for you", yours);
+    section("Earlier", rest);
+    if (S.q && out.length === 2) out.push(card(null, h("p.say", "Nothing matches your search.")));
+    if (S.moreJobs) {
+      const slot = h("div");
+      const more = btn("Show older jobs", { kind: "g" });
+      more.addEventListener("click", () => act(more, slot, async () => { await olderJobs(); await render(false); }));
+      out.push(h("div.more", more), slot);
+    }
+    return out;
   };
 
+  // The old Dry runs page is part of Jobs now; keep its address working.
   SCREENS["dry-runs"] = async () => {
-    const list = (await jobs()).filter((j) => j.mode === "dry_run");
-    return [
-      head("Dry runs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
-      h("p.say", "A dry run works out what Siftar would change and writes nothing. Open one to see its counts and checks."),
-      ...jobList(list, "No dry runs yet."),
-    ];
+    history.replaceState(null, "", "#/jobs");
+    paintShell();
+    return SCREENS.jobs();
   };
 
   // ------------------------------------------------------------ plan
@@ -1729,37 +2125,52 @@
     const j = p.job;
     const c = j.counts || {};
     const isUndo = j.kind === "undo";
-    const title = isUndo ? `Undo dry run #${j.id}` : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : jobTitle(j);
+    const kindTitle = isUndo ? `Undo dry run #${j.id}` : looksOnly(j) ? jobTitle(j) : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : `Real run: ${jobTitle(j)}`;
+    const title = isUndo && j.mode === "live" ? jobTitle(j) : kindTitle;
     const slot = h("div");
     const actions = [];
     let why = null;
+    const run = (label, opts, fn) => {
+      const b = btn(label, opts);
+      b.addEventListener("click", () => act(b, slot, async () => { await fn(); await refresh(); }));
+      return b;
+    };
 
     if (j.state === "pending" || j.state === "running") {
+      const s = stopButton(j, run);
+      const what = looksOnly(j) ? "It only reads, and writes nothing to Immich."
+        : j.mode === "dry_run" ? `It's a dry run: it writes nothing. When it is done, its counts and safety checks show here, with ${isUndo ? "Undo for real" : "Write for real"}.`
+          : isUndo ? `It puts back what job #${j.target} changed.` : "It's a real run: it writes the changes in steps, and you can undo it from History.";
       return [
-        head(title, statePill(j.state, j.reason)),
-        h("p.say", j.state === "pending" ? "This dry run is queued. The page updates when it is done." : "This dry run is running. The page updates when it is done."),
-        countRow(c, MAIN_COUNTS),
-        ...skeleton(2),
+        head(title, j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason), s),
+        h("p.say", what),
+        j.state === "pending" ? queueLine(j) : progressBlock(j),
+        pairLine(j),
+        countRow(c, keysFor(j), modeOf(j)),
+        slot,
       ];
     }
 
+    const help = j.state === "paused" ? continueHelp(j) : null;
     if (j.state === "paused" && j.reason !== "operator") {
-      actions.push(btn("Stop", { kind: "g", icon: "stop", onclick: (e) => act(e.currentTarget, slot, async () => { await api(`jobs/${jid}/stop`, {}); await render(false); }) }));
+      if (help) { const a = againButton(j, slot); if (a) actions.push(a); }
+      else actions.push(continueButton(j, run));
+      actions.push(stopButton(j, run));
     }
 
     const tripped = p.checks.find((x) => x.state === "tripped");
-    if (!isUndo && j.mode === "dry_run") {
+    const written = j.written_as && j.written_as.state !== "failed" ? j.written_as : null;
+    if (!isUndo && j.mode === "dry_run" && WRITABLE.has(j.kind)) {
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
-      const nothing = j.kind === "reorganize" ? !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename)
-        : j.kind === "transfer" ? !(c.to_copy || c.to_move || (c.already_there && j.into))
-          : (j.kind === "ocr" || j.kind === "caption" || j.kind === "speech") ? !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped)
-          : !(c.tags_added || c.tags_removed);
-      const reason = trashOff ? "Trash rules are turned off in Siftar's settings."
+      const nothing = nothingToWrite(j);
+      const reason = written ? `Already written for real as job #${written.id}.`
+        : trashOff ? "Trash rules are turned off in Siftar's settings."
         : tripped ? "A safety check stopped this dry run."
         : j.state !== "done" ? "The dry run didn't finish."
           : S.status.paused ? "Siftar is paused."
             : nothing ? "There is nothing to change." : null;
       why = j.state === "done" ? reason : null;
+      if (written) actions.push(linkBtn(`Open real run #${written.id}`, `#/plan/${written.id}`, "o"));
       const w = btn("Write for real", { disabled: !p.can_write || !!reason, title: reason || undefined });
       w.addEventListener("click", () => act(w, slot, async () => {
         const yes = await confirmDialog(j.trash ? {
@@ -1780,8 +2191,8 @@
           ok: "Write for real",
         });
         if (!yes) return;
-        await api(`jobs/${jid}/write`, j.move || j.trash ? { confirm_target: j.instance } : {});
-        location.hash = "#/jobs";
+        const r = await api(`jobs/${jid}/write`, j.move || j.trash ? { confirm_target: j.instance } : {});
+        location.hash = `#/plan/${r.job}`;
       }));
       actions.push(w);
     }
@@ -1809,8 +2220,11 @@
       actions.push(u);
     }
 
+    if (j.mode === "live" && ["done", "failed"].includes(j.state) && WRITABLE.has(j.kind) && Object.keys(c).length) actions.push(linkBtn("Undo…", "#/history", "g"));
+
     const out = [head(title, ...actions)];
-    if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
+    if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
+    else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
       out.push(h("p.say", c.originals_restored && !c.copies_trashed
         ? `If you undo job #${j.target}, Siftar takes ${num(c.originals_restored)} items out of the trash on ${j.instance}, as long as Immich still has them there, and puts back the other changes it made.`
@@ -1822,15 +2236,20 @@
     }
     else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
     else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
+    else if (j.state === "done") out.push(h("p.say", isUndo ? `Done. Job #${j.target} is undone, except anything you changed yourself since.` : "Done. You can undo it from History."));
+    if (j.state === "paused") { const pb = progressBlock(j); if (pb) out.push(pb); }
+    if (help) out.push(h("p.note.warn", help));
+    const pl = pairLine(j);
+    if (pl) out.push(pl);
     if (why) out.push(h("p.note", `Write for real is off: ${why}`));
     out.push(slot);
 
     const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
     if (j.kind === "tag") {
-      out.push(h("div.g4", stat("Items checked", checked), stat("Tags to add", c.tags_added), stat("Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
+      out.push(h("div.g4", stat("Items checked", checked), stat(j.mode === "live" ? "Tags added" : "Tags to add", c.tags_added), stat(j.mode === "live" ? "Tags removed" : "Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
     } else if (j.kind === "transfer") {
-      if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat("Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
-      else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat("Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+      if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat(j.mode === "live" ? "Items copied" : "Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat(j.mode === "live" ? "Originals moved to trash" : "Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
+      else out.push(h("div.g4", stat("Items picked", c.picked), stat("Already on the target", c.already_there), stat(j.mode === "live" ? "Items copied" : "Items to copy", j.mode === "live" ? c.copied : c.to_copy), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
     } else if (j.kind === "speech") {
       out.push(h("div.g4", stat("Videos listened to", c.videos_listened),
         stat(j.mode === "live" ? "Speech added" : "Speech to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
@@ -1846,21 +2265,24 @@
         stat(j.mode === "live" ? "Text added" : "Text to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
         stat("Left as you had them", (c.blocks_changed_by_you || 0) + (c.blocks_removed_by_you || 0) + (c.assets_left_to_you || 0))));
     } else if (j.kind === "reorganize") {
-      out.push(h("div.g4", stat("Items checked", checked), stat("Items to change", c.assets_changed), stat("Album additions", c.album_adds),
+      out.push(h("div.g4", stat("Items checked", checked), stat(j.mode === "live" ? "Items changed" : "Items to change", c.assets_changed), stat("Album additions", c.album_adds),
         j.trash ? stat("To the trash", j.mode === "live" ? c.trashed : c.to_trash)
-          : (c.stacks_to_make || c.stacks_made) ? stat("Stacks to make", j.mode === "live" ? c.stacks_made : c.stacks_to_make)
-            : stat("Details to set", c.fields_set)));
+          : (c.stacks_to_make || c.stacks_made) ? stat(j.mode === "live" ? "Stacks made" : "Stacks to make", j.mode === "live" ? c.stacks_made : c.stacks_to_make)
+            : stat(j.mode === "live" ? "Details set" : "Details to set", c.fields_set)));
     }
 
     const checks = card("Safety checks");
     for (const x of p.checks) if (!isUndo || x.name === "own_tags_only") add(checks, [checkFor(x)]);
     if (isUndo) add(checks, [checkLine("ok", "Your own changes kept", "If you changed something yourself after Siftar did, the undo leaves it alone.")]);
     const all = card("All counts");
-    const keys = Object.keys(c).filter((k) => typeof c[k] === "number").sort();
-    if (!keys.length) add(all, [h("p.note", "No counts yet.")]);
-    else add(all, [h("div.scroll", h("table", h("tbody", ...keys.map((k) => h("tr", h("td", countName(k)), h("td.r.n", num(c[k]))))))) ]);
+    const known = Object.keys(c).filter((k) => typeof c[k] === "number");
+    const keys = known.filter((k) => c[k] > 0).sort();
+    const zeros = known.length - keys.length;
+    if (!keys.length) add(all, [h("p.note", known.length ? "Every count is zero." : "No counts yet.")]);
+    else add(all, [h("div.scroll", h("table", h("tbody", ...keys.map((k) => h("tr", h("td", countName(k, modeOf(j))), h("td.r.n", num(c[k]))))))),
+      zeros ? h("p.note", `${num(zeros)} other ${zeros === 1 ? "count is" : "counts are"} zero.`) : null]);
     out.push(h("div.g2", checks, all));
-    out.push(h("p.note", `Dry run on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
+    out.push(h("p.note", `${looksOnly(j) ? "Ran" : j.mode === "live" ? "Real run" : "Dry run"} on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
     return out;
   };
 
@@ -1978,6 +2400,7 @@
   // -------------------------------------------------------------- history
 
   let historyFilter = "all";
+  let historyPages = 0; // older pages asked for with "Show older changes"
   const isUndone = (b) => b.undoable > 0 && b.undone >= b.undoable;
 
   function dayName(day) {
@@ -2021,8 +2444,13 @@
   }
 
   SCREENS.history = async () => {
-    const [hist, list] = await Promise.all([api("history"), jobs()]);
-    const byId = new Map(list.map((j) => [j.id, j]));
+    const hist = await api("history");
+    let more = hist.more;
+    for (let n = 1; more && n <= historyPages; n += 1) {
+      const older = await api(`history?page=${n}`);
+      hist.batches.push(...older.batches);
+      more = older.more;
+    }
     const chips = h("div.chips", { role: "group", "aria-label": "Show" },
       ...[["all", "All"], ["tag", "Tags"], ["reorganize", "Albums and details"], ["transfer", "Copies and moves"], ["undone", "Undone"]].map(([k, label]) =>
         h(historyFilter === k ? "button.chip.cur" : "button.chip", {
@@ -2041,7 +2469,7 @@
       const slot = h("div");
       const tbody = h("tbody");
       for (const b of rows) {
-        const j = byId.get(b.job);
+        const j = { ...b, id: b.job, auto: false };
         const changes = Object.entries(b.changes).map(([a, n]) => `${num(n)} ${ACTIONS[a] || words(a)}`).join(", ");
         let cell;
         if (b.auto) {
@@ -2062,7 +2490,7 @@
           continue;
         }
         if (isUndone(b)) cell = pill("Undone", "ok");
-        else if (b.kind === "undo" || !j || j.mode !== "live") cell = null;
+        else if (b.kind === "undo" || b.mode !== "live") cell = null;
         else {
           const u = btn(["model_switch", "learn"].includes(b.kind) ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
           u.addEventListener("click", () => act(u, slot, async () => {
@@ -2087,13 +2515,19 @@
         }
         add(tbody, [h("tr",
           h("td", when(b.at)),
-          h("td", `${j ? jobTitle(j) : `${kindName(b.kind)} #${b.job}`}, batch ${num(b.batch)}`),
+          h("td", h("a", { href: `#/plan/${b.job}` }, jobTitle(j)), ` on ${b.instance}`, b.batches > 1 ? `, ${num(b.batches)} batches` : ""),
           h("td.n", changes),
           h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
       }
       out.push(h("section.card", h("div.scroll", h("table",
         h("thead", h("tr", h("th", "When"), h("th", "What"), h("th", "Change"), h("th.r", h("span", "Undo")))),
         tbody))), slot);
+    }
+    if (more) {
+      const wait = h("div");
+      const b = btn("Show older changes", { kind: "g" });
+      b.addEventListener("click", () => act(b, wait, async () => { historyPages += 1; await render(false); }));
+      out.push(h("div.more", b), wait);
     }
     out.push(h("p.note", "Undo puts back what Siftar changed, a whole job at a time. Anything you changed yourself since is left alone and counted."));
     return out;
@@ -2248,7 +2682,7 @@
     const allowTrash = !!r.allow_trash;
     const wasTrash = new Set((r.rules || []).filter((x) => x.then.trash).map((x) => x.title));
     const slot = h("div");
-    const body = h("div");
+    const body = h("div.rows");
     const listId = "rule-tags";
 
     const dry = btn("Dry run", { kind: "g", icon: "flask", disabled: !S.status.instances.length || !r.present || RE.dirty || r.invalid,
@@ -3000,6 +3434,12 @@
     off: "Siftar only looks for new versions when you press Check for updates.",
   };
 
+  // Said before a model goes off, when no other one can check pictures.
+  const lastSafety = (p) => p.last_safety
+    ? h("p.say", h("b", "This is the last model in use with the child-safety labels."),
+      " New pictures won't be checked by it. Your own tags and detector tags will wait until a model with these labels is on again. Items it already stopped stay stopped.")
+    : null;
+
   // Preview, confirm, then switch back. Resolves true if it switched.
   async function switchBack(jobId) {
     const p = await api(`jobs/${jobId}/undo`, { live: false });
@@ -3010,7 +3450,8 @@
         : p.to
         ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
         : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
-      "Photos keep the scores they already have from each version."],
+      lastSafety(p),
+      "Photos keep the scores they already have from each version."].filter(Boolean),
       ok: "Switch back",
     });
     if (!yes) return false;
@@ -3024,7 +3465,8 @@
     const yes = await confirmDialog({
       title: `Switch ${name} off?`,
       body: [`Siftar stops using ${name} for new scoring and tags. Version ${p.from} stays downloaded and tested, so you can switch it on again at any time.`,
-        `${Number(p.assets_scored || 0).toLocaleString()} items keep the scores they already have from it. To undo this, use Switch back on this switch in History.`],
+        lastSafety(p),
+        `${Number(p.assets_scored || 0).toLocaleString()} items keep the scores they already have from it. To undo this, use Switch back on this switch in History.`].filter(Boolean),
       ok: "Switch off",
     });
     if (!yes) return;
@@ -3224,7 +3666,7 @@
           h("span", e.summary),
           h("span.meta", e.converts
             ? `${e.name} ${e.version}, ${e.license} licence, about ${gbytes(e.bytes)} once converted, for every picture (its labels include the child-safety list). Converted once on your server.`
-            : `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}, ${e.hears ? "for the sound of videos" : "for " + styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}`),
+            : `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}${e.hears ? ", for the sound of videos" : styleList(e.styles) ? `, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}` : ""}`),
           e.state === "refused" || e.state === "failed"
             ? h("span.why.err", (e.converts && CONV_WHY[e.why]) || CAT_WHY[e.why] || CAT_WHY_ELSE) : null,
           e.state === "disk_space"
@@ -4332,19 +4774,47 @@
   // ---------------------------------------------------------------- start
 
   function stopPolling() {
-    if (S.timer) clearInterval(S.timer);
+    if (S.timer) clearTimeout(S.timer);
     S.timer = null;
     mainEl = null;
+  }
+
+  // The quiet refresh: every 5 seconds, or every 2 while a job runs or
+  // waits, once the refresh before it is done.
+  async function tick() {
+    const mine = S.timer;
+    const busy = S.acting > 0 && Date.now() - S.actingAt < ACT_MAX_MS;
+    if (!document.hidden && !busy && !S.pressed && Date.now() >= S.holdUntil) {
+      try { await refresh(); } catch { /* the next tick tries again */ }
+    }
+    if (S.timer === mine && mainEl) nextTick();
+  }
+
+  function nextTick() {
+    const n = S.status?.jobs || {};
+    if (S.timer) clearTimeout(S.timer);
+    S.timer = setTimeout(tick, n.running || n.pending ? POLL_BUSY_MS : POLL_MS);
   }
 
   function start() {
     buildShell();
     paintShell();
     render(true);
-    S.timer = setInterval(() => {
-      if (document.hidden) return;
-      refresh().catch(() => { /* the next tick tries again */ });
-    }, POLL_MS);
+    S.seenAt = Date.now();
+    nextTick();
+  }
+
+  // Coming back to the tab shows how things are now, not a few seconds ago.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !S.timer) return;
+    clearTimeout(S.timer);
+    tick();
+  });
+
+  document.addEventListener("pointerdown", () => { S.pressed = true; });
+  for (const ev of ["pointerup", "pointercancel"]) {
+    // After the click that follows it.
+    document.addEventListener(ev, () => { setTimeout(() => { S.pressed = false; }, 0); });
   }
 
   window.addEventListener("hashchange", () => {
