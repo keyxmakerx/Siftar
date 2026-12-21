@@ -7,6 +7,20 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-21
+
+The fourth public beta: more kinds of models. Hydra (converted once on your
+machine), a body-region detector, tags you describe in words, better video
+tagging with scene cuts and a "share of the video" score, and sounds in
+videos. Read **Changed** below before you update: the database moves to
+version 16, and videos you scored before are scored again once.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.4/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.4` (CPU),
+`0.1.0-beta.4-vulkan`, `0.1.0-beta.4-rocm`, and the one-time model converter
+`0.1.0-beta.4-converter`.
+
 ### Added
 
 - **Sounds in videos.** A new kind of model (manifest `task = "sound"`) hears
@@ -57,9 +71,14 @@ notes on the GitHub releases page.
 
 ### Changed
 
-- The database moves to version 16 (frame counts on scores and embeddings,
-  and each video tag's share).
-- The database moves to version 15 (two new columns for learned tags).
+- The database moves to version 16 (two new columns for learned tags, frame
+  counts on scores and embeddings, and each video tag's share). Back up
+  `./data` first, as for every update.
+- `compose.yaml` gains a `converter` entry (profile `convert`, run by hand,
+  only needed for Hydra). Nothing else in the example changed.
+- Videos scored before this update are scored again once by the next score
+  job, with more frames. Nothing changes in Immich until you run a tag run,
+  and its dry run shows the counts first.
 
 ## [0.1.0-beta.3] - 2026-12-20
 
@@ -285,7 +304,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.3...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.4...HEAD
+[0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4
 [0.1.0-beta.3]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.3
 [0.1.0-beta.2]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.2
 [0.1.0-beta.1]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.1

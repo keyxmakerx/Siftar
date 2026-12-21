@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "siftar"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 description = "Self-hosted, offline tagging, sorting and archiving companion for Immich"
 readme = "README.md"
 requires-python = ">=3.12"
