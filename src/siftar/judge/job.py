@@ -411,7 +411,7 @@ def run_judge_job(
         rep.add("questions_asked", len(j.questions))
         if not j.planner.has_safety_model():
             rep.add("judge_needs_safety_model")
-        if not questions.can_change_a_tag(j.mapping, j.questions):
+        if not questions.can_change_a_tag(j.mapping, j.planner.layer, j.questions):
             rep.add("judge_changes_nothing")
 
     def wanted(asset_id: str, first: bool, count: bool) -> bool:
@@ -491,9 +491,11 @@ def run_judge_job(
         without = j.planner.plan_outputs(asset_id, others)
         both = j.planner.plan_outputs(asset_id, [*others, ModelScores(model, said, judge=True)])
         planned = {t[cut:] for t in without.tags}
-        sure = {q.tag for q in j.questions if said.get(q.label, 0.0) >= state.THRESHOLD}
+        written = j.planner.layer.tag  # merged tags count under the name they are written as
+        asked = {written(q.tag) for q in j.questions}
+        sure = {written(q.tag) for q in j.questions if said.get(q.label, 0.0) >= state.THRESHOLD}
         rep.add("tags_both_say", len(sure & planned))
-        rep.add("tags_not_confirmed", len((planned & {q.tag for q in j.questions}) - sure))
+        rep.add("tags_not_confirmed", len((planned & asked) - sure))
         rep.add("tags_reaching_agreement", len(both.tags - without.tags))
         rep.add("tags_only_second_opinion", both.judge_only)
 

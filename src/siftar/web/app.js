@@ -1,7 +1,9 @@
 /* Siftar's web page. Plain JavaScript, no build step, nothing loaded from
  * other sites. Every value from the API is put on the page as text
  * (textContent), never as HTML. Errors are shown in fixed words: server
- * text is never echoed. The page shows counts, states and ids only. */
+ * text is never echoed. The page shows counts, states and ids only, except
+ * the marking screen of the accuracy check (accuracy.js), which shows one
+ * picture at a time. */
 "use strict";
 
 (() => {
@@ -48,6 +50,7 @@
     trash: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
     save: "M5 3h11l3 3v15H5z M8 3v5h8 M8 21v-7h8v7",
     spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z",
+    target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
     pencil: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   };
 
@@ -126,6 +129,7 @@
     speech: "Write down speech in videos",
     learn: "Learn your own tag",
     judge: "Second opinion on tags",
+    check: "Get pictures for the accuracy check",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -197,6 +201,9 @@
     learned_held_for_safety: "Your own tags held back until the child-safety models have run",
     detector_held_for_safety: "Detector tags held back until the child-safety models have run",
     tags_short_of_agreement: "Tags left out (not enough models agreed)",
+    tags_moved_by_merge: "Tags replaced by the tag they were merged into",
+    trash_rules_waiting_for_ok: "Trash rules on merged tags, waiting for you to check them again",
+    trash_rules_waiting_for_tag_run: "Trash rules left out, waiting for a tag run (some items still have a tag from a merge you took apart)",
     agreement_settings_unreachable: "Agreement settings no mapping can meet (more models asked for than map to the tag)",
     judge_held_for_safety: "Second opinions held back until the child-safety models have run",
     judge_needs_safety_model: "Second opinions need a model with the child-safety labels switched on",
@@ -213,6 +220,9 @@
     tags_reaching_agreement: "Tags that reach enough models with its vote",
     tags_only_second_opinion: "Tags only a second opinion backed, left out",
     detectors_need_safety_model: "Detector tags need a model with the child-safety labels switched on",
+    pictures_ready: "Pictures ready to look at",
+    pictures_unreadable: "Pictures that couldn't be opened, left out",
+    pictures_kept_back_for_safety: "Pictures kept back by the child-safety check",
     learned_unavailable: "Your own tags skipped (picture model not answering)",
     assets_unreadable: "Items the style check couldn't read",
     assets_two_styles: "Items with two styles",
@@ -380,6 +390,7 @@
     paused: "Siftar is paused. Resume it first, then switch.",
     busy: "A scoring or tagging job is running. Switch when it has finished.",
     dry_run_first: "Look at what would change first, then switch.",
+    not_active: "That model isn't switched on.",
     changed_since: "The model was switched since then, so this can't be put back.",
     nothing_to_undo: "There is nothing to switch back.",
     fetcher_unreachable: "Siftar's downloader can't be reached. Check that the fetcher is running and can see the requests folder.",
@@ -451,6 +462,15 @@
     learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
     learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
     learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
+    // accuracy check
+    check_open: "A check is already open. Finish it or end it first.",
+    check_not_open: "That check isn't open any more, or this picture was already answered.",
+    check_working: "Siftar is still getting the pictures. Wait, or stop the job first.",
+    tag_unknown: "Siftar doesn't know that tag yet. Do a quick check first, then pick it from the list.",
+    no_last_answer: "There is no answer left to take back.",
+    models_changed: "A model was switched since this check began, so it was ended. Start a new one.",
+    pictures_no_folder: "Siftar has no memory folder to hold the pictures in yet. The Accuracy page says what to add.",
+    pictures_not_ram: "The folder for the pictures is on a disk, not in memory, so Siftar won't use it.",
     // Immich servers (Settings > Immich servers)
     name_taken: "There's already a server with that name. Pick another name.",
     url_policy: "That address isn't allowed. Use https, or plain http only for an address on your home network (like http://immich-server:2283). Don't put a user name or password in it.",
@@ -789,6 +809,7 @@
     ["learned", "Your own tags", "spark"],
     "System",
     ["models", "Models", "chip"],
+    ["accuracy", "Accuracy", "target"],
     ["settings", "Settings", "gear"],
   ];
 
@@ -1553,6 +1574,8 @@
       if (document.querySelector("dialog[open]")) return;
       // Settings is mostly forms and changes only when you change it.
       if (p === "settings") return;
+      // The marking screen moves on by itself, picture by picture.
+      if (p === "accuracy" && routeArgs()[0] === "mark") return;
       const at = document.activeElement;
       if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
@@ -1600,6 +1623,7 @@
     score: "Testing a model keeps its scores in Siftar's own database and changes nothing in Immich. Tag photos uses them next.",
     route: "Sorting by style is kept in Siftar's own database and changes nothing in Immich. Models and rules can use the styles.",
     learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
+    check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
   const looksOnly = (j) => j.kind !== "undo" && !WRITABLE.has(j.kind);
@@ -3492,20 +3516,44 @@
     off: "Siftar only looks for new versions when you press Check for updates.",
   };
 
+  // Said before a model goes off, when no other one can check pictures.
+  const lastSafety = (p) => p.last_safety
+    ? h("p.say", h("b", "This is the last model in use with the child-safety labels."),
+      " New pictures won't be checked by it. Your own tags and detector tags will wait until a model with these labels is on again. Items it already stopped stay stopped.")
+    : null;
+
   // Preview, confirm, then switch back. Resolves true if it switched.
   async function switchBack(jobId) {
     const p = await api(`jobs/${jobId}/undo`, { live: false });
     const yes = await confirmDialog({
       title: `Switch ${p.name} back?`,
-      body: [p.to
+      body: [!p.from
+        ? `${p.name} is switched on again, at version ${p.to}.`
+        : p.to
         ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
         : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
-      "Photos keep the scores they already have from each version."],
+      lastSafety(p),
+      "Photos keep the scores they already have from each version."].filter(Boolean),
       ok: "Switch back",
     });
     if (!yes) return false;
     await api(`jobs/${jobId}/undo`, { live: true });
     return true;
+  }
+
+  // Dry run, confirm, then switch a model off. Undo: Switch back in History.
+  async function switchOff(name) {
+    const p = await api("models/switch-off", { name, live: false });
+    const yes = await confirmDialog({
+      title: `Switch ${name} off?`,
+      body: [`Siftar stops using ${name} for new scoring and tags. Version ${p.from} stays downloaded and tested, so you can switch it on again at any time.`,
+        lastSafety(p),
+        `${Number(p.assets_scored || 0).toLocaleString()} items keep the scores they already have from it. To undo this, use Switch back on this switch in History.`].filter(Boolean),
+      ok: "Switch off",
+    });
+    if (!yes) return;
+    await api("models/switch-off", { name, live: true });
+    render(true);
   }
 
   // Preview, confirm, then put a learned tag's earlier version back.
@@ -4010,9 +4058,13 @@
         if (await switchBack(ls.job)) render(true);
       }));
       recent.push(h("section.card.job",
-        h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p")),
+        ls.to
+          ? h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p"))
+          : h("h3", `${ls.name} switched off`, pill("Off", null)),
         h("div.act", back),
-        h("p", `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`),
+        h("p", ls.to
+          ? `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`
+          : `${words(when(ls.at) || "recently")}. Version ${ls.from} is kept, so switching it back on is instant.`),
         bslot));
     }
     out.push(card("Updates",
@@ -4040,13 +4092,16 @@
     if (!ms.length) {
       out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
     } else {
-      out.push(h("section.card", h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
+      const tslot = h("div");
+      out.push(h("section.card", tslot, h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", ""))),
         h("tbody", ...ms.map((m) => {
           const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
           const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
           const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
-          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
+          const off = m.status === "active" ? btn("Switch off…", { kind: "g", icon: "pause" }) : null;
+          if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)), h("td", off));
         }))))));
     }
     out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));
@@ -4925,6 +4980,11 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") sideEl?.classList.remove("open");
   });
+
+  // Pages in files of their own (loaded before this one) add themselves here.
+  for (const add_ of window.siftarPages || []) {
+    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, SCREENS, S });
+  }
 
   applyTheme();
   boot();

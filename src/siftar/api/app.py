@@ -37,8 +37,10 @@ from . import (
     account_routes,
     auth_routes,
     autotag_routes,
+    check_routes,
     judge_routes,
     learned_routes,
+    mapping_routes,
     model_routes,
     notify_routes,
     server_routes,
@@ -373,11 +375,11 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             params["model"] = str(nj.model)
             version = judge_version(conn, eff, str(nj.model))
         if kind is JobKind.REORGANIZE:
-            from ..rules.job import rules_version
+            from ..rules.job import run_version
 
             if not cfg.rules.file.exists():
                 return _err("rules_missing", 422)
-            version = rules_version(cfg.rules.file)
+            version = run_version(conn, cfg.rules.file)
         with tx(conn):
             ensure_row(conn, nj.instance)
         jid = create_job(
@@ -495,7 +497,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_rules(conn, request, body):  # noqa: ANN001, ANN202
         # Save, then straight into a dry run on the chosen server.
         from ..rules import edit
-        from ..rules.job import rules_version
+        from ..rules.job import run_version
 
         instance = body.pop("instance", None)
         if not isinstance(instance, str):
@@ -514,7 +516,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             JobKind.REORGANIZE,
             JobMode.DRY_RUN,
             instance=instance,
-            rules_version=rules_version(cfg.rules.file),
+            rules_version=run_version(conn, cfg.rules.file),
         )
         edit.link_job(conn, save_id, jid)
         with tx(conn):
@@ -557,6 +559,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *judge_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *mapping_routes.routes(cfg, endpoint),
+        *check_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

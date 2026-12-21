@@ -52,9 +52,11 @@ from ..jobs import (
 )
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
+from ..tagging import layer as tag_layer
 from ..tagging import registry
 from ..tagging import shares as tag_shares
 from . import albums as album_steps
+from . import merged
 from .model import (
     FIELDS,
     Rules,
@@ -81,6 +83,14 @@ class ConfirmRequired(SiftarError):
 
 def rules_version(path: Path) -> str:
     return "rules-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def run_version(conn: sqlite3.Connection, path: Path, layer: tag_layer.Layer | None = None) -> str:
+    """What a rules dry run and its live run must share: the rules file and
+    the tags merged on the web page (merging changes what a rule matches)."""
+    base = rules_version(path) if path.exists() else "rules-inline"
+    merged = tag_layer.merges_version(tag_layer.load(conn) if layer is None else layer)
+    return base if merged is None else f"{base}+{merged}"
 
 
 def check_rules(r: Rules) -> dict[str, int]:
@@ -179,9 +189,12 @@ def run_rules_job(
             rules = load_rules(path)
         except (OSError, ValueError):
             raise SiftarError(ErrorCode.MAPPING) from None
-    version = rules_version(path) if path.exists() else "rules-inline"
+    layer = tag_layer.load(conn)  # once: what runs is what the version stands for
+    version = run_version(conn, path, layer)
     parent = cfg.siftar.parent_tag
     trashing = has_trash(rules)
+    waiting = merged.held(conn, rules, layer)
+    unsettled = merged.unsettled(conn, instance, rules, layer)
     if live and trashing and not confirm_trash:
         raise ConfirmRequired()
     with tx(conn):
@@ -237,6 +250,19 @@ def run_rules_job(
         **kwargs,
     )
     rep = runner.report
+    if waiting:
+        # Trash rules on merged tags match more than when they were written. A
+        # dry run counts what they would do; a live run leaves them out until
+        # the operator confirms them again.
+        rep.add("trash_rules_waiting_for_ok", len(waiting))
+    if unsettled:
+        # Some items still carry a tag from a merge that was split or undone.
+        # No OK lifts this one: a full tag run puts the tags right.
+        rep.add("trash_rules_waiting_for_tag_run", len(unsettled))
+    if live and (waiting or unsettled):
+        rules = merged.without(rules, {*waiting, *unsettled})
+        trashing = has_trash(rules)
+    rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
 
     def siftar_tags(asset_id: str) -> set[str]:
@@ -245,7 +271,7 @@ def run_rules_job(
         for t in ids:
             p = names.get(t)
             if p and p.startswith(parent + "/"):
-                out.add(p[len(parent) + 1 :])
+                out.add(layer.tag(p[len(parent) + 1 :]))
         return out
 
     sharing = has_share(rules)
@@ -254,7 +280,10 @@ def run_rules_job(
         """A video's tag shares, read only when a rule asks for a share."""
         if not sharing or asset_type != "video":
             return None
-        return tag_shares.of(conn, instance, asset_id)
+        shares: dict[str, float] = {}
+        for t, v in tag_shares.of(conn, instance, asset_id).items():
+            shares[layer.tag(t)] = max(v, shares.get(layer.tag(t), 0.0))
+        return shares
 
     def trashed_before(asset_id: str) -> bool:
         """Siftar trashed it already (and no undo put it back): never again."""
@@ -384,6 +413,10 @@ def run_rules_job(
     if rules.album_rules("merge"):
         runner.guard(lambda: steps.plan_merges(inventoried))
 
+    if live:
+        row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row["rules_version"] not in (None, version):
+            return job_id, runner.pause(PauseReason.RULES_CHANGED)
     if live and trashing and not cfg.rules.allow_trash:
         return job_id, runner.pause(PauseReason.TRASH_OFF)
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0

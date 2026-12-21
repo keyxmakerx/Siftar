@@ -33,6 +33,11 @@ jobs:
           SIFTAR_LOG_STRICT: "1"
         run: pytest -q
 
+  live:
+    # Against a real Immich, and with the real converter.
+    needs: test
+    uses: ./.github/workflows/live.yml
+
   image:
     runs-on: ubuntu-latest
     needs: test

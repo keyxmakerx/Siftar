@@ -97,6 +97,47 @@ The dry run counts labels left out this way (`tags_short_of_share`).
 
 `siftar tag check-mapping` checks the file and prints counts.
 
+## Merged tags, and other changes to the mapping
+
+Models have their own words for things: one says "dog", another "canine". If
+your mapping gives them different tags, you can merge the tags without
+editing the file. Siftar keeps these changes in its database, on top of
+`mapping.toml`, which it never rewrites:
+
+- **Merge** tags into one. Every label keeps the threshold it had. The merged
+  tag's own family decides the per-item limit, how many models must agree and
+  the share of a video. **Split** takes a merge apart again, exactly.
+- **Cutoff** for one label of one model. It wins over the rule's and the
+  family's threshold, also for labels a `[[categories]]` rule covers.
+- **How many models must agree** on a tag. It wins over `min_sources`.
+
+What happens next:
+
+- Nothing changes in Immich until a tag dry run and a live run, and **Tag new
+  uploads** waits for that dry run too. No item is scored again.
+- The live run swaps the old tag for the merged one, only where Siftar added
+  it (`tags_moved_by_merge` in the counts). The old tag itself stays in
+  Immich, perhaps empty; Siftar doesn't delete tags.
+- A merge alone doesn't count for the shift check. A split does, so
+  splitting a tag used on many items can pause the run for your OK.
+- **Rules** that name a merged tag follow it, so they match the same before
+  and after the tag run. They need a new dry run too. A rule that **moves
+  items to the trash** and names a merged tag waits: its dry run counts what
+  it would do, and live runs leave it out (`trash_rules_waiting_for_ok`)
+  until you confirm it.
+- After a **split** (or undoing a merge or a tag run), items keep the merged
+  tag until the next tag run. A trash rule that names one of those tags is
+  left out of live runs on that server until a full tag run has finished there
+  without failures (`trash_rules_waiting_for_tag_run`). There is nothing to
+  confirm; the tag run is what puts it right. A Tag new uploads batch is not a
+  full run.
+- Transfers pick by the tags that are in Immich at the time, so do the tag
+  run before a transfer that names a merged tag.
+- **Undo** puts back what a save replaced, as long as nothing was saved after
+  it.
+- Tags and labels that suggest a minor can't be used here. The child-safety
+  check reads the models' own labels before any of this applies.
+
 ## Adding your own tags later
 
 Tags you add in Immich yourself, under the Siftar parent or anywhere else,
@@ -314,6 +355,32 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   batches into one row, with **Undo this day** (dry run first).
 - Polling is the only source. Siftar keeps the last check time, the cursor
   (an Immich time), counts and item ids; nothing else.
+
+## How good are the tags
+
+The **Accuracy** page measures it on your own pictures (videos aren't part of
+it yet). It writes nothing to Immich.
+
+- **Quick check**: 100 (picture, tag) pairs drawn at random from everything a
+  dry run would tag now, limits and agreement included. The share you mark
+  right is how often Siftar's tags are right. Per model, it counts every pair
+  the model backed.
+- **One tag**: for each model label that feeds the tag, 10 pictures from each
+  of four bands of scores above the cutoff and 10 from just under it (fewer
+  each when several labels feed it). Pictures are weighed by how likely they
+  were to be drawn, so the figure stands for all pictures with the tag. It is
+  shown at the cutoff in use now, so a cutoff changed later is judged from the
+  same answers.
+
+"Not sure" isn't counted. The range beside a figure is a 95% range: 82 right
+out of 100 means the true figure is most likely between 73 and 88. A half-done
+check gives a fair, wider range. An answer belongs to the picture and the tag,
+so it is used again in later checks, by other models too, and carried over
+when tags are merged.
+
+It is good at finding wrong tags. It says little about missing ones: scores
+under 0.05 are never kept, and only pictures just under the cutoff are asked
+about.
 
 ## Content that is never tagged
 

@@ -18,6 +18,7 @@ import httpx
 import pytest
 from PIL import Image
 
+from siftar.api.judge_routes import view
 from siftar.captions import lease as L
 from siftar.captions import selftest as shapes
 from siftar.captions.server import Code, Supervisor, command, memory_mb
@@ -39,8 +40,10 @@ from siftar.models.manifest import dump_manifest, load_manifest
 from siftar.models.store import ModelStatus, ModelStore
 from siftar.rails import PauseReason, RailTripped
 from siftar.tagging import job as tjob
+from siftar.tagging import layer as tag_layer
 from siftar.tagging import safety, scores
 from siftar.tagging.job import Look, run_tag_job, tag_rules_version
+from siftar.tagging.layer import Layer
 from siftar.tagging.plan import ModelScores, plan_tags
 from siftar.tagging.vocab import Mapping
 from siftar.testing.mock_immich import MockImmich
@@ -573,6 +576,89 @@ def test_a_judge_backs_a_tagger_and_can_be_allowed_alone():
     ok = _alone(judge_alone={"Object/Kite": True})
     p = plan_tags([_out("j1", True)], ok, parent="Siftar", max_per_asset=9)
     assert p.tags == {"Siftar/Object/Kite"}
+
+
+def _merged(*outs: ModelScores, mapping: Mapping, **layer):  # noqa: ANN003, ANN202
+    la = Layer(merges={"Object/Kite": "Toy/Kite"}, **layer)
+    return plan_tags(list(outs), mapping, parent="Siftar", max_per_asset=9, layer=la)
+
+
+def test_never_alone_holds_for_merged_tags_too():
+    judge, tagger = _out("j1", True), _out("t", False)
+    toy = {"families": {"Object": {}, "Toy": {}}}
+    p = _merged(judge, mapping=_alone(**toy))
+    assert p.tags == frozenset() and p.judge_only == 1
+    # The entry of the tag that was merged away still holds...
+    ok = _alone(**toy, judge_alone={"Object/Kite": True})
+    assert _merged(judge, mapping=ok).tags == {"Siftar/Toy/Kite"}
+    # ...unless the tag it is written as says otherwise.
+    no = _alone(**toy, judge_alone={"Object/Kite": True, "Toy/Kite": False})
+    assert _merged(judge, mapping=no).tags == frozenset()
+    # Agreement asked for on the page counts for a judge like for any model.
+    two = {"agreement": {"Toy/Kite": 2}}
+    assert _merged(tagger, mapping=_alone(**toy), **two).tags == frozenset()
+    assert _merged(tagger, judge, mapping=_alone(**toy), **two).tags == {"Siftar/Toy/Kite"}
+
+
+def test_being_allowed_alone_doesnt_spread_to_the_tag_it_is_merged_into():
+    rules = [
+        {"model": "j1", "label": "k", "tag": "Toy/Kite"},
+        {"model": "t", "label": "k", "tag": "Object/Kite"},
+    ]
+    m = Mapping.model_validate({"labels": rules, "judge_alone": {"Object/Kite": True}})
+    assert _merged(_out("j1", True), mapping=m).tags == frozenset()
+
+
+def test_what_the_page_saved_decides_whether_it_can_change_a_tag():
+    m = _alone()
+    qs = questions.build(m, b"k")
+    assert not questions.can_change_a_tag(m, Layer(), qs)
+    assert questions.can_change_a_tag(m, Layer(agreement={"Object/Kite": 2}), qs)
+    merged = {"Object/Kite": "Toy/Kite"}
+    assert questions.can_change_a_tag(m, Layer(merges=merged, agreement={"Toy/Kite": 2}), qs)
+    # A setting on a tag that was merged away does nothing.
+    assert not questions.can_change_a_tag(m, Layer(merges=merged, agreement={"Object/Kite": 2}), qs)
+    ok = _alone(judge_alone={"Object/Kite": True})
+    assert questions.can_change_a_tag(ok, Layer(merges=merged), qs)
+
+
+def test_saved_agreement_and_merges_reach_the_page_the_job_and_the_plan(env, conn, clock):
+    c2, client, _, ids = env
+    path = Path(c2.tagging.mapping)
+    path.write_text(
+        MAPPING.replace("min_sources = 2", "min_sources = 1").replace(
+            '"Object/Marblerun" = true', ""
+        )
+    )
+    on(conn)
+    assert not view(conn, c2)["can_change_a_tag"]
+    _, res = go(conn, c2, client, clock)
+    assert res.report["judge_changes_nothing"] == 1
+    changes = [
+        {"op": "merge", "tags": ["Scene/Beach"], "into": "Scene/Skylark"},
+        {"op": "agree", "tag": "Scene/Skylark", "models": 2},
+    ]
+    tag_layer.save(conn, c2, {"base": None, "changes": changes})
+    assert view(conn, c2)["can_change_a_tag"]
+    _, res = go(conn, c2, client, clock)
+    assert "judge_changes_nothing" not in res.report.counts()
+    assert res.report["tags_reaching_agreement"] == 1  # picture 0: tagger and judge
+    model = StandIn()
+    go(conn, c2, client, clock, live=True, model=model)
+    assert sorted(model.seen[:2]) == [0, 3]  # those waiting for a second model go first
+    m = jjob.load(c2)
+    p = tjob._Planner(conn, c2, "main", m, tjob.model_versions(conn, m), None).plan(ids[0])
+    assert p.tags == {"Siftar/Scene/Skylark"}
+
+
+def test_a_flag_from_a_model_that_is_off_keeps_a_picture_from_it(env, conn, clock):
+    c2, client, _, ids = env
+    tag(conn, ids[0], {"child": 0.4}, model="switched-off-model")
+    on(conn)
+    model = StandIn()
+    go(conn, c2, client, clock, model=model)
+    go(conn, c2, client, clock, live=True, model=model)
+    assert 0 not in model.seen and 1 in model.seen
 
 
 def test_answers_are_held_back_while_no_safety_model_has_looked(env, conn, clock, monkeypatch):

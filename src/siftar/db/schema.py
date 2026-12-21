@@ -502,4 +502,91 @@ MIGRATIONS: list[str] = [
     ALTER TABLE jobs ADD COLUMN progress TEXT;
     ALTER TABLE jobs ADD COLUMN from_job INTEGER REFERENCES jobs(id)
     """,
+    # 18: changes to the tag mapping saved from the web page, on top of
+    # mapping.toml (see tagging/layer.py): tags written as another tag, a
+    # threshold for one model label, and how many models must back a tag.
+    # Tag paths are relative to the parent tag. "before" on a save is the
+    # whole state it replaced, for undo. Names here are the operator's
+    # settings: never logged, reported or audited. mapping_trash_ok: trash
+    # rules on merged tags the operator confirmed (a hash, no names).
+    # mapping_written: merges live tag runs used on a server (see
+    # tagging/settle.py).
+    """
+    CREATE TABLE mapping_merges (
+        from_tag    TEXT PRIMARY KEY,
+        into_tag    TEXT NOT NULL
+    );
+    CREATE TABLE mapping_cutoffs (
+        model       TEXT NOT NULL,
+        label       TEXT NOT NULL,
+        threshold   REAL NOT NULL,
+        PRIMARY KEY (model, label)
+    );
+    CREATE TABLE mapping_agreement (
+        tag         TEXT PRIMARY KEY,
+        min_sources INTEGER NOT NULL
+    );
+    CREATE TABLE mapping_saves (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        at            TEXT NOT NULL,
+        kind          TEXT NOT NULL,                -- save or undo
+        before        TEXT NOT NULL,
+        after_version TEXT,                         -- NULL: nothing saved any more
+        undone_by     INTEGER REFERENCES mapping_saves(id)
+    );
+    CREATE TABLE mapping_trash_ok (
+        fingerprint TEXT PRIMARY KEY,
+        at          TEXT NOT NULL
+    );
+    CREATE TABLE mapping_written (
+        instance    TEXT NOT NULL,
+        from_tag    TEXT NOT NULL,
+        into_tag    TEXT NOT NULL,
+        settled     INTEGER NOT NULL,           -- 1: a full tag run put the tags right since
+        PRIMARY KEY (instance, from_tag, into_tag)
+    )
+    """,
+    # 19: the accuracy check (see check/): rounds of "does this tag fit this
+    # picture?" and the operator's answers. Answers are per-asset results and
+    # tags are the operator's vocabulary: both stay in this database, never in
+    # logs, reports, job params or audit rows. "safety" lists the models with
+    # child-safety labels that had cleared every picture of the round, "models"
+    # is the fingerprint of all model versions then. "info" holds counts and
+    # thresholds. "parts" on an item: the tags merged into the one asked about,
+    # itself included. "token" names the picture's file in the RAM disk.
+    """
+    CREATE TABLE check_rounds (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        kind        TEXT NOT NULL,                  -- quick or tag
+        tag         TEXT,                           -- tag rounds: relative to the parent tag
+        state       TEXT NOT NULL,                  -- sampling, fetching, ready, closed
+        code        TEXT,                           -- why it closed, when not finished
+        job_id      INTEGER REFERENCES jobs(id),
+        models      TEXT,
+        safety      TEXT,                           -- JSON {model: version}
+        info        TEXT NOT NULL DEFAULT '{}',     -- JSON
+        created_at  TEXT NOT NULL,
+        ready_at    TEXT,
+        closed_at   TEXT
+    );
+    CREATE TABLE check_items (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id    INTEGER NOT NULL REFERENCES check_rounds(id),
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        tag         TEXT NOT NULL,
+        parts       TEXT NOT NULL,                  -- JSON list of tags
+        ord         INTEGER NOT NULL,
+        weight      REAL NOT NULL DEFAULT 1,        -- 1 / chance of being drawn
+        by_model    TEXT NOT NULL,                  -- JSON: models (quick), scores (tag)
+        state       TEXT NOT NULL,                  -- wait, ready, done, dropped
+        token       TEXT,
+        answer      TEXT,                           -- yes, no, unsure
+        answered_at TEXT,
+        carried     INTEGER NOT NULL DEFAULT 0      -- 1: the answer is from an earlier round
+    );
+    CREATE INDEX check_items_round ON check_items(round_id, ord);
+    CREATE INDEX check_items_asset ON check_items(instance, asset_id)
+    """,
 ]

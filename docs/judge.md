@@ -43,6 +43,11 @@ It is asked about every tag your `[[labels]]` rules name, plus any tag in
 about the tag path. Tags made from whole categories are not asked about.
 Changing one wording asks only that question again.
 
+[Merges and agreement](tagging.md#merged-tags-and-other-changes-to-the-mapping)
+saved on top of the mapping count here too. It is still asked about each tag
+in your file, and "sure" counts for the tag it is written as. A `[judge_alone]`
+entry of a merged tag still holds, but only for what was asked about that tag.
+
 ## Switching it on
 
 1. **Give the captioner enough memory.** The model runs in the same

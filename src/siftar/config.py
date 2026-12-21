@@ -429,6 +429,14 @@ class SoundConfig(_Strict):
     timeout_s: float = Field(600, gt=0, le=6 * 3600)  # for ffmpeg, per video
 
 
+class CheckConfig(_Strict):
+    """The accuracy check (see check/)."""
+
+    # A RAM disk shared by the worker and the web page, where a round's
+    # pictures wait to be looked at. Anything that isn't one is refused.
+    pictures_dir: Path = Path("/run/siftar-check")
+
+
 class TransferConfig(_Strict):
     # Copying between Immich servers. Sizes are in bytes.
     max_file_bytes: int = Field(20 * 1024 * 1024 * 1024, ge=1024)  # bigger files are left out
@@ -469,6 +477,7 @@ class Config(_Strict):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     video: VideoConfig = Field(default_factory=VideoConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
+    check: CheckConfig = Field(default_factory=CheckConfig)
     transfer: TransferConfig = Field(default_factory=TransferConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)

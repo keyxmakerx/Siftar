@@ -17,6 +17,8 @@ import hmac
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from ..tagging.layer import Layer
+from ..tagging.plan import judge_may_add
 from ..tagging.safety import indicates_minor
 from ..tagging.vocab import Mapping
 
@@ -53,14 +55,17 @@ def build(mapping: Mapping, key: bytes) -> list[Question]:
     return out
 
 
-def can_change_a_tag(mapping: Mapping, asked: Iterable[Question]) -> bool:
+def can_change_a_tag(mapping: Mapping, layer: Layer, asked: Iterable[Question]) -> bool:
     """False if every tag is settled without a second opinion: any one model is
-    enough for each, and a judge may add none alone."""
-    return any(
-        mapping.judge_alone.get(q.tag, False)
-        or mapping.sources_needed(q.tag, q.tag.split("/", 1)[0]) > 1
-        for q in asked
-    )
+    enough for each, and a judge may add none alone. Merges and agreement saved
+    from the web page count."""
+    for q in asked:
+        path = layer.tag(q.tag)
+        if judge_may_add(mapping, path, q.tag):
+            return True
+        if layer.sources_needed(path, path.split("/", 1)[0], mapping) > 1:
+            return True
+    return False
 
 
 def set_id(labels: Iterable[str]) -> str:

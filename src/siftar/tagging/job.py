@@ -18,7 +18,7 @@ import enum
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from collections.abc import Mapping as MappingT
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -33,6 +33,7 @@ from ..jobs import (
     JobMode,
     JobResult,
     JobRunner,
+    JobState,
     RunnerLimits,
     create_job,
     recent_dry_run,
@@ -48,7 +49,8 @@ from ..rails import (
     shift_ratio,
 )
 from ..safelog import Report
-from . import registry, safety, scores
+from . import layer as tag_layer
+from . import registry, scores, settle
 from . import shares as tag_shares
 from .plan import ModelScores, Plan, family_of, plan_tags
 from .safety import held, indicates_minor
@@ -65,15 +67,19 @@ def mapping_version(path: Path) -> str:
     return "map-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def tag_rules_version(conn: sqlite3.Connection, path: Path, instance: str) -> str:
-    """What a tag dry run and its live run must share: the mapping file and the
-    learned tags and second-opinion models that are on (each with its version)."""
+def tag_rules_version(
+    conn: sqlite3.Connection, path: Path, instance: str, layer: tag_layer.Layer | None = None
+) -> str:
+    """What a tag dry run and its live run must share: the mapping file, the
+    changes to it saved from the web page, and the learned tags and second-opinion
+    models that are on (each with its version)."""
     from ..judge.state import fingerprint as judge_fingerprint
     from ..learned.store import fingerprint as learned_fingerprint
 
     base = mapping_version(path) if path.exists() else "map-inline"
-    extra = [learned_fingerprint(conn, instance), judge_fingerprint(conn)]
-    return "+".join([base, *(e for e in extra if e is not None)])
+    learned = learned_fingerprint(conn, instance)
+    saved = tag_layer.version(tag_layer.load(conn) if layer is None else layer)
+    return "+".join(p for p in (base, saved, learned, judge_fingerprint(conn)) if p is not None)
 
 
 def models_version(versions: MappingT[str, str]) -> str:
@@ -189,6 +195,14 @@ def sound_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def seeing_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
+    """The models that can open the safety gate for learned and detector tags:
+    child-safety labels, and neither a detector nor a sound model."""
+    return (
+        safety_models(cfg, versions) - detector_models(cfg, versions) - sound_models(cfg, versions)
+    )
+
+
 def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[str, str]]:
     """Label categories from each model's labels file, for [[categories]] rules."""
     from ..scoring.labels import model_labels
@@ -222,6 +236,7 @@ class _Planner:
         mapping: Mapping,
         versions: dict[str, str],
         categories: MappingT[str, MappingT[str, str]] | None,
+        layer: tag_layer.Layer | None = None,
     ) -> None:
         from ..describe.state import key as describe_key
         from ..judge import state as judge_state
@@ -231,6 +246,7 @@ class _Planner:
 
         self.conn = conn
         self.instance = instance
+        self.layer = tag_layer.load(conn) if layer is None else layer
         self.versions = versions
         self.categories = categories
         self.parent = cfg.siftar.parent_tag
@@ -295,7 +311,7 @@ class _Planner:
 
         Fails closed: no model with child-safety labels at all means "no"
         everywhere, as does one that hasn't scored this item. (What they said
-        is checked first, by safety.flagged.) A detector never counts as that
+        is checked first, by scores.safety_flagged.) A detector never counts as that
         model, even one with safety labels, and neither does a learned tag or
         a second opinion. A sound model never does either: it can't see a
         picture. It must have heard a video, and only counts for videos.
@@ -321,7 +337,7 @@ class _Planner:
         if held(self.conn, self.instance, asset_id):
             return Look.HELD, []
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        if any(safety.flagged(o.scores) for o in outs):
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
             return Look.FLAGGED, outs
         return (Look.CLEARED if self._cleared(asset_id, outs) else Look.NOT_CLEARED), outs
 
@@ -334,8 +350,8 @@ class _Planner:
     def plan_outputs(self, asset_id: str, outs: list[ModelScores]) -> Plan:
         from ..learned import is_learned
 
-        # The safety check sees every output, gated ones too, before anything else.
-        if any(safety.flagged(o.scores) for o in outs):
+        # The safety check sees every model's output, gated ones too, before anything else.
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         n_learned = n_detector = n_judge = 0
         gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}
@@ -346,10 +362,21 @@ class _Planner:
             n_detector = sum(1 for o in outs if o.model in gated_det)
             n_judge = sum(1 for o in outs if o.model in judged)
             outs = [o for o in outs if o.model not in gated]
-        p = plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
+        p = plan_tags(
+            outs,
+            self.mapping,
+            parent=self.parent,
+            max_per_asset=self.max_per_asset,
+            layer=self.layer,
+        )
         if n_learned or n_detector or n_judge:
             p = replace(p, learned_held=n_learned, detector_held=n_detector, judge_held=n_judge)
         return p
+
+    def now_called(self, paths: Iterable[str]) -> set[str]:
+        """Full tag paths as they are written now: a tag merged into another
+        counts as that one, so a merge alone is not a shift."""
+        return {self.layer.full(p, self.parent) for p in paths}
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []
@@ -370,7 +397,7 @@ def _shift(planner: _Planner, writer: TagWriter) -> float:
         had = writer.written(aid)
         if not had:
             continue
-        before[aid] = {names.get(t, t) for t in had}
+        before[aid] = planner.now_called(names.get(t, t) for t in had)
         after[aid] = set(planner.plan(aid).tags)
     return shift_ratio(before, after)
 
@@ -399,7 +426,9 @@ def run_tag_job(
             raise SiftarError(ErrorCode.MAPPING) from None
     with tx(conn):
         ensure_row(conn, instance)
-    rules_version = tag_rules_version(conn, path, instance)
+    # Read once: what this run writes is exactly what its version stands for.
+    layer = tag_layer.load(conn)
+    rules_version = tag_rules_version(conn, path, instance, layer)
 
     mode = JobMode.LIVE if live else JobMode.DRY_RUN
     if job_id is None:
@@ -451,9 +480,9 @@ def run_tag_job(
         _note_models(conn, job_id, versions)
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
-    planner = _Planner(conn, cfg, instance, mapping, versions, categories)
+    planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer)
     # With learned tags and second opinions counted: they are sources too.
-    unreachable = planner.mapping.unreachable_agreement()
+    unreachable = tag_layer.unreachable_agreement(planner.mapping, planner.layer)
     if unreachable:
         # A warning, not a stop: those tags are simply never planned.
         runner.report.add("agreement_settings_unreachable", unreachable)
@@ -467,6 +496,20 @@ def run_tag_job(
     # Learned tags always count for the runaway-tag stop.
     exempt = set(cfg.rails.same_tag_exempt) - {LEARNED_FAMILY}
     parent = cfg.siftar.parent_tag
+    # So does any tag a learned tag was merged into, whatever its family.
+    taught = {
+        f"{parent}/{into}"
+        for old, into in planner.layer.merges.items()
+        if family_of(old, parent) == LEARNED_FAMILY
+    }
+
+    if live:
+        row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row["rules_version"] not in (None, rules_version):
+            # Saved from the page after the worker checked this job.
+            return job_id, runner.pause(PauseReason.RULES_CHANGED)
+        with tx(conn):
+            settle.note(conn, instance, layer)
 
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
     if live and fresh:
@@ -499,7 +542,7 @@ def run_tag_job(
         if not had or force_shift:
             return
         names = registry.reverse(conn, instance)
-        before[asset_id] = {names.get(t, t) for t in had}
+        before[asset_id] = planner.now_called(names.get(t, t) for t in had)
         after[asset_id] = set(p.tags)
         existing = sum(len(v) for v in before.values())
         if existing >= SCOPED_SHIFT_MIN_TAGS and shift_ratio(before, after) > cfg.rails.shift_ratio:
@@ -521,7 +564,15 @@ def run_tag_job(
         runner.report.add("tags_short_of_agreement", p.short_of_agreement)
         runner.report.add("tags_only_second_opinion", p.judge_only)
         runner.report.add("tags_short_of_share", p.short_of_share)
-        stop.observe(t for t in p.tags if family_of(t, parent) not in exempt)
+        stop.observe(t for t in p.tags if t in taught or family_of(t, parent) not in exempt)
+        had = writer.written(asset_id) if planner.layer.merges else set()
+        if had:
+            names = registry.reverse(conn, instance)
+            old = {names.get(t, t) for t in had}
+            runner.report.add(
+                "tags_moved_by_merge",
+                sum(1 for t in old if t not in p.tags and planner.now_called([t]) <= p.tags),
+            )
         writer.apply(asset_id, p.tags, batch)
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
@@ -531,7 +582,15 @@ def run_tag_job(
             return sum(1 for a in scoped if a > (cursor or ""))
         return scores.count_after(conn, instance, planner.all_versions, cursor)
 
-    return job_id, runner.run(fetch, work, remaining=remaining)
+    result = runner.run(fetch, work, remaining=remaining)
+    if (
+        live
+        and scope is None
+        and result.state is JobState.DONE
+        and not result.report.counts().get("assets_failed")
+    ):
+        settle.settle(conn, instance, layer, parent, lambda a: planner.plan(a).tags)
+    return job_id, result
 
 
 def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:

@@ -7,12 +7,23 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-Jobs are easier to follow. The database gets two new columns on its own at
-the next start (a backup is made first). `compose.yaml` changes only for
-second opinions: the captioner's memory limit can now be set in `.env`.
+Jobs are easier to follow, and you can measure how good the tags are. The
+database is brought up to date on its own at the next start (a backup is made
+first). The accuracy check and second opinions each need a small change to
+`compose.yaml`; everything else works without it.
 
 ### Added
 
+- **Accuracy**: a new page that shows how often each model is right, on your
+  own pictures. Siftar draws a sample, shows you one picture at a time and
+  asks whether the tag fits. Do a quick check of 100 random tags, or look
+  closer at one tag. This is the first and only screen that shows pictures.
+  They are held in memory only and deleted soon after you answer, and the
+  child-safety check runs again before each one. Nothing is written to Immich.
+  See [docs/tagging.md](docs/tagging.md#how-good-are-the-tags). Database
+  version 19.
+  **Compose change**: add the `siftar-check` volume to `siftar` and `web`
+  ([docs/install.md](docs/install.md#accuracy-check)).
 - Jobs show progress: a bar, items done and in all, about how long is left,
   and when the job last moved.
 - The sidebar and Overview say whether the worker is busy, idle or not
@@ -23,6 +34,23 @@ second opinions: the captioner's memory limit can now be set in `.env`.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- Every release is now tested against real Immich servers (v3 and v4) before
+  it is published: tags, rules and transfers are written to a throwaway
+  server and undone, and the model converter's hand-off runs for real.
+- Merge tags that mean the same, set a cutoff for one model label, and ask for
+  several models to agree on a tag, without editing the mapping file. The
+  changes are kept in Siftar's database on top of the file, are checked first,
+  can be undone, and need a new dry run before anything is written. This is
+  the control API only (`/api/mapping`); the page for it comes next. See
+  "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **Switch off** on every active model in the Models table. Before, the only
+  way to turn a model off was Switch back on its last switch, which went away
+  as soon as another model was switched. It shows a dry run first, and
+  **Switch back** in History turns the model on again. The version stays
+  downloaded and tested.
+- Switching a model off never loosens the child-safety filter: an item it had
+  stopped stays stopped, whichever models are on. If it is the last model with
+  the child-safety labels, the page says so before you confirm.
 - **Second opinions** (off by default): a large, slow picture model, Qwen4 35B
   from the catalogue, checks your tags in the background. It counts as one
   more model for tags that need several to agree (`min_sources`), and never
@@ -52,10 +80,20 @@ second opinions: the captioner's memory limit can now be set in `.env`.
 - A job that was running when the worker restarted stayed "Running" for ever,
   and held up tag new uploads. It now goes back in the queue.
 - **Continue** started a job's counts again from zero.
+- With Immich v3 or newer, videos could not be copied or moved to another
+  server, and using one of your own albums in rules (adopt) failed. Immich
+  changed how it reports a video's length and an album's owner.
+- The install guide left out a permission that undoing a transfer into an
+  album needs on the target server: `albumAsset.delete`. Without it the undo
+  pauses; make a new key with it and press **Continue**.
 - **Continue** showed on jobs that would only stop again (the runaway-tag
   check, or changed rules). They now say what to do, with **New dry run**.
 - Changes from jobs older than the last 50 had no **Undo** in History.
 - The page stopped refreshing while a button on it had the focus.
+- The child-safety filter now counts what every model found on an item. Before,
+  after a switch to a new version, what the old one had flagged stopped
+  counting until the new one had checked the item. And tagging didn't see
+  flags from a model that is on but not in your tag mapping.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

@@ -6,9 +6,11 @@ own pages, in Siftar's teal, with light and dark themes.
 
 ## What it shows
 
-Counts, states and job numbers only. It never shows photos, thumbnails, file
-names, captions or which item got which tag. The one exception is the Rules
-page, which shows the rules you wrote yourself.
+Counts, states and job numbers only. It never shows file names, captions or
+which item got which tag. There are two exceptions: the Rules page shows the
+rules you wrote yourself, and the marking screen of the accuracy check shows
+one picture at a time, so you can say whether a tag fits it. No other screen
+shows a picture.
 
 | Screen | What you can do |
 |---|---|
@@ -18,6 +20,7 @@ page, which shows the rules you wrote yourself.
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
+| Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), safety limits, theme |
 
 ## Dry runs and real runs
@@ -36,6 +39,24 @@ job, the job carries on from its last finished batch.
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.
+
+## Accuracy
+
+**Start a quick check** picks 100 of the tags Siftar would add now, at random,
+and shows you each picture with one question: does this tag fit? Answer with
+the buttons or the Y, N and S keys. The page then says how often the tags are
+right, overall and per model, with the range the true figure most likely is
+in. **Check one tag** looks closer at a single tag. How it works, and what it
+can't tell you, is in [tagging.md](tagging.md#how-good-are-the-tags).
+
+You can stop and carry on later. The question doesn't say which model chose
+the tag or how sure it was. **Undo last answer** takes one answer back, and
+**Blur until tapped** hides each picture until you tap it.
+
+The pictures are held in memory only (see
+[privacy.md](privacy.md#pictures-in-the-accuracy-check)). This needs the
+`siftar-check` volume in `compose.yaml`; see
+[install.md](install.md#accuracy-check).
 
 ## Immich servers
 

@@ -24,6 +24,7 @@ from ..failures import SiftarError
 from ..judge import questions, state
 from ..judge.job import load
 from ..models import store as mstore
+from ..tagging import layer as tag_layer
 
 
 class JudgeBody(BaseModel):
@@ -75,7 +76,7 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
     try:
         mapping = load(cfg)
         qs = questions.build(mapping, dstate.key(conn))
-        asked, matters = len(qs), questions.can_change_a_tag(mapping, qs)
+        asked, matters = len(qs), questions.can_change_a_tag(mapping, tag_layer.load(conn), qs)
     except SiftarError:
         pass  # no mapping yet: nothing to ask
     held = conn.execute("SELECT COUNT(*) FROM safety_holds WHERE source = 'judge'").fetchone()[0]

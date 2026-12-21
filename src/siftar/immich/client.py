@@ -129,7 +129,6 @@ class _SourceAsset(AssetRef):
     isFavorite: bool = False  # noqa: N815
     visibility: str = "timeline"
     livePhotoVideoId: str | None = None  # noqa: N815
-    duration: str | None = None
     exifInfo: _ExifSize | None = None  # noqa: N815
 
 
@@ -150,7 +149,6 @@ class SourceFile:
     rating: int | None
     size: int | None
     has_motion_part: bool
-    duration: str | None
     name: str = field(repr=False)
 
 
@@ -178,9 +176,16 @@ class _AlbumList(_Lenient):
     items: list[_AlbumId]
 
 
+class _AlbumUser(_Lenient):
+    user: _AlbumId  # only the id is read
+    role: str
+
+
 class _AlbumOwner(_Lenient):
     id: str
-    ownerId: str  # noqa: N815 - Immich's field name
+    # Before Immich v3 the owner is ``ownerId``; since, a member with that role.
+    ownerId: str | None = None  # noqa: N815 - Immich's field name
+    albumUsers: list[_AlbumUser] = []  # noqa: N815
 
 
 class _DupGroup(_Lenient):
@@ -531,7 +536,11 @@ class ImmichClient:
             if exc.code in (ErrorCode.HTTP_404, ErrorCode.HTTP_4XX):
                 return None
             raise
-        return self._parse(_AlbumOwner, raw, asset_scoped=False).ownerId
+        a = self._parse(_AlbumOwner, raw, asset_scoped=False)
+        owner = a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None)
+        if owner is None:
+            raise ServiceFault(ErrorCode.BAD_RESPONSE)
+        return owner
 
     def album_members(self, album_id: str, *, page_size: int = 250) -> list[str]:
         """Ids of the items in one album."""
@@ -629,7 +638,6 @@ class ImmichClient:
             rating=ex.rating if ex else None,
             size=ex.fileSizeInByte if ex else None,
             has_motion_part=a.livePhotoVideoId is not None,
-            duration=a.duration,
             name=_upload_name(a.originalFileName, a.id),
         )
 
@@ -643,7 +651,11 @@ class ImmichClient:
         return {r.id: UploadCheck(r.action == "accept", r.assetId, bool(r.isTrashed)) for r in res}
 
     def upload(self, src: SourceFile, path: Path, *, device_id: str = "siftar") -> tuple[str, bool]:
-        """Upload ``path`` as a copy of ``src``. Returns (new id, True if it was a duplicate)."""
+        """Upload ``path`` as a copy of ``src``. Returns (new id, True if it was a duplicate).
+
+        A video's length isn't sent: Immich reads it from the file, and its
+        format differs between versions (text before v3, milliseconds since).
+        """
         data = {
             "deviceAssetId": f"siftar-{src.id}",
             "deviceId": device_id,
@@ -651,8 +663,6 @@ class ImmichClient:
             "fileModifiedAt": src.modified,
             "isFavorite": "true" if src.favorite else "false",
         }
-        if src.duration:
-            data["duration"] = src.duration
         with path.open("rb") as fh:
             raw = self._request(
                 "POST",
