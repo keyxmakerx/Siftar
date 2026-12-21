@@ -7,6 +7,7 @@ tiny colour-scoring ONNX model from test_scoring. Pictures are generated.
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 from starlette.testclient import TestClient
@@ -516,3 +517,83 @@ def test_cli_switch_flow(two, conn, cfg, tmp_path, monkeypatch, capsys):
     assert ms.active_version(conn, NAME) == "1.1.0"
     code, out = run("undo-switch", str(out["job"]), "--live")
     assert code == 0 and ms.active_version(conn, NAME) == "1.0.0"
+
+
+def test_switch_off_needs_a_dry_run_and_can_be_switched_back(two, conn, logbuf):
+    c2, store = two()
+    with conn:  # it passed its self-test before it was switched on
+        conn.execute("UPDATE models SET test_result = '{\"passed\": true}' WHERE version = '1.0.0'")
+    with pytest.raises(msw.SwitchRefused) as e:
+        msw.switch_off(conn, c2, NAME, live=True, actor="test")
+    assert e.value.why is msw.Refusal.NO_DRY_RUN
+    out = msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    assert out["mode"] == "dry_run" and out["from"] == "1.0.0"
+    assert ms.active_version(conn, NAME) == "1.0.0"  # the dry run changed nothing
+    sid = msw.switch_off(conn, c2, NAME, live=True, actor="test")["job"]
+    assert ms.active_version(conn, NAME) is None
+    assert ms.status(conn, NAME, "1.0.0") is ModelStatus.TESTED
+    row = conn.execute("SELECT * FROM ledger WHERE job_id = ?", (sid,)).fetchone()
+    assert row["action"] == "model.switch" and row["after"] is None
+    assert msw.last_switch(conn)["to"] is None
+    # It can be switched on again by hand, as a first version.
+    assert [(u["name"], u["from"], u["to"]) for u in msw.ready(conn, c2)][:1] == [
+        (NAME, None, "1.0.0")
+    ]
+    with pytest.raises(msw.SwitchRefused) as e:
+        msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    assert e.value.why is msw.Refusal.NOT_ACTIVE
+    # Undo (Switch back in History) switches it on again.
+    assert msw.undo_switch(conn, c2, sid, live=False, actor="test")["to"] == "1.0.0"
+    msw.undo_switch(conn, c2, sid, live=True, actor="test")
+    assert ms.active_version(conn, NAME) == "1.0.0"
+    assert "1.0.0" not in logbuf.getvalue()
+
+
+@pytest.mark.parametrize("child_labels", [True, False])
+def test_switch_off_says_when_it_is_the_last_safety_model(two, conn, child_labels):
+    labels = [*LABELS[:-1], "child"] if child_labels else LABELS
+    c2, store = two()
+    # The version in use knows (or doesn't) a label on the child-safety list.
+    install_model(store.root, version="1.0.0", labels=labels)
+    c = TestClient(create_app(c2, admin_key=KEY))
+    r = c.post("/api/models/switch-off", headers=AUTH, json={"name": NAME, "live": False})
+    assert r.status_code == 201 and r.json()["last_safety"] is child_labels
+    # Unknown or already off: refused with a code.
+    r = c.post("/api/models/switch-off", headers=AUTH, json={"name": "not-a-model"})
+    assert r.status_code == 409 and r.json()["error"] == "not_active"
+    c.close()
+
+
+def test_switch_off_is_not_the_last_with_another_safety_model_mapped(two, conn, tmp_path):
+    c2, store = two()
+    child = [*LABELS[:-1], "child"]
+    install_model(store.root, version="1.0.0", labels=child)
+    # A second tagger with the same labels, on and in the mapping.
+    first = store.get_manifest(NAME, "1.0.0")
+    other = first.model_copy(update={"name": "second-tagger"})
+    shutil.copytree(store.final_dir(first), store.final_dir(other))
+    store.manifest_path("second-tagger", "1.0.0").write_text(dump_manifest(other))
+    ms.record(conn, other, ModelStatus.TESTED)
+    ms.activate(conn, "second-tagger", "1.0.0")
+    raw = c2.model_dump(mode="json")
+    raw["tagging"]["mapping"] = str(tmp_path / "map.toml")
+    c3 = Config.model_validate(raw)
+    rule = '[[labels]]\nmodel = "{}"\nlabel = "sky"\ntag = "Scene/Sky"\n'
+    (tmp_path / "map.toml").write_text(rule.format(NAME) + rule.format("second-tagger"))
+    assert msw.switch_off(conn, c3, NAME, live=False, actor="test")["last_safety"] is False
+    # Not in the mapping: the tag plan never reads it, so it doesn't count.
+    (tmp_path / "map.toml").write_text(rule.format(NAME))
+    assert msw.switch_off(conn, c3, NAME, live=False, actor="test")["last_safety"] is True
+
+
+def test_undoing_a_first_switch_on_also_says_so(two, conn):
+    c2, store = two()
+    install_model(store.root, version="1.0.0", labels=[*LABELS[:-1], "child"])
+    with conn:
+        conn.execute("UPDATE models SET test_result = '{\"passed\": true}' WHERE version = '1.0.0'")
+    msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    msw.switch_off(conn, c2, NAME, live=True, actor="test")
+    msw.plan_switch(conn, c2, NAME, "1.0.0", actor="test")
+    on = msw.switch(conn, c2, NAME, "1.0.0", actor="test")
+    out = msw.undo_switch(conn, c2, on, live=False, actor="test")
+    assert out["to"] is None and out["last_safety"] is True

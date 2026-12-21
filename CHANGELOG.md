@@ -25,6 +25,20 @@ the next start (a backup is made first). No compose change.
 - Every release is now tested against real Immich servers (v3 and v4) before
   it is published: tags, rules and transfers are written to a throwaway
   server and undone, and the model converter's hand-off runs for real.
+- Merge tags that mean the same, set a cutoff for one model label, and ask for
+  several models to agree on a tag, without editing the mapping file. The
+  changes are kept in Siftar's database on top of the file, are checked first,
+  can be undone, and need a new dry run before anything is written. This is
+  the control API only (`/api/mapping`); the page for it comes next. See
+  "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **Switch off** on every active model in the Models table. Before, the only
+  way to turn a model off was Switch back on its last switch, which went away
+  as soon as another model was switched. It shows a dry run first, and
+  **Switch back** in History turns the model on again. The version stays
+  downloaded and tested.
+- Switching a model off never loosens the child-safety filter: an item it had
+  stopped stays stopped, whichever models are on. If it is the last model with
+  the child-safety labels, the page says so before you confirm.
 
 ### Changed
 
@@ -52,6 +66,10 @@ the next start (a backup is made first). No compose change.
   check, or changed rules). They now say what to do, with **New dry run**.
 - Changes from jobs older than the last 50 had no **Undo** in History.
 - The page stopped refreshing while a button on it had the focus.
+- The child-safety filter now counts what every model found on an item. Before,
+  after a switch to a new version, what the old one had flagged stopped
+  counting until the new one had checked the item. And tagging didn't see
+  flags from a model that is on but not in your tag mapping.
 
 ## [0.1.0-beta.6] - 2026-12-21
 
