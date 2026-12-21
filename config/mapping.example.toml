@@ -25,6 +25,12 @@ max = 5
 [families.Style]
 enabled = false            # switched off until you want it
 
+# Optional: how many different models must agree before a tag is added
+# (default 1, any one). Per family: `min_sources = 2` under [families.X].
+# Per tag (wins over the family):
+[min_sources]
+"Scene/Beach" = 2          # three models below map to it; two must agree
+
 # One model label -> one tag. "model" is the name in the model's manifest.
 [[labels]]
 model = "example-tagger"
@@ -175,3 +181,11 @@ tag = "Animal/Cat"
 model = "hydra"
 label = "beach"
 tag = "Scene/Beach"
+
+# -- Detectors ---------------------------------------------------------------------
+# A detector's labels are its class names, plus "<class>:count>=2" (two or more
+# boxes) and "<class>:large" (a big box). Its model file lists the classes.
+[[labels]]
+model = "example-detector"
+label = "umbrella:large"
+tag = "Object/Umbrella"

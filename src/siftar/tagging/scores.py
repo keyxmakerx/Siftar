@@ -22,9 +22,17 @@ def put(
     model: str,
     version: str,
     scores: Mapping[str, float],
+    *,
+    detector: bool = False,
 ) -> None:
-    """Store one model's scores for one asset. Call inside a transaction."""
-    body = json.dumps({"s": {k: round(float(v), 4) for k, v in scores.items()}}, sort_keys=True)
+    """Store one model's scores for one asset. Call inside a transaction.
+
+    ``detector`` marks scores made from a detector's boxes, so the tag plan
+    holds them back without needing the model's manifest (fail closed)."""
+    doc: dict[str, object] = {"s": {k: round(float(v), 4) for k, v in scores.items()}}
+    if detector:
+        doc["k"] = "detect"
+    body = json.dumps(doc, sort_keys=True)
     conn.execute(
         "INSERT INTO scores(instance, asset_id, model, model_version, output, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?)"
@@ -57,6 +65,7 @@ def get(
                 model=model,
                 scores={str(k): float(v) for k, v in body.get("s", {}).items()},
                 categories=dict((categories or {}).get(model, {})),
+                detector=body.get("k") == "detect",
             )
         )
     return out
