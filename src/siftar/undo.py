@@ -190,6 +190,11 @@ def run_undo(
         ),
         **kwargs,
     )
+    if live and row["kind"] == JobKind.TAG.value:
+        from .tagging.settle import unsettle
+
+        with tx(conn):
+            unsettle(conn, instance)
     rep = runner.report
     size = cfg.siftar.batch_size
 

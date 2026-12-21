@@ -502,4 +502,48 @@ MIGRATIONS: list[str] = [
     ALTER TABLE jobs ADD COLUMN progress TEXT;
     ALTER TABLE jobs ADD COLUMN from_job INTEGER REFERENCES jobs(id)
     """,
+    # 18: changes to the tag mapping saved from the web page, on top of
+    # mapping.toml (see tagging/layer.py): tags written as another tag, a
+    # threshold for one model label, and how many models must back a tag.
+    # Tag paths are relative to the parent tag. "before" on a save is the
+    # whole state it replaced, for undo. Names here are the operator's
+    # settings: never logged, reported or audited. mapping_trash_ok: trash
+    # rules on merged tags the operator confirmed (a hash, no names).
+    # mapping_written: merges live tag runs used on a server (see
+    # tagging/settle.py).
+    """
+    CREATE TABLE mapping_merges (
+        from_tag    TEXT PRIMARY KEY,
+        into_tag    TEXT NOT NULL
+    );
+    CREATE TABLE mapping_cutoffs (
+        model       TEXT NOT NULL,
+        label       TEXT NOT NULL,
+        threshold   REAL NOT NULL,
+        PRIMARY KEY (model, label)
+    );
+    CREATE TABLE mapping_agreement (
+        tag         TEXT PRIMARY KEY,
+        min_sources INTEGER NOT NULL
+    );
+    CREATE TABLE mapping_saves (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        at            TEXT NOT NULL,
+        kind          TEXT NOT NULL,                -- save or undo
+        before        TEXT NOT NULL,
+        after_version TEXT,                         -- NULL: nothing saved any more
+        undone_by     INTEGER REFERENCES mapping_saves(id)
+    );
+    CREATE TABLE mapping_trash_ok (
+        fingerprint TEXT PRIMARY KEY,
+        at          TEXT NOT NULL
+    );
+    CREATE TABLE mapping_written (
+        instance    TEXT NOT NULL,
+        from_tag    TEXT NOT NULL,
+        into_tag    TEXT NOT NULL,
+        settled     INTEGER NOT NULL,           -- 1: a full tag run put the tags right since
+        PRIMARY KEY (instance, from_tag, into_tag)
+    )
+    """,
 ]

@@ -307,10 +307,10 @@ def _changed(conn: sqlite3.Connection, cfg: Config, kind: JobKind, row: sqlite3.
         if not path.exists():
             return True
         return tag_rules_version(conn, path, row["instance"]) != row["rules_version"]
-    from .rules.job import rules_version
+    from .rules.job import run_version
 
     path = cfg.rules.file
-    return not path.exists() or rules_version(path) != row["rules_version"]
+    return not path.exists() or run_version(conn, path) != row["rules_version"]
 
 
 def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
