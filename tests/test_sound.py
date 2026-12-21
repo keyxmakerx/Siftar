@@ -458,3 +458,24 @@ def test_the_worker_tests_a_new_sound_model_on_generated_sounds(cfg, conn, tmp_p
     ms.record(conn, m, ModelStatus.VERIFIED)
     counts = test_new_versions(conn, c2, ModelStore(tmp_path / "models"))
     assert counts == {"tested": 1, "ready": 1, "held": 0}
+
+
+def test_a_silent_video_still_counts_as_heard_at_the_gate(conn, cfg, monkeypatch):
+    _put(conn, "v1", "video", "example-detector", {"kite:large": 0.9}, detector=True)
+    _put(conn, "v1", "video", "example-tagger", {"sky": 0.1})
+    _put(conn, "v1", "video", NAME, {})  # no sound track, or silence: stored empty
+    p = _gate(conn, cfg, monkeypatch, {"example-tagger", NAME}).plan("v1")
+    assert p.tags == {"Siftar/Object/Kite"} and p.detector_held == 0
+
+
+@needs_ffmpeg
+def test_no_sound_track_video_unlocks_its_gate_end_to_end(senv, conn, clock, monkeypatch):
+    c2, client, immich = senv
+    vid = immich.asset_ids()[2]
+    immich.videos[vid] = b"\x00\x00\x00 not a video at all"
+    run_score_job(conn, c2, "main", client, NAME, sleep=clock.sleep, clock=clock)
+    assert _got(conn, vid) == {}
+    _put(conn, vid, "video", "example-detector", {"kite:large": 0.9}, detector=True)
+    _put(conn, vid, "video", "example-tagger", {"sky": 0.1})
+    p = _gate(conn, c2, monkeypatch, {"example-tagger", NAME}).plan(vid)
+    assert p.tags == {"Siftar/Object/Kite"}
