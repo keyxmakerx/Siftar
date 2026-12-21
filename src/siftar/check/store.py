@@ -409,9 +409,10 @@ def _drop_gone(conn: sqlite3.Connection) -> None:
             (JobKind.INVENTORY.value, inst, JobState.DONE.value),
         ).fetchone()
         gone = conn.execute(
-            "SELECT id FROM check_items WHERE instance = ? AND asset_id NOT IN"
-            " (SELECT asset_id FROM assets WHERE instance = ? AND seen_at >= ?)",
-            (inst, inst, last["created_at"] if last else ""),
+            "SELECT id FROM check_items i WHERE instance = ? AND NOT EXISTS"
+            " (SELECT 1 FROM assets a WHERE a.instance = i.instance"
+            " AND a.asset_id = i.asset_id AND a.seen_at >= ?)",
+            (inst, last["created_at"] if last else ""),
         ).fetchall()
         if gone:
             with tx(conn):
