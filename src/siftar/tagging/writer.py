@@ -59,6 +59,15 @@ class TagWriter:
             self.conn, self.instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE
         )
 
+    def touched(self, asset_id: str) -> bool:
+        """Whether a safety stop has anything to take back here: a tag from
+        Siftar, or a tag or album place from an AI app."""
+        return (
+            bool(self.written(asset_id))
+            or bool(marks.of(self.conn, self.instance, asset_id)[0])
+            or bool(marks.albums_of(self.conn, self.instance, asset_id))
+        )
+
     def _ids(self, paths: Iterable[str], batch: int) -> set[str]:
         paths = set(paths)
         if not paths:

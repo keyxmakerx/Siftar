@@ -78,9 +78,11 @@ What a change never does:
   trash, for example by taking off the tag your rule looks for, but it can't
   send one there.
 - **Hidden items** and items the child-safety check hasn't cleared are never
-  changed. If the check stops an item later, the next tag run takes off the
-  tags AI apps put on it, and takes it out of the albums they put it in. If
-  the item is cleared again, your models' tags come back as usual.
+  changed. If the check stops an item later, Siftar takes off the tags AI
+  apps put on it, and takes it out of the albums they put it in. It does so at
+  once if text in the picture, a caption, speech or a second opinion stopped
+  it, and otherwise at the next tag run. If the item is cleared again, your
+  models' tags come back as usual.
 
 A tag run doesn't undo what an app did: a tag it added stays, and one it took
 off stays off.

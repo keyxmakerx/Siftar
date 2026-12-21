@@ -520,6 +520,23 @@ def test_a_hold_that_was_cut_off_is_tidied_up_next_time(env, conn, clock):
     assert not tags(immich, ids[3]) and 3 not in model.seen
 
 
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_a_held_picture_loses_what_an_ai_app_put_on(env, conn, clock, cut_off):
+    """Also when nothing of Siftar's own is on it, and after a cut-off hold."""
+    from ai_helpers import ai_app_put
+
+    c2, client, immich, ids = env
+    aid = ai_app_put(conn, client, ids[3], "Siftar/Scene/Sun")
+    on(conn)
+    go(conn, c2, client, clock)
+    if cut_off:
+        with tx(conn):
+            safety.hold(conn, "main", ids[3], "judge")
+    go(conn, c2, client, clock, live=True)
+    assert safety.held(conn, "main", ids[3])
+    assert not tags(immich, ids[3]) and ids[3] not in client.album_members(aid)
+
+
 def test_a_new_tag_asks_only_the_new_question(env, conn, clock):
     c2, client, _, ids = env
     on(conn)

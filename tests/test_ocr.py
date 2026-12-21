@@ -517,6 +517,33 @@ def test_text_too_long_to_write_is_still_checked(env, conn, clock, monkeypatch, 
     assert safety.held(conn, "main", aid) and immich.description(aid) == before
 
 
+@pytest.mark.parametrize("model_too", [False, True])
+def test_a_safety_hit_takes_off_what_an_ai_app_put_on(env, conn, clock, model_too):
+    from ai_helpers import ai_app_put
+
+    from siftar.ai import marks
+    from siftar.ledger import Action, Change, record
+
+    c2, client, immich = env
+    set_on(conn, Kind.OCR, True)
+    kid = immich.asset_ids()[5]
+    aid = ai_app_put(conn, client, kid, "Siftar/Scene/Sun")
+    if model_too:  # a model's tag that an app also put on
+        job = create_job(conn, JobKind.TAG, JobMode.LIVE, instance="main")
+        with tx(conn):
+            tid = immich.tag_id("Siftar/Scene/Sun")
+            record(conn, job, 1, Change("main", kid, Action.TAG_ADD, tid, False, True))
+    run(conn, c2, client, clock)
+    assert "Siftar/Scene/Sun" in immich.tag_values(kid)  # a dry run takes nothing off
+    job, _ = run(conn, c2, client, clock, live=True)
+    assert "Siftar/Scene/Sun" not in immich.tag_values(kid)
+    assert kid not in client.album_members(aid)
+    assert marks.effective(conn, "main", kid) == {} and not marks.albums_of(conn, "main", kid)
+    run_undo(conn, c2, "main", client, job, live=True, sleep=clock.sleep, clock=clock)
+    assert "Siftar/Scene/Sun" not in immich.tag_values(kid)
+    assert kid not in client.album_members(aid)
+
+
 def test_image_safety_scores_also_stop_text(env, conn, clock):
     c2, client, immich = env
     set_on(conn, Kind.OCR, True)
