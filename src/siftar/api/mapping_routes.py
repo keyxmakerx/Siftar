@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from ..config import Config
 from ..rules import merged
-from ..rules.model import load_rules
+from ..rules.model import Rules, load_rules
 from ..tagging import layer as tag_layer
 
 
@@ -34,15 +34,23 @@ def _refused(exc: tag_layer.LayerRefused) -> JSONResponse:
     return JSONResponse({"error": exc.code}, status_code=409)
 
 
-def _waiting(conn: Any, cfg: Config, layer: tag_layer.Layer) -> dict[int, str]:
+def _rules(cfg: Config) -> Rules | None:
     try:
-        return merged.held(conn, load_rules(cfg.rules.file), layer)
+        return load_rules(cfg.rules.file)
     except (OSError, ValueError):
-        return {}
+        return None
+
+
+def _waiting(conn: Any, cfg: Config, layer: tag_layer.Layer) -> dict[int, str]:
+    rules = _rules(cfg)
+    return {} if rules is None else merged.held(conn, rules, layer)
 
 
 def view(conn: Any, cfg: Config) -> dict[str, Any]:
     layer = tag_layer.load(conn)
+    rules = _rules(cfg)
+    rows = conn.execute("SELECT DISTINCT instance FROM mapping_written ORDER BY instance")
+    servers = [r["instance"] for r in rows]
     return {
         "version": tag_layer.version(layer),
         "merges": [{"tag": old, "into": into} for old, into in sorted(layer.merges.items())],
@@ -54,6 +62,15 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
         "trash_rules_waiting": [
             {"rule": i, "fingerprint": fp} for i, fp in _waiting(conn, cfg, layer).items()
         ],
+        # Items on that server still carry tags from a merge that was split or
+        # undone. A tag run there puts them right; nothing to confirm.
+        "trash_rules_waiting_for_tag_run": [
+            {"rule": i, "instance": name}
+            for name in servers
+            for i in sorted(merged.unsettled(conn, name, rules, layer))
+        ]
+        if rules is not None
+        else [],
         "saves": tag_layer.saves(conn),
     }
 

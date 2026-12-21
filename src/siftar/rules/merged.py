@@ -7,6 +7,10 @@ same before and after the tag run that moves the tags in Immich.
 A rule that sends items to the trash is the exception: merging another tag
 into one it names would make it trash more. Such a rule waits until the
 operator confirms it for exactly these merges; its dry run shows the counts.
+
+It also waits, with no way round, while the server's tags may still come from
+a merge that was split or undone, until a full tag run has put them right
+(tagging/settle.py).
 """
 
 from __future__ import annotations
@@ -14,8 +18,10 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Collection
 
 from ..db import tx, utcnow
+from ..tagging import settle
 from ..tagging.layer import Layer
 from .model import Rule, Rules
 
@@ -66,7 +72,20 @@ def held(conn: sqlite3.Connection, rules: Rules, layer: Layer) -> dict[int, str]
     return out
 
 
-def without(rules: Rules, indexes: dict[int, str]) -> Rules:
+def unsettled(conn: sqlite3.Connection, instance: str, rules: Rules, layer: Layer) -> set[int]:
+    """Trash rules (index in the file) naming a tag that some items on this
+    server may carry, or lack, because of a merge that no longer applies."""
+    names = {layer.tag(t) for pair in settle.stale(conn, instance, layer) for t in pair}
+    return {
+        i
+        for i, r in enumerate(rules.rules)
+        if r.enabled
+        and r.then.trash
+        and names & {layer.tag(t) for t in (*r.when.all, *r.when.any, *r.when.none)}
+    }
+
+
+def without(rules: Rules, indexes: Collection[int]) -> Rules:
     return rules.model_copy(
         update={"rules": [r for i, r in enumerate(rules.rules) if i not in indexes]}
     )

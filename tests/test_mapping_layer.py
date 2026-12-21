@@ -361,6 +361,111 @@ def test_trash_rule_on_a_merged_tag_waits_for_the_operator(lenv):
     assert list(merged.held(lenv.conn, rules, L.load(lenv.conn))) == [0]
 
 
+BEACH_INTO_DOG = {"op": "merge", "tags": ["Scene/Beach"], "into": "Animal/Dog"}
+
+
+def _stale_env(e, how: str) -> None:
+    """Merge Beach into Dog, write it, then take the merge apart again."""
+    e.rules_path.write_text(TRASH)
+    sid = _save(e.conn, e.cfg, BEACH_INTO_DOG)
+    assert e.dry_then_live()[1].state is JobState.DONE
+    assert e.siftar_tags(9) == {"Siftar/Scene/Sky", "Siftar/Animal/Dog"}
+    if how == "undo":
+        L.undo(e.conn, sid)
+    else:
+        _save(e.conn, e.cfg, {"op": "split", "tag": "Scene/Beach"})
+
+
+def _rules_live(e):
+    _, dry = e.rules(False)
+    _, res = e.rules(True, confirm_trash=True, confirm_large=True)
+    assert res.state is JobState.DONE
+    return dry
+
+
+@pytest.mark.parametrize("how", ["split", "undo"])
+def test_trash_waits_for_a_tag_run_after_a_split_or_undo(lenv, how):
+    _stale_env(lenv, how)
+    dry = _rules_live(lenv)
+    assert dry.report["trash_rules_waiting_for_tag_run"] == 1
+    assert "trash_rules_waiting_for_ok" not in dry.report.counts()
+    assert _trashed(lenv) == 0
+
+    http = TestClient(create_app(lenv.cfg, admin_key=KEY))
+    got = http.get("/api/mapping", headers=AUTH).json()
+    http.close()
+    assert got["trash_rules_waiting"] == []  # nothing to confirm: no OK lifts it
+    assert got["trash_rules_waiting_for_tag_run"] == [{"rule": 0, "instance": "main"}]
+
+    lenv.run(False)
+    assert lenv.run(True, force_shift=True)[1].state is JobState.DONE
+    dry = _rules_live(lenv)
+    assert "trash_rules_waiting_for_tag_run" not in dry.report.counts()
+    assert _trashed(lenv) == 3  # the dogs, and only them
+
+
+def test_a_batch_a_paused_run_or_a_failure_does_not_end_the_wait(lenv):
+    from siftar.tagging.job import Scope
+
+    _stale_env(lenv, "split")
+    lenv.run(False)
+    batch = Scope(ids=list(lenv.ids))
+    assert lenv.run(True, force_shift=True, scope=batch)[1].state is JobState.DONE
+    assert _rules_live(lenv).report["trash_rules_waiting_for_tag_run"] == 1
+
+    # Back to the wrong tags, then a run that can't write one item.
+    _save(lenv.conn, lenv.cfg, BEACH_INTO_DOG)
+    lenv.run(False)
+    lenv.run(True, force_shift=True)
+    _save(lenv.conn, lenv.cfg, {"op": "split", "tag": "Scene/Beach"})
+    lenv.run(False)
+    assert lenv.run(True)[1].reason is PauseReason.SHIFT
+    assert _rules_live(lenv).report["trash_rules_waiting_for_tag_run"] == 1
+    lenv.immich.tag_write_status[lenv.ids[9]] = 400
+    assert lenv.run(True, force_shift=True)[1].report["assets_failed"] == 1
+    assert _rules_live(lenv).report["trash_rules_waiting_for_tag_run"] == 1
+    assert _trashed(lenv) == 0
+
+
+def test_an_item_the_tag_run_skips_keeps_the_wait(lenv):
+    _stale_env(lenv, "split")
+    with lenv.conn:
+        lenv.conn.execute("DELETE FROM scores WHERE asset_id = ?", (lenv.ids[9],))
+    lenv.run(False)
+    assert lenv.run(True, force_shift=True)[1].state is JobState.DONE
+    assert "Siftar/Animal/Dog" in lenv.siftar_tags(9)
+    assert _rules_live(lenv).report["trash_rules_waiting_for_tag_run"] == 1
+    assert _trashed(lenv) == 0
+
+
+def test_undoing_the_tag_run_that_put_things_right_waits_again(lenv):
+    _stale_env(lenv, "split")
+    lenv.run(False)
+    job, _ = lenv.run(True, force_shift=True)
+    run_undo(lenv.conn, lenv.cfg, "main", lenv.client, job, live=True, sleep=lenv.clock.sleep)
+    assert "Siftar/Animal/Dog" in lenv.siftar_tags(9)
+    assert _rules_live(lenv).report["trash_rules_waiting_for_tag_run"] == 1
+    assert _trashed(lenv) == 0
+
+
+def test_a_rule_on_other_tags_does_not_wait(lenv):
+    _stale_env(lenv, "split")
+    lenv.rules_path.write_text(TRASH.replace("Animal/Dog", "Scene/Sky"))
+    assert "trash_rules_waiting_for_tag_run" not in lenv.rules(False)[1].report.counts()
+
+
+def test_a_save_after_the_worker_checked_pauses_the_job(lenv):
+    lenv.run(False)
+    job, _ = lenv.run(True)
+    with lenv.conn:
+        lenv.conn.execute("UPDATE jobs SET state = 'queued', batch = 0 WHERE id = ?", (job,))
+    _save(lenv.conn, lenv.cfg, BEACH_INTO_DOG)
+    w = lenv.immich.writes
+    _, res = lenv.run(True, job_id=job)
+    assert res.state is JobState.PAUSED and res.reason is PauseReason.RULES_CHANGED
+    assert lenv.immich.writes == w
+
+
 # -- API ----------------------------------------------------------------------
 
 

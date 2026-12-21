@@ -85,11 +85,11 @@ def rules_version(path: Path) -> str:
     return "rules-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def run_version(conn: sqlite3.Connection, path: Path) -> str:
+def run_version(conn: sqlite3.Connection, path: Path, layer: tag_layer.Layer | None = None) -> str:
     """What a rules dry run and its live run must share: the rules file and
     the tags merged on the web page (merging changes what a rule matches)."""
     base = rules_version(path) if path.exists() else "rules-inline"
-    merged = tag_layer.merges_version(tag_layer.load(conn))
+    merged = tag_layer.merges_version(tag_layer.load(conn) if layer is None else layer)
     return base if merged is None else f"{base}+{merged}"
 
 
@@ -189,11 +189,12 @@ def run_rules_job(
             rules = load_rules(path)
         except (OSError, ValueError):
             raise SiftarError(ErrorCode.MAPPING) from None
-    version = run_version(conn, path)
+    layer = tag_layer.load(conn)  # once: what runs is what the version stands for
+    version = run_version(conn, path, layer)
     parent = cfg.siftar.parent_tag
     trashing = has_trash(rules)
-    layer = tag_layer.load(conn)
     waiting = merged.held(conn, rules, layer)
+    unsettled = merged.unsettled(conn, instance, rules, layer)
     if live and trashing and not confirm_trash:
         raise ConfirmRequired()
     with tx(conn):
@@ -254,9 +255,13 @@ def run_rules_job(
         # dry run counts what they would do; a live run leaves them out until
         # the operator confirms them again.
         rep.add("trash_rules_waiting_for_ok", len(waiting))
-        if live:
-            rules = merged.without(rules, waiting)
-            trashing = has_trash(rules)
+    if unsettled:
+        # Some items still carry a tag from a merge that was split or undone.
+        # No OK lifts this one: a full tag run puts the tags right.
+        rep.add("trash_rules_waiting_for_tag_run", len(unsettled))
+    if live and (waiting or unsettled):
+        rules = merged.without(rules, {*waiting, *unsettled})
+        trashing = has_trash(rules)
     rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
 
@@ -408,6 +413,10 @@ def run_rules_job(
     if rules.album_rules("merge"):
         runner.guard(lambda: steps.plan_merges(inventoried))
 
+    if live:
+        row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row["rules_version"] not in (None, version):
+            return job_id, runner.pause(PauseReason.RULES_CHANGED)
     if live and trashing and not cfg.rules.allow_trash:
         return job_id, runner.pause(PauseReason.TRASH_OFF)
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0

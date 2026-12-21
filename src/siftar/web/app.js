@@ -195,6 +195,7 @@
     tags_short_of_agreement: "Tags left out (not enough models agreed)",
     tags_moved_by_merge: "Tags replaced by the tag they were merged into",
     trash_rules_waiting_for_ok: "Trash rules on merged tags, waiting for you to check them again",
+    trash_rules_waiting_for_tag_run: "Trash rules left out, waiting for a tag run (some items still have a tag from a merge you took apart)",
     agreement_settings_unreachable: "Agreement settings no mapping can meet (more models asked for than map to the tag)",
     detectors_need_safety_model: "Detector tags need a model with the child-safety labels switched on",
     learned_unavailable: "Your own tags skipped (picture model not answering)",
