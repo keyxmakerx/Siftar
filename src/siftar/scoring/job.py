@@ -84,7 +84,10 @@ def _todo(
     size: int,
     videos: bool,
     flt: StyleFilter = NO_FILTER,
+    redo_videos: bool = False,
 ) -> list[tuple[str, str]]:
+    """Assets the model version hasn't scored. With ``redo_videos`` (ffmpeg is
+    there), also videos it scored before frame scores were kept, once each."""
     types = "('image', 'video')" if videos else "('image')"
     cond, args = flt.sql()
     rows = conn.execute(
@@ -92,9 +95,10 @@ def _todo(
         f" AND a.type IN {types} AND a.asset_id > ? AND a.status != 'parked'"
         " AND (a.status != 'failed' OR a.next_retry IS NULL OR a.next_retry <= ?)"
         " AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.instance = a.instance"
-        f"   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?){cond}"
+        "   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?"
+        f"   AND (a.type != 'video' OR s.frames IS NOT NULL OR ? = 0)){cond}"
         " ORDER BY a.asset_id LIMIT ?",
-        (instance, after, utcnow(), model, version, *args, size),
+        (instance, after, utcnow(), model, version, int(redo_videos), *args, size),
     )
     return [(r["asset_id"], r["type"]) for r in rows]
 
@@ -177,16 +181,22 @@ class AssetScorer:
         return self.scorer.score(img)
 
     def score(self, asset_id: str, kind: str | None, report: Report) -> None:
+        frames = None
         if kind == "video" and self.has_ffmpeg:
-            sc, n = video.score_video(
+            redo = self.has(asset_id)
+            got = video.score_video(
                 lambda dest, mx: self.client.video_to(asset_id, dest, max_bytes=mx),
                 self.scorer.score,
                 self.cfg.video,
                 size=self.frame_px,
                 timeout=self.cfg.timeouts.video_extract_s,
             )
+            sc, frames = got.scores, got.frames
             report.add("videos_scored")
-            report.add("video_frames", n)
+            report.add("video_frames", frames.n)
+            report.add(f"videos_frames_{got.scene}")
+            if redo:
+                report.add("videos_rescored_for_frames")
         elif kind == "video":
             # No ffmpeg in this image: use Immich's own preview frame.
             sc = self._from_preview(asset_id)
@@ -202,6 +212,7 @@ class AssetScorer:
                 self.version,
                 sc,
                 detector=bool(getattr(self.scorer, "is_detector", False)),
+                frames=frames,
             )
         report.add("assets_scored")
         report.add("scores_stored", len(sc))
@@ -253,7 +264,15 @@ def run_score_job(
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
         rows = _todo(
-            conn, instance, model, version, cursor or "", size, cfg.video.enabled, one.styles
+            conn,
+            instance,
+            model,
+            version,
+            cursor or "",
+            size,
+            cfg.video.enabled,
+            one.styles,
+            redo_videos=one.has_ffmpeg,
         )
         kinds.clear()
         kinds.update(rows)

@@ -334,14 +334,36 @@ apply` turn the scores into tags (see [tagging.md](tagging.md)).
 
 ### Videos
 
-A video is scored from a few frames. Its playback version is streamed into
+A video is scored from several frames. Its playback version is streamed into
 a private temporary folder (`[video] tmp_dir`; the example compose file uses
-a RAM disk), ffmpeg reads `frames` evenly spaced frames into memory, and the
-file is deleted at once. A label counts only if at least `min_agree` frames
-show it, so one odd frame can't tag a whole video. Labels on the
-minor-safety list are the exception: one frame is enough to skip the video.
-Videos over `max_bytes` or `max_duration_s` are skipped and counted. Without
-ffmpeg, Immich's own preview frame is used instead.
+a RAM disk), ffmpeg reads the frames into memory, and the file is deleted at
+once. Videos over `max_bytes` or `max_duration_s` are skipped and counted
+before any frame is read. Without ffmpeg, Immich's own preview frame is used
+instead.
+
+- **How many frames.** Longer videos get more: `frames_per_minute` (2), never
+  fewer than `frames` (6) and never more than `max_frames` (24, at most 64).
+- **Which frames.** With `scene_cuts` on (the default), one quick pass over
+  small copies of the frames finds where the shots change, and frames are
+  taken from inside each shot, so a short scene between two evenly spaced
+  frames isn't missed. Videos longer than `scene_all_frames_up_to_s` (15
+  minutes) look at key frames only, which is quicker but can miss a cut. If
+  the pass fails or takes longer than `scene_timeout_s`, frames are evenly
+  spaced, as before (counted as `videos_frames_fell_back`).
+- **Agreement.** A label counts only if at least `min_agree` frames show it,
+  so one odd frame can't tag a whole video. Labels on the minor-safety list
+  are the exception: their highest frame counts, never an average, so one
+  frame is enough to skip the video.
+- **Share.** Each label's frame scores are kept too, so the mapping and the
+  rules can ask in how much of the video a tag shows: `min_share` in the
+  mapping (see [tagging.md](tagging.md#how-much-of-a-video)) and `share` in
+  a rule (see [rules.md](rules.md#how-much-of-a-video)).
+
+**After upgrading.** Videos scored before this version have no frame scores.
+The next score job of each model scores them once more, under the usual
+limits; it writes nothing to Immich. Tag new uploads doesn't redo them, so it
+never re-plans the whole library. New scores only reach Immich through a tag
+run you start, and its dry run shows the counts first.
 
 The backend is `[accel] backend`; with `auto`, the pick saved by
 `siftar accel bench --save` is used, otherwise the CPU.

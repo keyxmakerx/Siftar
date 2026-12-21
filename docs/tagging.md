@@ -60,6 +60,27 @@ meet, because fewer models map to that tag or family than asked for
 (`agreement_settings_unreachable`). Those tags are never planned; nothing
 stops.
 
+### How much of a video
+
+A video is scored from several frames (see
+[models.md](models.md#videos)). By default a label that passes on at least
+`min_agree` frames is enough. To ask that a tag shows in more of a video,
+set `min_share`, the share of the video's frames (0 to 1) where the label
+must pass its threshold: `0.5` means "in at least half of the video". A
+family's setting covers all its tags; the `[min_share]` table sets single
+tags (it wins). Pictures ignore it, and so does the child-safety filter,
+which still skips a video if any single frame shows a label on its list.
+
+```toml
+[families.Scene]
+min_share = 0.25                   # a Scene tag needs a quarter of the video
+
+[min_share]
+"Scene/Beach" = 0.5                # at least half of the video
+```
+
+The dry run counts labels left out this way (`tags_short_of_share`).
+
 `siftar tag check-mapping` checks the file and prints counts.
 
 ## Adding your own tags later
@@ -128,6 +149,15 @@ On the web page, **Your own tags > Teach a new tag**:
   learned tag forgets its versions and scores.
 - **What it needs.** The machine-learning address on the server (Settings >
   Immich servers, or `ml_url`), as for style sorting, and a library check.
+- **Videos.** With `[video] learned_frames` on (the default) and ffmpeg in
+  the image, a video's embedding comes from the same frames its model
+  scores use, not only Immich's preview frame. It learns from the average
+  of a video's frames and is scored frame by frame, keeping the
+  `min_agree`-th best, like model labels; the held-out counts, the default
+  strictness and the slider are worked out the same way, so they describe
+  what a tag run will do. A video that can't be read that way uses the
+  preview. After upgrading, **Find new matches** (or learning again) redoes
+  videos that only had a preview score, once; Tag new uploads doesn't.
 
 ### Describe it in words
 

@@ -2113,6 +2113,7 @@
     type: "Pick photos, videos, or both.",
     album_name: "Album names use letters, numbers and simple punctuation, up to 64 characters.",
     rating_range: "Ratings go from 0 to 5.",
+    share_range: "Choose how much of the video the tags must show in.",
     needs_action: "Pick at least one thing for the rule to do.",
     trash_alone: "Moving to the trash goes in a rule of its own, with nothing else to do.",
     trash_off: "Trash rules are turned off in Siftar's settings, so this one can't be added or changed.",
@@ -2154,7 +2155,7 @@
     return list.map((r) => ({
       title: r.title,
       enabled: r.enabled !== false,
-      when: { any: [...(r.when.any || [])], all: [...(r.when.all || [])], none: [...(r.when.none || [])], ...(r.when.type ? { type: r.when.type } : {}) },
+      when: { any: [...(r.when.any || [])], all: [...(r.when.all || [])], none: [...(r.when.none || [])], ...(r.when.type ? { type: r.when.type } : {}), ...(r.when.share ? { share: r.when.share } : {}) },
       then: { ...r.then },
     }));
   }
@@ -2165,6 +2166,7 @@
       const when = {};
       for (const k of ["any", "all", "none"]) if (r.when[k].length) when[k] = r.when[k];
       if (r.when.type) when.type = r.when.type;
+      if (r.when.share && r.when.type !== "image") when.share = r.when.share;
       const then = {};
       for (const [k, v] of Object.entries(r.then)) {
         if (v === undefined || v === null || v === "") continue;
@@ -2179,6 +2181,20 @@
 
   const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}(\/[A-Za-z0-9][A-Za-z0-9 _.+'()&:-]{0,63}){1,3}$/;
 
+  // How much of a video a rule's tags must show in, in plain words.
+  const SHARES = [["0.25", "at least a quarter of the video"], ["0.5", "at least half of the video"], ["0.75", "at least three quarters of the video"], ["1", "the whole video"]];
+
+  function shareWords(v) {
+    const hit = SHARES.find(([k]) => Number(k) === Number(v));
+    return hit ? hit[1] : `at least ${Math.round(Number(v) * 100)}% of the video`;
+  }
+
+  function shareOptions(v) {
+    const opts = [["", "any part of the video"], ...SHARES];
+    if (v && !SHARES.some(([k]) => Number(k) === Number(v))) opts.push([String(v), shareWords(v)]);
+    return opts;
+  }
+
   function ruleSummary(r, stackS, allowTrash) {
     const tags = (list) => (list || []).map((x) => h("span.tag", x));
     const w = r.when;
@@ -2188,6 +2204,7 @@
     if (w.all && w.all.length) add(cond, [h("span.muted", w.any && w.any.length ? "and all of" : "has all of"), tags(w.all)]);
     if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
     if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
+    if (w.share && w.type !== "image") add(cond, [h("span.muted", "on videos, in"), h("span.pill", shareWords(w.share))]);
     const then = h("div.tags", h("span.muted", "then"));
     if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
     if (t.archive !== undefined && t.archive !== null) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
@@ -2445,6 +2462,12 @@
         selectField("re-type", "Only for", rule.when.type || "", [["", "Photos and videos"], ["image", "Photos only"], ["video", "Videos only"]],
           (v) => { if (v) rule.when.type = v; else delete rule.when.type; touch(); paint(); }),
         ...fieldProbs("type"),
+        rule.when.type === "image" ? null : selectField("re-share", "On videos, the tags must show in", rule.when.share ? String(rule.when.share) : "",
+          shareOptions(rule.when.share),
+          (v) => { if (v) rule.when.share = Number(v); else delete rule.when.share; touch(); paint(); }),
+        rule.when.type === "image" || !rule.when.share ? null
+          : h("p.note", "Photos ignore this. Videos tagged before this update match only after the next tag run, which works out how much of each video a tag shows in."),
+        ...fieldProbs("share"),
         thenBlk,
         ...probs.filter((p) => !p.field).map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code))),
         lastDry ? h("div.card.mini", h("b", "Last dry run: "), lastDry.state === "done"

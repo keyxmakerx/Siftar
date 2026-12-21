@@ -19,6 +19,26 @@ in order. When two rules set the
 same field differently, the first wins and the conflict is counted.
 `enabled = false` keeps a rule in the file but switches it off.
 
+## How much of a video
+
+`share` in `when` asks that, on a video, the rule's tags show in at least
+that share of its frames: `share = 0.5` is "in at least half of the video".
+Each `all` tag must, and at least one `any` tag; `none` is unchanged (a
+`none` tag anywhere in the video still stops the rule). Pictures ignore it.
+On the Rules page it is **On videos, the tags must show in**.
+
+```toml
+[[rules]]
+title = "Mostly beach videos"
+when = { any = ["Scene/Beach"], type = "video", share = 0.5 }
+then = { album = "Beach videos" }
+```
+
+A live tag run keeps each video tag's share (numbers only, in Siftar's own
+database). Videos tagged before this update have none yet, so a share rule
+matches them only after the next tag run; the rules dry run counts them
+(`videos_share_unknown`).
+
 ## Editing rules on the web page
 
 The Rules page can add, change, reorder, switch off and delete rules. Tag
