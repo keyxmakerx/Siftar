@@ -47,7 +47,7 @@ from ..rails import (
     shift_ratio,
 )
 from ..safelog import Report
-from . import registry, safety, scores
+from . import registry, scores
 from . import shares as tag_shares
 from .plan import Plan, family_of, plan_tags
 from .safety import held, indicates_minor
@@ -265,11 +265,8 @@ class _Planner:
         if held(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        # The safety check sees every output, gated ones too, before anything else.
-        # A switched-off model's flags still count, for this check only.
-        if any(safety.flagged(o.scores) for o in outs) or scores.off_flagged(
-            self.conn, self.instance, asset_id
-        ):
+        # The safety check sees every model's output, gated ones too, before anything else.
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         n_learned = n_detector = 0
         gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}

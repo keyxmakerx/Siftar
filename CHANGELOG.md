@@ -51,6 +51,10 @@ the next start (a backup is made first). No compose change.
   check, or changed rules). They now say what to do, with **New dry run**.
 - Changes from jobs older than the last 50 had no **Undo** in History.
 - The page stopped refreshing while a button on it had the focus.
+- The child-safety filter now counts what every model found on an item. Before,
+  after a switch to a new version, what the old one had flagged stopped
+  counting until the new one had checked the item. And tagging didn't see
+  flags from a model that is on but not in your tag mapping.
 
 ## [0.1.0-beta.6] - 2026-12-21
 

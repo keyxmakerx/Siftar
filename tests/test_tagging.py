@@ -12,11 +12,11 @@ import pytest
 from siftar import config as config_mod
 from siftar.config import Config
 from siftar.db import tx, utcnow
-from siftar.describe.job import image_flagged
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobState
 from siftar.ledger import Action, entries
+from siftar.models import store as ms
 from siftar.rails import PauseReason
 from siftar.tagging import safety, scores
 from siftar.tagging.job import DryRunRequired, check_mapping, run_tag_job
@@ -357,24 +357,55 @@ def test_a_switched_off_models_flags_still_stop_the_item(env, status):
     assert env.siftar_tags(2) == set()
     # For safety only: its other scores make no tags (no Animal/Dog, no Beach).
     assert env.siftar_tags(1) == {"Siftar/Scene/Sky"}
-    # Text jobs read the same flags.
-    assert image_flagged(env.conn, "main", env.ids[2])
-    assert not image_flagged(env.conn, "main", env.ids[1])
 
 
-def test_off_flags_use_the_latest_scores_only(env):
+def test_old_versions_flags_count_until_the_new_version_has_scored(env):
+    _second_model(env)
+    env.score(2, {"sky": 0.9, "child": 0.3})
+    # Version 2 is switched on and hasn't scored anything yet.
+    with tx(env.conn):
+        env.conn.execute(
+            "INSERT INTO models(name, version, files, source, status, updated_at)"
+            " VALUES (?, '2.0.0', '[]', 'hf:x/y@1', 'tested', ?)",
+            (MODEL, utcnow()),
+        )
+    ms.activate(env.conn, MODEL, "2.0.0")
+    _, res = env.dry_then_live()
+    assert res.report["assets_safety_skipped"] == 1
+    assert env.siftar_tags(2) == set() and env.siftar_tags(1) == {"Siftar/Scene/Sky"}
+    # Once it has scored the item, its own answer counts.
+    with tx(env.conn):
+        scores.put(env.conn, "main", env.ids[2], MODEL, "2.0.0", {"sky": 0.9, "child": 0.0})
+    assert not scores.safety_flagged(env.conn, "main", env.ids[2])
+
+
+def test_flags_of_a_model_outside_the_mapping_count(env):
+    _second_model(env)
+    env.mapping_path.write_text(MAPPING)  # second-tagger is on, but not mapped
+    with tx(env.conn):
+        scores.put(env.conn, "main", env.ids[2], "second-tagger", "1.0.0", {"child": 0.3})
+    _, res = env.dry_then_live()
+    assert res.report["assets_safety_skipped"] == 1
+    assert env.siftar_tags(2) == set()
+    assert "Siftar/Scene/Sky" in env.siftar_tags(1)
+
+
+def test_safety_flags_read_the_version_in_use_else_the_latest(env):
     aid = env.ids[2]
+
+    def flagged() -> bool:
+        return scores.safety_flagged(env.conn, "main", aid)
+
     env.score(2, {"child": 0.9})
-    _set_status(env, "tested")
-    assert scores.off_flagged(env.conn, "main", aid)
+    assert flagged()
+    # A newer score of another version doesn't outvote the version in use...
     with tx(env.conn):
         scores.put(env.conn, "main", aid, MODEL, "2.0.0", {"sky": 0.9, "child": 0.0})
-    assert not scores.off_flagged(env.conn, "main", aid)
-    assert not image_flagged(env.conn, "main", aid)
-    # With a version on, that version's scores decide, as before.
-    _set_status(env, "active")
-    assert not scores.off_flagged(env.conn, "main", aid)
-    assert image_flagged(env.conn, "main", aid)
+    assert flagged()
+    # ...but it is the one that counts once the model is off.
+    _set_status(env, "tested")
+    assert not flagged()
+    assert not scores.safety_flagged(env.conn, "main", "no-such-item")
 
 
 def test_shift_check_pauses_before_writing(env):
