@@ -51,6 +51,10 @@ it re-encoded previews over a unix socket in a RAM disk only the two share.
 The captioner's own output goes to `/dev/null`, and Siftar logs only its exit
 codes and restart counts.
 
+Second opinions ([judge.md](judge.md)) use the same service. The model is also
+given the wording of your tags, over the same socket. Its answers are kept as
+scores under keyed hashes of the tags, never the tags' names.
+
 Speech in videos ([speech.md](speech.md)) works the same way too. The worker
 streams the video from Immich straight into ffmpeg's input; ffmpeg's sound
 output and whisper-cli's words come back through pipes into memory, and

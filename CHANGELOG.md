@@ -8,7 +8,8 @@ notes on the GitHub releases page.
 ## [Unreleased]
 
 Jobs are easier to follow. The database gets two new columns on its own at
-the next start (a backup is made first). No compose change.
+the next start (a backup is made first). `compose.yaml` changes only for
+second opinions: the captioner's memory limit can now be set in `.env`.
 
 ### Added
 
@@ -22,6 +23,13 @@ the next start (a backup is made first). No compose change.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- **Second opinions** (off by default): a large, slow picture model, Qwen4 35B
+  from the catalogue, checks your tags in the background. It counts as one
+  more model for tags that need several to agree (`min_sources`), and never
+  adds a tag alone unless you allow it for that tag. It only sees pictures a
+  child-safety model has cleared. It needs about 30 GB of memory
+  (`SIFTAR_CAPTIONER_MEMORY=32g`) and `min_sources = 2` to have any effect.
+  See [docs/judge.md](docs/judge.md).
 
 ### Changed
 
@@ -31,6 +39,11 @@ the next start (a backup is made first). No compose change.
   you can write it again.
 - Counts of a dry run say "Tags to add", not "Tags added".
 - History lists one line per job instead of one per batch.
+- Notifications no longer say that a job is waiting when it only waits for the
+  night window. It goes on by itself.
+- The captioner checks for enough memory before it loads a model, says so on
+  the page when there isn't, and waits up to 15 minutes (was 5) for a model to
+  load. Its memory limit can be set with `SIFTAR_CAPTIONER_MEMORY`.
 
 ### Fixed
 

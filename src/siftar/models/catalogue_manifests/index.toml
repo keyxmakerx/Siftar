@@ -42,6 +42,13 @@ license = "Apache-2.0"
 upstream = "HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF by ggml-org"
 
 [[models]]
+name = "qwen4-35b"
+title = "Second opinion (Qwen4 35B)"
+summary = "A large, slow picture model that checks your tags. It looks only at pictures a child-safety model has cleared, in the captioner service with no network. It can write descriptions too."
+license = "Apache-2.0"
+upstream = "Qwen4 35B A3B by Alibaba, uncensored version and GGUF by OpenUncensored"
+
+[[models]]
 name = "whisper-base"
 title = "Speech listener"
 summary = "Writes down what is said in videos (many languages) into a Siftar block of the description."

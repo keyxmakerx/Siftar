@@ -127,7 +127,8 @@ services:
     pids_limit: 128
     cpus: 4
     cpu_shares: 128
-    mem_limit: 6g
+    # A large model needs more (32g for the second-opinion model, docs/judge.md).
+    mem_limit: ${SIFTAR_CAPTIONER_MEMORY:-6g}
     tmpfs:
       - /tmp:size=64m,mode=1777
     volumes:

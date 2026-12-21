@@ -25,16 +25,21 @@ def put(
     *,
     detector: bool = False,
     frames: Frames | None = None,
+    asked: str | None = None,
 ) -> None:
     """Store one model's scores for one asset. Call inside a transaction.
 
     ``detector`` marks scores made from a detector's boxes, so the tag plan
     holds them back without needing the model's manifest (fail closed).
     ``frames`` (videos read frame by frame) keeps each label's frame scores,
-    for the share of the video a tag shows in."""
+    for the share of the video a tag shows in. ``asked`` marks a judge's
+    answers (see judge/) and says which set of questions it was asked."""
     doc: dict[str, object] = {"s": {k: round(float(v), 4) for k, v in scores.items()}}
     if detector:
         doc["k"] = "detect"
+    if asked is not None:
+        doc["k"] = "judge"
+        doc["q"] = asked
     if frames is not None:
         doc["n"] = int(frames.n)
         doc["f"] = {k: list(v) for k, v in frames.by_label.items()}
@@ -81,10 +86,27 @@ def get(
                 scores={str(k): float(v) for k, v in body.get("s", {}).items()},
                 categories=dict((categories or {}).get(model, {})),
                 detector=body.get("k") == "detect",
+                judge=body.get("k") == "judge",
                 frames=_frames(body),
             )
         )
     return out
+
+
+def asked(
+    conn: sqlite3.Connection, instance: str, asset_id: str, model: str, version: str
+) -> tuple[str, dict[str, float]] | None:
+    """A judge's stored answers for one asset: which set of questions it was
+    asked, and what it said. None if it hasn't seen the asset."""
+    row = conn.execute(
+        "SELECT output FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
+        " AND model_version = ?",
+        (instance, asset_id, model, version),
+    ).fetchone()
+    if row is None:
+        return None
+    body = json.loads(zlib.decompress(row["output"]))
+    return str(body.get("q", "")), {str(k): float(v) for k, v in body.get("s", {}).items()}
 
 
 def _frames(body: dict) -> Frames | None:

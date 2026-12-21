@@ -44,6 +44,7 @@ class ModelScores:
     scores: dict[str, float]
     categories: dict[str, str] = field(default_factory=dict)
     detector: bool = False  # made from a detector's boxes (held like learned tags)
+    judge: bool = False  # a second opinion (see judge/): held like learned tags too
     frames: Frames | None = None  # a video read frame by frame (None: a picture)
 
 
@@ -55,6 +56,8 @@ class Plan:
     blocked: int = 0  # candidate tags whose own path names a minor; never written
     learned_held: int = 0  # learned tags held back: the safety models haven't scored it
     detector_held: int = 0  # detector outputs held back for the same reason
+    judge_held: int = 0  # second opinions held back for the same reason
+    judge_only: int = 0  # tags only second opinions backed; left out (see vocab.py)
     short_of_agreement: int = 0  # tags fewer models backed than the mapping asks for
     short_of_share: int = 0  # on a video: labels shown in too little of it
     # On a video: each planned tag's share of frames (see Frames.share).
@@ -109,9 +112,14 @@ def plan_tags(
 
     # Agreement: a tag needs this many different models; its score is the
     # n-th best of theirs (with n = 1, the best, as before).
+    # Second opinions count too, but not without another model behind the tag.
+    judges = {o.model for o in outputs if o.judge}
     cand: dict[str, tuple[str, float]] = {}
-    short = 0
+    short = judge_only = 0
     for path, (fam, per_model) in backing.items():
+        if per_model.keys() <= judges and not mapping.judge_alone.get(path, False):
+            judge_only += 1
+            continue
         need = mapping.sources_needed(path, fam)
         if len(per_model) < need:
             short += 1
@@ -144,6 +152,7 @@ def plan_tags(
         tags,
         dropped_by_limit=dropped,
         blocked=len(blocked),
+        judge_only=judge_only,
         short_of_agreement=short,
         short_of_share=short_share,
         shares=tag_shares,

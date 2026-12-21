@@ -60,6 +60,19 @@ meet, because fewer models map to that tag or family than asked for
 (`agreement_settings_unreachable`). Those tags are never planned; nothing
 stops.
 
+A large picture model can be the second model for tags like these, see
+[Second opinions](judge.md). It counts towards `min_sources`, but a tag that
+only second opinions back is left out (`tags_only_second_opinion`) unless you
+allow it for that tag. Two optional tables belong to it:
+
+```toml
+[questions]                        # how to ask about a tag, in plain words
+"Scene/Beach" = "a sandy beach by the sea or a lake"
+
+[judge_alone]                      # tags it may add with no other model
+"Object/Red Kite" = true
+```
+
 ### How much of a video
 
 A video is scored from several frames (see

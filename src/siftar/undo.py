@@ -67,6 +67,7 @@ UNDO_KINDS = {
     JobKind.OCR.value,
     JobKind.CAPTION.value,
     JobKind.SPEECH.value,
+    JobKind.JUDGE.value,
 }
 
 

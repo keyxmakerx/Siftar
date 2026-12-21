@@ -37,6 +37,7 @@ from . import (
     account_routes,
     auth_routes,
     autotag_routes,
+    judge_routes,
     learned_routes,
     model_routes,
     notify_routes,
@@ -54,7 +55,16 @@ class _Body(BaseModel):
 
 class NewJob(_Body):
     kind: Literal[
-        "inventory", "tag", "rules", "score", "route", "transfer", "ocr", "caption", "speech"
+        "inventory",
+        "tag",
+        "rules",
+        "score",
+        "route",
+        "transfer",
+        "ocr",
+        "caption",
+        "speech",
+        "judge",
     ]
     instance: str  # for a transfer, the target
     model: str | None = None
@@ -271,6 +281,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             "ocr": JobKind.OCR,
             "caption": JobKind.CAPTION,
             "speech": JobKind.SPEECH,
+            "judge": JobKind.JUDGE,
         }[nj.kind]
         params: dict[str, str | int] = {}
         version = None
@@ -353,6 +364,14 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 params["model"] = speech_settings(conn, eff)[0]
             except ModelError:
                 return _err("speech_model_missing", 422)
+        if kind is JobKind.JUDGE:
+            from ..judge.job import version as judge_version
+
+            no = judge_routes.refusal(conn, eff, nj.model)
+            if no is not None:
+                return _err(*no)
+            params["model"] = str(nj.model)
+            version = judge_version(conn, eff, str(nj.model))
         if kind is JobKind.REORGANIZE:
             from ..rules.job import rules_version
 
@@ -535,6 +554,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *account_routes.routes(cfg, endpoint),
         *autotag_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *text_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *judge_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]

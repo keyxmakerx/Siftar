@@ -91,6 +91,8 @@ the API itself, and always start as dry runs.
 | `POST /api/text/ocr` `{"on": true}` | Switch reading text in pictures on or off; jobs use `"kind": "ocr"` (409 `ocr_off`) |
 | `POST /api/text/caption` `{"on": true, "nightly": true}` | Switch describing pictures, and every night, on or off; jobs use `"kind": "caption"` (409 `captions_off`). Live caption runs wait for the night window |
 | `POST /api/text/speech` `{"on": true, "nightly": true}` | Switch speech in videos, and every night, on or off; jobs use `"kind": "speech"` (409 `speech_off`, 422 `speech_model_missing`). Live speech runs wait for the night window |
+| `GET /api/judge` | Second opinions: each model's switch, version and how many pictures it has seen, how many tags are asked about, whether an answer can change any tag (`can_change_a_tag`), pictures held, and the captioner's state. Counts only |
+| `POST /api/judge` `{"model": "qwen4-35b", "on": true, "nightly": true, "allday": false}` | Switch a second-opinion model, every night, or all day on or off; jobs use `"kind": "judge"` with `model` (409 `judge_off`, `judge_needs_safety_model`; 422 `judge_unknown`, `judge_model_missing`, `judge_no_tags`, `mapping_missing`) |
 | `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run. 409 `already_written` if it has one that didn't fail or get stopped |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
