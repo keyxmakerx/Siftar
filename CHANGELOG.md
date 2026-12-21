@@ -7,6 +7,25 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-21
+
+A **Switch off** button for each model in use. No compose or database change.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.7/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.7` (CPU),
+`0.1.0-beta.7-vulkan`, `0.1.0-beta.7-rocm`, and the model converter
+`0.1.0-beta.7-converter`.
+
+### Added
+
+- **Switch off** on every active model in the Models table. Before, the only
+  way to turn a model off was Switch back on its last switch, which went away
+  as soon as another model was switched. It shows a dry run first (what stops
+  and how many items keep their scores), and is recorded like any switch, so
+  **Switch back** in History turns it on again. The version stays downloaded
+  and tested, and can be switched on again from the Models page.
+
 ## [0.1.0-beta.6] - 2026-12-21
 
 A fix for beta 5's **Add** button for Hydra. No compose or database change.
@@ -375,7 +394,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.6...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.7...HEAD
+[0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4

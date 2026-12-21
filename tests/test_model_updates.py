@@ -516,3 +516,39 @@ def test_cli_switch_flow(two, conn, cfg, tmp_path, monkeypatch, capsys):
     assert ms.active_version(conn, NAME) == "1.1.0"
     code, out = run("undo-switch", str(out["job"]), "--live")
     assert code == 0 and ms.active_version(conn, NAME) == "1.0.0"
+
+
+def test_switch_off_needs_a_dry_run_and_can_be_switched_back(two, conn, logbuf):
+    c2, store = two()
+    with conn:  # it passed its self-test before it was switched on
+        conn.execute("UPDATE models SET test_result = '{\"passed\": true}' WHERE version = '1.0.0'")
+    with pytest.raises(msw.SwitchRefused) as e:
+        msw.switch_off(conn, c2, NAME, live=True, actor="test")
+    assert e.value.why is msw.Refusal.NO_DRY_RUN
+    out = msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    assert out["mode"] == "dry_run" and out["from"] == "1.0.0"
+    assert ms.active_version(conn, NAME) == "1.0.0"  # the dry run changed nothing
+    sid = msw.switch_off(conn, c2, NAME, live=True, actor="test")["job"]
+    assert ms.active_version(conn, NAME) is None
+    assert ms.status(conn, NAME, "1.0.0") is ModelStatus.TESTED
+    row = conn.execute("SELECT * FROM ledger WHERE job_id = ?", (sid,)).fetchone()
+    assert row["action"] == "model.switch" and row["after"] is None
+    assert msw.last_switch(conn)["to"] is None
+    # It can be switched on again by hand, as a first version.
+    assert [(u["name"], u["from"], u["to"]) for u in msw.ready(conn, c2)][:1] == [
+        (NAME, None, "1.0.0")
+    ]
+    with pytest.raises(msw.SwitchRefused) as e:
+        msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    assert e.value.why is msw.Refusal.NOT_ACTIVE
+    # Undo (Switch back in History) switches it on again.
+    assert msw.undo_switch(conn, c2, sid, live=False, actor="test")["to"] == "1.0.0"
+    msw.undo_switch(conn, c2, sid, live=True, actor="test")
+    assert ms.active_version(conn, NAME) == "1.0.0"
+    assert "1.0.0" not in logbuf.getvalue()
+
+
+def test_switch_off_route(two, conn):
+    c2, _ = two()
+    with pytest.raises(msw.SwitchRefused):
+        msw.switch_off(conn, c2, "not-a-model", live=False, actor="test")

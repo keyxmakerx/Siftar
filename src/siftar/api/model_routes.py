@@ -27,6 +27,11 @@ class SwitchBody(_Body):
     live: bool = False
 
 
+class OffBody(_Body):
+    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    live: bool = False
+
+
 class CatalogueBody(_Body):
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
 
@@ -68,6 +73,14 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         except msw.SwitchRefused as exc:
             return refused(exc)
         return JSONResponse({"job": jid, "mode": "live"}, status_code=201)
+
+    def post_switch_off(conn, request, body):  # noqa: ANN001, ANN202
+        ob = OffBody.model_validate(body)
+        try:
+            out = msw.switch_off(conn, cfg, ob.name, live=ob.live, actor="api")
+        except msw.SwitchRefused as exc:
+            return refused(exc)
+        return JSONResponse(out, status_code=201)
 
     def post_keep(conn, request, body):  # noqa: ANN001, ANN202
         kb = KeepBody.model_validate(body)
@@ -111,5 +124,6 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         Route("/api/models/catalogue/cancel", endpoint(post_catalogue_cancel), methods=["POST"]),
         Route("/api/models/check", endpoint(post_check), methods=["POST"]),
         Route("/api/models/switch", endpoint(post_switch), methods=["POST"]),
+        Route("/api/models/switch-off", endpoint(post_switch_off), methods=["POST"]),
         Route("/api/models/keep", endpoint(post_keep), methods=["POST"]),
     ]
