@@ -112,6 +112,12 @@ What happens next:
   items to the trash** and names a merged tag waits: its dry run counts what
   it would do, and live runs leave it out (`trash_rules_waiting_for_ok`)
   until you confirm it.
+- After a **split** (or undoing a merge or a tag run), items keep the merged
+  tag until the next tag run. A trash rule that names one of those tags is
+  left out of live runs on that server until a full tag run has finished there
+  without failures (`trash_rules_waiting_for_tag_run`). There is nothing to
+  confirm; the tag run is what puts it right. A Tag new uploads batch is not a
+  full run.
 - Transfers pick by the tags that are in Immich at the time, so do the tag
   run before a transfer that names a merged tag.
 - **Undo** puts back what a save replaced, as long as nothing was saved after

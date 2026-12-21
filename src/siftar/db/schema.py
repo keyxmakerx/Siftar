@@ -509,6 +509,8 @@ MIGRATIONS: list[str] = [
     # whole state it replaced, for undo. Names here are the operator's
     # settings: never logged, reported or audited. mapping_trash_ok: trash
     # rules on merged tags the operator confirmed (a hash, no names).
+    # mapping_written: merges live tag runs used on a server (see
+    # tagging/settle.py).
     """
     CREATE TABLE mapping_merges (
         from_tag    TEXT PRIMARY KEY,
@@ -535,6 +537,13 @@ MIGRATIONS: list[str] = [
     CREATE TABLE mapping_trash_ok (
         fingerprint TEXT PRIMARY KEY,
         at          TEXT NOT NULL
+    );
+    CREATE TABLE mapping_written (
+        instance    TEXT NOT NULL,
+        from_tag    TEXT NOT NULL,
+        into_tag    TEXT NOT NULL,
+        settled     INTEGER NOT NULL,           -- 1: a full tag run put the tags right since
+        PRIMARY KEY (instance, from_tag, into_tag)
     )
     """,
     # 19: the accuracy check (see check/): rounds of "does this tag fit this

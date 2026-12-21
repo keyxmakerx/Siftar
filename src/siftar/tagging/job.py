@@ -32,6 +32,7 @@ from ..jobs import (
     JobMode,
     JobResult,
     JobRunner,
+    JobState,
     RunnerLimits,
     create_job,
     recent_dry_run,
@@ -48,7 +49,7 @@ from ..rails import (
 )
 from ..safelog import Report
 from . import layer as tag_layer
-from . import registry, safety, scores
+from . import registry, safety, scores, settle
 from . import shares as tag_shares
 from .plan import Plan, family_of, plan_tags
 from .safety import held, indicates_minor
@@ -65,7 +66,9 @@ def mapping_version(path: Path) -> str:
     return "map-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def tag_rules_version(conn: sqlite3.Connection, path: Path, instance: str) -> str:
+def tag_rules_version(
+    conn: sqlite3.Connection, path: Path, instance: str, layer: tag_layer.Layer | None = None
+) -> str:
     """What a tag dry run and its live run must share: the mapping file, the
     changes to it saved from the web page, and the learned tags that are on
     for this server (each with its version)."""
@@ -73,7 +76,7 @@ def tag_rules_version(conn: sqlite3.Connection, path: Path, instance: str) -> st
 
     base = mapping_version(path) if path.exists() else "map-inline"
     learned = learned_fingerprint(conn, instance)
-    saved = tag_layer.version(tag_layer.load(conn))
+    saved = tag_layer.version(tag_layer.load(conn) if layer is None else layer)
     return "+".join(p for p in (base, saved, learned) if p is not None)
 
 
@@ -207,13 +210,14 @@ class _Planner:
         mapping: Mapping,
         versions: dict[str, str],
         categories: MappingT[str, MappingT[str, str]] | None,
+        layer: tag_layer.Layer | None = None,
     ) -> None:
         from ..learned import LABEL
         from ..learned.store import active
 
         self.conn = conn
         self.instance = instance
-        self.layer = tag_layer.load(conn)
+        self.layer = tag_layer.load(conn) if layer is None else layer
         self.versions = versions
         self.categories = categories
         self.parent = cfg.siftar.parent_tag
@@ -348,7 +352,9 @@ def run_tag_job(
             raise SiftarError(ErrorCode.MAPPING) from None
     with tx(conn):
         ensure_row(conn, instance)
-    rules_version = tag_rules_version(conn, path, instance)
+    # Read once: what this run writes is exactly what its version stands for.
+    layer = tag_layer.load(conn)
+    rules_version = tag_rules_version(conn, path, instance, layer)
 
     mode = JobMode.LIVE if live else JobMode.DRY_RUN
     if job_id is None:
@@ -400,7 +406,7 @@ def run_tag_job(
         _note_models(conn, job_id, versions)
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
-    planner = _Planner(conn, cfg, instance, mapping, versions, categories)
+    planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer)
     unreachable = tag_layer.unreachable_agreement(mapping, planner.layer)
     if unreachable:
         # A warning, not a stop: those tags are simply never planned.
@@ -421,6 +427,14 @@ def run_tag_job(
         for old, into in planner.layer.merges.items()
         if family_of(old, parent) == LEARNED_FAMILY
     }
+
+    if live:
+        row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row["rules_version"] not in (None, rules_version):
+            # Saved from the page after the worker checked this job.
+            return job_id, runner.pause(PauseReason.RULES_CHANGED)
+        with tx(conn):
+            settle.note(conn, instance, layer)
 
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
     if live and fresh:
@@ -491,7 +505,15 @@ def run_tag_job(
             return sum(1 for a in scoped if a > (cursor or ""))
         return scores.count_after(conn, instance, planner.all_versions, cursor)
 
-    return job_id, runner.run(fetch, work, remaining=remaining)
+    result = runner.run(fetch, work, remaining=remaining)
+    if (
+        live
+        and scope is None
+        and result.state is JobState.DONE
+        and not result.report.counts().get("assets_failed")
+    ):
+        settle.settle(conn, instance, layer, parent, lambda a: planner.plan(a).tags)
+    return job_id, result
 
 
 def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:
