@@ -91,6 +91,7 @@ Radeon 780M) are a first-class target, through Vulkan or ROCm. See
 | [Rules](docs/rules.md) | Albums, archive, favourite, rating, stacks and trash |
 | [Transfers](docs/transfers.md) | Copying or moving items to another Immich server |
 | [Models](docs/models.md) | Manifests, fetching, self-tests and updates |
+| [Second opinions](docs/judge.md) | A large, slow model that checks your tags |
 | [AI access](docs/ai.md) | Connecting an AI app, its permissions, and hidden tags |
 | [Hardware](docs/hardware.md) | CPU, Vulkan and ROCm, and the speed test |
 | [Privacy](docs/privacy.md) | What Siftar records and what it never does |

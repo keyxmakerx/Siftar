@@ -26,7 +26,13 @@ CHECK_FAILED_DAYS = 7  # a failed copy check counts this long after the job last
 # Paused for a reason that needs the operator. The kill switch and "Stop" are
 # the operator's own doing, and a breaker pause resumes by itself (an outage
 # that lasts is told as server_down).
-NOT_FOR_YOU = {PauseReason.KILL_SWITCH.value, PauseReason.OPERATOR.value, PauseReason.BREAKER.value}
+NOT_FOR_YOU = {
+    PauseReason.KILL_SWITCH.value,
+    PauseReason.OPERATOR.value,
+    PauseReason.BREAKER.value,
+    PauseReason.NIGHT_WINDOW.value,  # goes on by itself the next night
+    PauseReason.JUDGE_TURN.value,  # goes on by itself once other jobs are done
+}
 
 
 def _ago(now: _dt.datetime, seconds: float) -> str:

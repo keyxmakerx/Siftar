@@ -79,6 +79,8 @@ class Entry:
             "license": self.license,
             "upstream": self.upstream,
             "bytes": self.bytes,
+            # Memory it needs while it runs, said before the download starts.
+            "ram_bytes": (self.manifest.min_ram_mb or 0) * 1024**2 or None,
             "styles": [s.value for s in self.manifest.styles],
             # A detector's tags are held until a model with the child-safety
             # labels has checked the item (tagging/job.py).

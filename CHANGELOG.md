@@ -9,8 +9,8 @@ notes on the GitHub releases page.
 
 Jobs are easier to follow, and you can measure how good the tags are. The
 database is brought up to date on its own at the next start (a backup is made
-first). The accuracy check needs a small change to `compose.yaml`; everything
-else works without it.
+first). The accuracy check and second opinions each need a small change to
+`compose.yaml`; everything else works without it.
 
 ### Added
 
@@ -51,6 +51,13 @@ else works without it.
 - Switching a model off never loosens the child-safety filter: an item it had
   stopped stays stopped, whichever models are on. If it is the last model with
   the child-safety labels, the page says so before you confirm.
+- **Second opinions** (off by default): a large, slow picture model, Qwen4 35B
+  from the catalogue, checks your tags in the background. It counts as one
+  more model for tags that need several to agree (`min_sources`), and never
+  adds a tag alone unless you allow it for that tag. It only sees pictures a
+  child-safety model has cleared. It needs about 30 GB of memory
+  (`SIFTAR_CAPTIONER_MEMORY=32g`) and `min_sources = 2` to have any effect.
+  See [docs/judge.md](docs/judge.md).
 - **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
   It is off until you turn it on. Each app gets its own key and permissions
   (allowed, ask me or denied), which you can change at any time. For now an
@@ -66,6 +73,11 @@ else works without it.
   you can write it again.
 - Counts of a dry run say "Tags to add", not "Tags added".
 - History lists one line per job instead of one per batch.
+- Notifications no longer say that a job is waiting when it only waits for the
+  night window. It goes on by itself.
+- The captioner checks for enough memory before it loads a model, says so on
+  the page when there isn't, and waits up to 15 minutes (was 5) for a model to
+  load. Its memory limit can be set with `SIFTAR_CAPTIONER_MEMORY`.
 
 ### Fixed
 

@@ -46,6 +46,10 @@ siftar captions undo <job> --instance main --live
 siftar captions status
 ```
 
+The captioner may use up to 6 GB of memory. For a larger model, set
+`SIFTAR_CAPTIONER_MEMORY` (for example `32g`). The same service runs
+[second opinions](judge.md), one model at a time.
+
 ## The night window
 
 `[captions] window = "01:00-06:00"`, local time. It may cross midnight

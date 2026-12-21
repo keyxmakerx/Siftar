@@ -297,6 +297,17 @@ def active_version(conn: sqlite3.Connection, name: str) -> str | None:
     return None if row is None else str(row["version"])
 
 
+def is_text_model(conn: sqlite3.Connection, name: str, version: str) -> bool:
+    """True for a model that writes text (describes pictures, hears speech)
+    instead of scoring labels: its weights are GGUF or whisper's ggml."""
+    row = conn.execute(
+        "SELECT files FROM models WHERE name = ? AND version = ?", (name, version)
+    ).fetchone()
+    if row is None:
+        return False
+    return any(str(f.get("path", "")).endswith((".gguf", ".bin")) for f in json.loads(row["files"]))
+
+
 def activate(conn: sqlite3.Connection, name: str, version: str) -> None:
     """Make a tested version active. The previous active version is retired."""
     st = status(conn, name, version)

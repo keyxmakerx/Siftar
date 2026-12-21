@@ -61,7 +61,9 @@ the `.gitignore` in Siftar's own repository leaves them out for you.
 All three run as user `1000` with a read-only file system, no Linux
 capabilities and memory limits. The worker is held to 4 CPU cores and a low
 CPU priority so Immich stays responsive; change `cpus` and `mem_limit` in
-`compose.yaml` to suit your machine.
+`compose.yaml` to suit your machine. The captioner's limit is
+`SIFTAR_CAPTIONER_MEMORY` (6 GB unless you set it); a
+[second-opinion](judge.md) model needs `32g`.
 
 ## 2. Make the keys
 

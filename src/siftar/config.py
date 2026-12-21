@@ -353,7 +353,7 @@ class CaptionsConfig(_Strict):
     preview_px: int = Field(768, ge=128, le=2048)
     # The folder shared with the captioner service (a small RAM disk).
     run_dir: Path = Path("/run/siftar-captioner")
-    start_timeout_s: float = Field(300, gt=0, le=3600)
+    start_timeout_s: float = Field(900, gt=0, le=3600)
     request_timeout_s: float = Field(180, gt=0, le=3600)
     threads: int = Field(4, ge=1, le=256)
 
@@ -367,6 +367,28 @@ class CaptionsConfig(_Strict):
         if v[:5] == v[6:]:
             raise ValueError("window start and end must differ")
         return v
+
+
+class JudgeConfig(_Strict):
+    """Second opinions on tags from a large, slow picture model (see judge/).
+    Each is switched on from the web page (off by default) and runs in the
+    ``captioner`` service, in the night window of [captions] unless the page's
+    "All day" is on."""
+
+    models: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]] = Field(
+        default_factory=lambda: ["qwen4-35b"], max_length=4
+    )
+    dry_run_sample: int = Field(20, ge=1, le=10_000)
+    # Runs that start by themselves need a finished dry run of the same model
+    # and tags within this time.
+    dry_run_max_age_h: float = Field(24 * 30, gt=0)
+    preview_px: int = Field(768, ge=128, le=2048)
+    tags_per_request: int = Field(120, ge=5, le=200)
+    # After this long it lets other jobs go first, then goes on by itself.
+    turn_minutes: float = Field(15, gt=0, le=24 * 60)
+    # Loading a large model takes minutes: the job waits this long for it.
+    start_timeout_s: float = Field(1800, gt=0, le=7200)
+    request_timeout_s: float = Field(900, gt=0, le=3600)
 
 
 TimeZone = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_+-]+(/[A-Za-z0-9_+-]+){0,2}$")]
@@ -459,6 +481,7 @@ class Config(_Strict):
     transfer: TransferConfig = Field(default_factory=TransferConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
+    judge: JudgeConfig = Field(default_factory=JudgeConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     sound: SoundConfig = Field(default_factory=SoundConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)

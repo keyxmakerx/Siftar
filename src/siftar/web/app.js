@@ -128,6 +128,7 @@
     caption: "Describe pictures",
     speech: "Write down speech in videos",
     learn: "Learn your own tag",
+    judge: "Second opinion on tags",
     check: "Get pictures for the accuracy check",
   };
   const kindName = (k) => KINDS[k] || words(k);
@@ -150,6 +151,9 @@
     trash_off: "Trash rules are turned off in Siftar's settings",
     night_window: "Waits for the night: describing pictures goes on in the night window",
     captioner_not_ready: "The captioner isn't running (start the captioner service)",
+    judge_turn: "Letting other jobs go first. It goes on by itself",
+    judge_holds: "The second opinion stopped far more pictures than expected",
+    judge_answers: "The model's answers can't be used",
     whisper_missing: "This Siftar image has no speech tools (whisper-cli and ffmpeg)",
     autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
@@ -202,6 +206,20 @@
     trash_rules_waiting_for_ok: "Trash rules on merged tags, waiting for you to check them again",
     trash_rules_waiting_for_tag_run: "Trash rules left out, waiting for a tag run (some items still have a tag from a merge you took apart)",
     agreement_settings_unreachable: "Agreement settings no mapping can meet (more models asked for than map to the tag)",
+    judge_held_for_safety: "Second opinions held back until the child-safety models have run",
+    judge_needs_safety_model: "Second opinions need a model with the child-safety labels switched on",
+    judge_changes_nothing: "No tag asks for two models to agree, so a second opinion can't change any",
+    questions_asked: "Tags asked about",
+    pictures_judged: "Pictures it answered about",
+    pictures_held: "Pictures stopped by its child-safety answer",
+    pictures_not_cleared: "Pictures no child-safety model has checked, not shown to it",
+    videos_skipped: "Videos skipped",
+    tags_sure: "Tags it is sure of",
+    tags_maybe: "Tags it isn't sure of (not counted)",
+    tags_both_say: "Tags it agrees with",
+    tags_not_confirmed: "Tags it didn't confirm",
+    tags_reaching_agreement: "Tags that reach enough models with its vote",
+    tags_only_second_opinion: "Tags only a second opinion backed, left out",
     detectors_need_safety_model: "Detector tags need a model with the child-safety labels switched on",
     pictures_ready: "Pictures ready to look at",
     pictures_unreadable: "Pictures that couldn't be opened, left out",
@@ -352,6 +370,11 @@
     ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     captions_off: "Describing pictures is switched off. Switch it on in Models > Describe pictures first.",
     caption_model_missing: "The picture describer isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
+    judge_off: "The second opinion is switched off. Switch it on in Models > Second opinion first.",
+    judge_unknown: "That model isn't set up for second opinions.",
+    judge_model_missing: "That model isn't switched on yet. Add it from the catalogue and switch it on in the models list first.",
+    judge_no_tags: "Your tag mapping has no tags to ask about.",
+    judge_needs_safety_model: "Switch on a model with the child-safety labels first, and use it in your tag mapping. The second opinion only sees pictures such a model has cleared.",
     speech_off: "Writing down speech is switched off. Switch it on in Models > Speech in videos first.",
     speech_model_missing: "The speech listener isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     not_in_catalogue: "That model isn't in Siftar's catalogue.",
@@ -680,6 +703,7 @@
   // Why a queued job hasn't started.
   function queueLine(j) {
     const W = S.status?.worker || {};
+    if (j.turn && W.state !== "stopped") return h("p.note", `${reasonName("judge_turn")}.`);
     if (W.state === "stopped") return h("p.note.warn", `Queued, but Siftar's worker hasn't checked in for ${span(secsSince(W.seen_at) || 0)}. The job starts when the worker runs again.`);
     if (W.state === "unknown") return h("p.note", "Queued. It starts when Siftar's worker picks it up.");
     const ahead = (S.jobs || []).filter((x) => x.state === "pending" && x.id < j.id).length;
@@ -1598,7 +1622,7 @@
   // Kinds whose dry run can be written for real. The rest only look (check
   // the library, test a model, sort by style, learn a tag): they keep their
   // results in Siftar and change nothing in Immich.
-  const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech"]);
+  const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"]);
   const LOOK_ONLY = {
     inventory: "Checking the library only reads it. Siftar now knows which items are there, for the other jobs.",
     score: "Testing a model keeps its scores in Siftar's own database and changes nothing in Immich. Tag photos uses them next.",
@@ -1615,6 +1639,7 @@
     if (j.kind === "reorganize") return !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename);
     if (j.kind === "transfer") return !(c.to_copy || c.to_move || (c.already_there && j.into));
     if (["ocr", "caption", "speech"].includes(j.kind)) return !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped);
+    if (j.kind === "judge") return !(c.pictures_judged || c.pictures_held);
     return !(c.tags_added || c.tags_removed);
   }
 
@@ -1630,12 +1655,19 @@
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
     if (j.reason === "rules_changed") return "The tag mapping, rules or models changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
     return null;
   }
 
+  function holdsBody(j) {
+    const c = j.counts || {};
+    return [`It stopped ${num(c.pictures_held)} of ${num((c.pictures_held || 0) + (c.pictures_judged || 0))} pictures because it saw, or couldn't rule out, someone under 18. A stopped picture gets no Siftar tags or text, for good.`,
+      "Those stay stopped either way. If you continue, it goes on with the same rule, and this check won't stop the job again."];
+  }
+
   function continueButton(j, run) {
-    const needsOk = ["confirm_large", "shift", "destructive_cap"].includes(j.reason)
+    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds"].includes(j.reason)
       || (j.auto && j.reason === "same_tag");
     const killed = j.reason === "kill_switch" && S.status?.paused;
     return run(needsOk ? "Confirm and continue" : "Continue", {
@@ -1644,7 +1676,8 @@
       if (needsOk) {
         const yes = await confirmDialog({
           title: "Continue this job?",
-          body: [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
+          body: j.reason === "judge_holds" ? holdsBody(j)
+            : [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
           ok: "Continue",
         });
         if (!yes) return;
@@ -1655,14 +1688,14 @@
 
   // A new dry run of the same kind, on the same server (for a job that
   // waits because things changed since its own dry run).
-  const AGAIN = { tag: "tag", reorganize: "rules", ocr: "ocr", caption: "caption", speech: "speech" };
+  const AGAIN = { tag: "tag", reorganize: "rules", ocr: "ocr", caption: "caption", speech: "speech", judge: "judge" };
 
   function againButton(j, slot) {
     const kind = AGAIN[j.kind];
     if (!kind || j.auto) return null;
     const b = btn("New dry run", { icon: "flask" });
     b.addEventListener("click", () => act(b, slot, async () => {
-      const r = await api("jobs", { kind, instance: j.instance });
+      const r = await api("jobs", { kind, instance: j.instance, ...(j.model ? { model: j.model } : {}) });
       location.hash = `#/plan/${r.job}`;
     }));
     return b;
@@ -1767,10 +1800,17 @@
       slot);
   }
 
+  // A second-opinion run that lets other jobs go first is queued, not waiting for you.
+  function settle(j) {
+    if (j.state === "paused" && j.reason === "judge_turn") { j.state = "pending"; j.turn = true; }
+    return j;
+  }
+
   async function jobs() {
     const r = await api("jobs");
     if (!S.olderPage) S.moreJobs = !!r.more;
     const have = new Set(r.jobs.map((j) => j.id));
+    r.jobs.forEach(settle);
     S.jobs = [...r.jobs, ...S.older.filter((j) => !have.has(j.id))].sort((a, b) => b.id - a.id);
     markReplaced(S.jobs);
     return S.jobs;
@@ -2150,7 +2190,7 @@
     const jid = Number(id);
     if (!Number.isInteger(jid) || jid < 1) throw new ApiError("not_found", 404);
     const p = await api(`jobs/${jid}/plan`);
-    const j = p.job;
+    const j = settle(p.job);
     const c = j.counts || {};
     const isUndo = j.kind === "undo";
     const kindTitle = isUndo ? `Undo dry run #${j.id}` : looksOnly(j) ? jobTitle(j) : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : `Real run: ${jobTitle(j)}`;
@@ -2248,7 +2288,7 @@
       actions.push(u);
     }
 
-    if (j.mode === "live" && ["done", "failed"].includes(j.state) && WRITABLE.has(j.kind) && Object.keys(c).length) actions.push(linkBtn("Undo…", "#/history", "g"));
+    if (j.mode === "live" && ["done", "failed"].includes(j.state) && WRITABLE.has(j.kind) && j.kind !== "judge" && Object.keys(c).length) actions.push(linkBtn("Undo…", "#/history", "g"));
 
     const out = [head(title, ...actions)];
     if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
@@ -2264,7 +2304,7 @@
     }
     else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
     else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
-    else if (j.state === "done") out.push(h("p.say", isUndo ? `Done. Job #${j.target} is undone, except anything you changed yourself since.` : "Done. You can undo it from History."));
+    else if (j.state === "done") out.push(h("p.say", isUndo ? `Done. Job #${j.target} is undone, except anything you changed yourself since.` : j.kind === "judge" ? "Done. Start a dry run of Tag photos to see what its answers change." : "Done. You can undo it from History."));
     if (j.state === "paused") { const pb = progressBlock(j); if (pb) out.push(pb); }
     if (help) out.push(h("p.note.warn", help));
     const pl = pairLine(j);
@@ -2283,6 +2323,13 @@
         stat(j.mode === "live" ? "Speech added" : "Speech to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
         stat("Silent or no sound", (c.videos_silent || 0) + (c.videos_no_sound || 0)),
         stat("Left as you had them", (c.blocks_changed_by_you || 0) + (c.blocks_removed_by_you || 0) + (c.assets_left_to_you || 0))));
+    } else if (j.kind === "judge") {
+      if (c.judge_needs_safety_model) out.push(h("p.note.warn", "No model with the child-safety labels is in use, so no picture could be shown to it. Switch one on in Models and use it in your tag mapping."));
+      else if (c.judge_changes_nothing) out.push(h("p.note.warn", JUDGE_NO_EFFECT));
+      out.push(h("div.g4", stat("Pictures looked at", (c.pictures_judged || 0) + (c.pictures_held || 0)),
+        stat("Tags it agrees with", c.tags_both_say),
+        stat("Tags it didn't confirm", c.tags_not_confirmed),
+        stat(j.mode === "live" ? "Pictures stopped for safety" : "Pictures it would stop", c.pictures_held)));
     } else if (j.kind === "caption") {
       out.push(h("div.g4", stat("Pictures described", c.assets_read),
         stat(j.mode === "live" ? "Descriptions added" : "Descriptions to add", (c.blocks_added || 0) + (c.blocks_replaced || 0)),
@@ -2337,8 +2384,14 @@
     return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${num(n)} MB`;
   }
 
+  const JUDGE_NO_EFFECT = "Right now this can't change any tag: every tag needs only one model. In your tag mapping, set min_sources = 2 for the groups or tags that get too many wrong tags. Then a tagger and the second opinion must agree.";
+
   function writeSentence(j) {
     const c = j.counts || {};
+    if (j.kind === "judge") {
+      const held = c.pictures_held ? ` It would stop ${num(c.pictures_held)} of them because it saw, or couldn't rule out, someone under 18.` : "";
+      return `This dry run asked about ${num((c.pictures_judged || 0) + (c.pictures_held || 0))} pictures as a sample.${held} If you write this, Siftar asks about every picture on ${j.instance} that a child-safety model has cleared, and keeps the answers for its own use. Tags change only with your next Tag photos run. A picture it stops loses its Siftar tags and text at once, and stays stopped.`;
+    }
     if (j.kind === "transfer") {
       const there = c.already_there ? ` ${items(c.already_there)} already there, so not copied again.` : "";
       const into = j.into ? ` The copies go in the album "${j.into}".` : "";
@@ -2388,6 +2441,12 @@
         return checkLine("ok", "Night window", `Written runs happen only between ${x.window}, and pause when the night ends. ${num(x.silent)} videos with no speech to hear left alone. ${num(x.pictures_skipped)} pictures skipped: videos only.`);
       case "night_window":
         return checkLine("ok", "Night window", `Written runs happen only between ${x.window}, and pause when the night ends. ${num(x.videos_skipped)} videos skipped: pictures only.`);
+      case "judge_cleared":
+        return checkLine("ok", "Only cleared pictures are shown to it", `Every active model with the child-safety labels must have checked a picture first, and flagged nothing. ${num(x.value)} pictures without that were left out.`);
+      case "judge_holds":
+        return checkLine(x.state === "tripped" ? "tripped" : "ok", "It checks for minors too", `If it sees someone who could be under 18, or can't tell, the picture ${x.live ? "is stopped" : "would be stopped"} for good. ${num(x.value)} of ${num(x.seen)} here. If more than 1 in 5 are stopped, the job pauses so you can look.`);
+      case "judge_not_alone":
+        return checkLine("ok", "Never adds a tag by itself", "Its answer counts beside your other models. A tag that only a second opinion backs is left out, unless your tag mapping lists that tag under [judge_alone].");
       case "sample":
         return checkLine("ok", "A sample", `A dry run reads ${num(x.value)} ${x.what || "pictures"}, not all of them, because reading takes real work. Writing reads them all.`);
       case "own_tags_only":
@@ -3661,6 +3720,18 @@
     });
   }
 
+  function confirmLarge(e) {
+    return confirmDialog({
+      title: `Download ${e.title}?`,
+      body: [
+        `It is a ${gbytes(e.bytes)} download, and needs that much disk space plus 1 GB in the models folder.`,
+        `While it runs it needs about ${gbytes(e.ram_bytes)} of memory. The captioner service starts with 6 GB: set SIFTAR_CAPTIONER_MEMORY=32g in the .env file next to your compose file, then start it again. With less, Siftar refuses to start the model and says so.`,
+        "Nothing is switched on: you do that yourself, with the usual dry run.",
+      ],
+      ok: "Download",
+    });
+  }
+
   function catalogueCard(entries, safetyModel) {
     const slot = h("div");
     const rows = entries.map((e) => {
@@ -3671,6 +3742,7 @@
         const b = btn(e.state === "not_added" ? "Add" : "Try again", { kind: "o", icon: "plus" });
         b.addEventListener("click", () => act(b, slot, async () => {
           if (e.converts && !(await confirmConvert(e))) return;
+          if (!e.converts && e.bytes > 5e9 && !(await confirmLarge(e))) return;
           await api("models/catalogue", { name: e.name });
           render(true);
         }));
@@ -3694,7 +3766,7 @@
           h("span", e.summary),
           h("span.meta", e.converts
             ? `${e.name} ${e.version}, ${e.license} licence, about ${gbytes(e.bytes)} once converted, for every picture (its labels include the child-safety list). Converted once on your server.`
-            : `${e.name} ${e.version}, ${e.license} licence, ${mb(e.bytes)}${e.hears ? ", for the sound of videos" : styleList(e.styles) ? `, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}` : ""}`),
+            : `${e.name} ${e.version}, ${e.license} licence, ${e.bytes > 5e9 ? gbytes(e.bytes) : mb(e.bytes)} to download${e.ram_bytes ? `, about ${gbytes(e.ram_bytes)} of memory while it runs` : ""}${e.hears ? ", for the sound of videos" : styleList(e.styles) ? `, for ${styleList(e.styles).replace(/, ([^,]*)$/, " and $1")}` : ""}`),
           e.state === "refused" || e.state === "failed"
             ? h("span.why.err", (e.converts && CONV_WHY[e.why]) || CAT_WHY[e.why] || CAT_WHY_ELSE) : null,
           e.state === "disk_space"
@@ -3793,6 +3865,7 @@
     no_llama_server: "Its image has no llama.cpp. Use the vulkan or rocm image for the captioner.",
     start_failed: "The model wouldn't start, on the GPU or the CPU. Check its memory limit.",
     self_test_failed: "The model failed its test on generated pictures, so it isn't used.",
+    not_enough_memory: "There isn't enough memory for this model. Set SIFTAR_CAPTIONER_MEMORY (32g for the second-opinion model) next to your compose file, check the server has that much free, then start the captioner again.",
     crashed: "The model stopped several times, so it isn't used until the next run.",
   };
 
@@ -3900,6 +3973,59 @@
     return card("Describe pictures", ...parts);
   }
 
+  function judgeCard(t) {
+    const slot = h("div");
+    const send = async (body) => {
+      slot.replaceChildren();
+      try {
+        await api("judge", body);
+        render(true);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+      }
+    };
+    const anyOn = t.models.some((m) => m.on);
+    const parts = [
+      h("p.say", "A large, slow picture model looks at each picture and says which of your tags fit. Its answer counts as one more model beside your taggers, which helps against wrong tags."),
+      h("div.counts.n",
+        h("span", "Tags it is asked about", nb(t.tags_asked || 0)),
+        h("span", "Pictures stopped by its child-safety answer", nb(t.held || 0)))];
+    for (const m of t.models) {
+      const title = m.title || m.name;
+      const ready = !!m.version;
+      const dry = ready && m.on ? btn("Dry run", { kind: "o", icon: "flask" }) : null;
+      if (dry) dry.addEventListener("click", () => act(dry, slot, async () => {
+        const j = await api("jobs", { kind: "judge", instance: instanceId(), model: m.name });
+        location.hash = `#/plan/${j.job}`;
+      }));
+      parts.push(h("div.wait",
+        h("div.t", h("b", title),
+          h("span.meta", ready
+            ? `${m.name} ${m.version}. Pictures it has seen: ${num(m.pictures)} of ${num(t.library_pictures)}.`
+            : `${m.name}. ${m.bytes ? `Add it from the catalogue above first: ${gbytes(m.bytes)} to download, about ${gbytes(m.ram_bytes)} of memory while it runs.` : "Not in the models list yet."}`)),
+        dry,
+        switchBox(`judge-${m.name}`, m.on, "Use it", (on) => send({ model: m.name, on }), !ready && !m.on)));
+    }
+    parts.push(h("div.end", switchBox("judge-nightly", t.nightly, "Every night", (on) => send({ nightly: on }), !anyOn)));
+    parts.push(h("div.end", switchBox("judge-allday", t.allday, "All day", (on) => send({ allday: on }), !anyOn)));
+    parts.push(slot);
+    if (anyOn && !t.can_change_a_tag) parts.push(h("p.note.warn", JUDGE_NO_EFFECT));
+    if (anyOn && !t.safety_model) parts.push(checkLine("warn", "Needs a model with the child-safety labels",
+      "It only sees pictures such a model has cleared. Switch one on in Models and use it in your tag mapping."));
+    const zone = t.timezone ? ` (${t.timezone})` : "";
+    parts.push(h("p.note", t.allday
+      ? `It works all day. Every ${num(t.turn_minutes)} minutes it lets other jobs go first, then goes on by itself.`
+      : t.in_window
+        ? `It is night now (${t.window}${zone}): written runs go ahead.`
+        : `Written runs wait for the night window, ${t.window}${zone}. Dry runs work any time.`));
+    const c = t.captioner || {};
+    if (anyOn && !c.state) parts.push(h("p.note", "The captioner hasn't been seen yet. Start it with: docker compose --profile captions up -d"));
+    else if (anyOn && c.state === "failed" && CAPTIONER_CODES[c.code]) parts.push(h("p.note.warn", `${CAPTIONER[c.state]} ${CAPTIONER_CODES[c.code]}`));
+    parts.push(h("p.note", "One picture can take half a minute or more, so a large library takes weeks. Pictures where its answer can change a tag go first, and you can stop at any time. Switching it on or off changes how tags are worked out: Tag photos needs a new dry run, and Tag new uploads waits for that."));
+    parts.push(h("p.note", "It runs in the captioner service, with no network. It only sees pictures your child-safety models have cleared, and it is asked about minors again: anything but a clear no stops the picture for good. Videos are skipped. Siftar keeps its answers without the tag names, and this page shows counts only."));
+    return card("Second opinion", ...parts);
+  }
+
   SCREENS.models = async () => {
     const res = await api("models");
     const ms = res.models;
@@ -3964,6 +4090,7 @@
       out.push(textCard(text.ocr, ms));
       if (text.caption) out.push(captionCard(text.caption, ms));
       if (text.speech) out.push(speechCard(text.speech, ms));
+      out.push(judgeCard(await api("judge")));
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
     }

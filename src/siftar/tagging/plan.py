@@ -47,6 +47,7 @@ class ModelScores:
     scores: dict[str, float]
     categories: dict[str, str] = field(default_factory=dict)
     detector: bool = False  # made from a detector's boxes (held like learned tags)
+    judge: bool = False  # a second opinion (see judge/): held like learned tags too
     frames: Frames | None = None  # a video read frame by frame (None: a picture)
 
 
@@ -58,6 +59,8 @@ class Plan:
     blocked: int = 0  # candidate tags whose own path names a minor; never written
     learned_held: int = 0  # learned tags held back: the safety models haven't scored it
     detector_held: int = 0  # detector outputs held back for the same reason
+    judge_held: int = 0  # second opinions held back for the same reason
+    judge_only: int = 0  # tags only second opinions backed; left out (see vocab.py)
     short_of_agreement: int = 0  # tags fewer models backed than the mapping asks for
     short_of_share: int = 0  # on a video: labels shown in too little of it
     # On a video: each planned tag's share of frames (see Frames.share).
@@ -74,6 +77,7 @@ class Candidate:
     score: float
     threshold: float
     path: str  # after merges, relative to the parent tag
+    rule_tag: str  # the same before merges
     family: str
     blocked: bool = False  # the path itself names a minor: never written
 
@@ -118,6 +122,7 @@ class Resolver:
             thr = layer.cutoffs.get((o.model, label), thr)
             if score < thr - margin or not mapping.family(fam).enabled:
                 continue
+            rule_tag = path
             blocked = safety.indicates_minor(path)
             if not blocked and path in layer.merges:
                 # Written as another tag, whose family's limits then apply.
@@ -126,7 +131,15 @@ class Resolver:
                 if not mapping.family(fam).enabled:
                     continue
                 blocked = safety.indicates_minor(path)
-            yield Candidate(label, score, thr, path, fam, blocked)
+            yield Candidate(label, score, thr, path, rule_tag, fam, blocked)
+
+
+def judge_may_add(mapping: Mapping, path: str, rule_tag: str) -> bool:
+    """Whether a second opinion may add ``path`` with no other model behind it.
+    A tag's own ``[judge_alone]`` entry still holds once it is merged into
+    another, but only for what was asked about that tag; the entry of the tag it
+    is written as wins."""
+    return mapping.judge_alone.get(path, mapping.judge_alone.get(rule_tag, False))
 
 
 def plan_tags(
@@ -147,6 +160,7 @@ def plan_tags(
     backing: dict[str, tuple[str, dict[str, float]]] = {}
     shares: dict[str, dict[str, float]] = {}
     blocked: set[str] = set()
+    alone: set[str] = set()  # tags a second opinion may add with no other model
     short_share = 0
     for o in outputs:
         for c in resolver.candidates(o):
@@ -161,14 +175,21 @@ def plan_tags(
                     continue
                 per_share = shares.setdefault(path, {})
                 per_share[o.model] = max(per_share.get(o.model, 0.0), share)
+            if o.judge and judge_may_add(mapping, path, c.rule_tag):
+                alone.add(path)
             per_model = backing.setdefault(path, (fam, {}))[1]
             per_model[o.model] = max(per_model.get(o.model, 0.0), c.score)
 
     # Agreement: a tag needs this many different models; its score is the
     # n-th best of theirs (with n = 1, the best, as before).
+    # Second opinions count too, but not without another model behind the tag.
+    judges = {o.model for o in outputs if o.judge}
     cand: dict[str, tuple[str, float]] = {}
-    short = 0
+    short = judge_only = 0
     for path, (fam, per_model) in backing.items():
+        if per_model.keys() <= judges and path not in alone:
+            judge_only += 1
+            continue
         need = layer.sources_needed(path, fam, mapping)
         if len(per_model) < need:
             short += 1
@@ -201,6 +222,7 @@ def plan_tags(
         tags,
         dropped_by_limit=dropped,
         blocked=len(blocked),
+        judge_only=judge_only,
         short_of_agreement=short,
         short_of_share=short_share,
         shares=tag_shares,

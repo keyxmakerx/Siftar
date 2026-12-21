@@ -1,0 +1,25 @@
+name = "qwen4-35b"
+version = "1.0.0"
+task = "caption"
+format = "gguf"
+output = "text"
+license = "apache-2.0"
+max_total_bytes = 42949672960
+min_ram_mb = 28000
+
+[source]
+kind = "hf"
+repo = "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF"
+revision = "81a0b3d826fcfb27cdc3a04ee91df94218a451d7"
+
+[[files]]
+path = "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf"
+role = "model"
+sha256 = "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05"
+bytes = 36007915296
+
+[[files]]
+path = "mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf"
+role = "projector"
+sha256 = "b655d0bee61dd8c7832840d775fc184bf264d606412f1bf19967b5fd2416fead"
+bytes = 902822528

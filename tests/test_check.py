@@ -26,13 +26,20 @@ from siftar.check import job as cjob
 from siftar.check.sample import Reservoir, Source, draw_tag, rate
 from siftar.config import Config
 from siftar.db import tx, utcnow
+from siftar.describe import state as dstate
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobKind, JobMode, JobState, create_job, job_row
-from siftar.models.manifest import Manifest, dump_manifest
+from siftar.judge import questions
+from siftar.judge import state as jstate
+from siftar.models import store as model_store
+from siftar.models.catalogue import CATALOGUE_DIR
+from siftar.models.manifest import Manifest, dump_manifest, load_manifest
 from siftar.models.store import ModelStore
 from siftar.rails import PAUSE_KV
 from siftar.tagging import safety, scores
+from siftar.tagging.job import model_versions
+from siftar.tagging.vocab import load_mapping
 from siftar.testing.mock_immich import CANARY, MockImmich
 from siftar.worker import run_one, tend_check
 
@@ -372,6 +379,60 @@ def test_tag_round_shows_each_model_at_its_cutoff(env):
     (after,) = env.view()["checked"]
     s = next(s for s in after["sources"] if s["model"] == SEES)
     assert s["cutoff"] == 0.76 and s["figure"]["share"] == 1.0
+
+
+def _judge(env) -> list:
+    """A second opinion that is on, and what it is asked."""
+    m = load_manifest(CATALOGUE_DIR / "qwen4-35b.toml")
+    model_store.record(env.conn, m, model_store.ModelStatus.ACTIVE)
+    jstate.set_on(env.conn, m.name, True)
+    return questions.build(load_mapping(env.cfg.tagging.mapping), dstate.key(env.conn))
+
+
+def test_a_second_opinion_in_a_tag_round_never_shows_its_label(env, logbuf):
+    env.score_all()
+    env.answer_all(env.start())
+    store.forget(env.conn, env.cfg)
+    (q,) = [q for q in _judge(env) if q.tag == TAG]
+    with tx(env.conn):
+        for i in range(40):
+            # Pictures from 20 on: only the second opinion says so.
+            sc = {"beach": 0.9 if i < 20 else 0.4}
+            scores.put(env.conn, "main", env.ids[i], SEES, "1.0.0", sc)
+            sid = jstate.remember_set(env.conn, [q.label])
+            said = {q.label: jstate.SURE}
+            scores.put(env.conn, "main", env.ids[i], "qwen4-35b", "1.0.0-p1", said, asked=sid)
+    env.start()
+    store.end(env.conn, env.cfg, store.open_round(env.conn)["id"])
+    rid = env.start("tag", TAG)
+    env.answer_all(rid)
+    body = env.web.get("/api/check?instance=main").json()
+    (got,) = body["checked"]
+    by = {s["model"]: s for s in got["sources"]}
+    assert by["qwen4-35b"]["second_opinion"] and by["qwen4-35b"]["label"] is None
+    assert not by[SEES]["second_opinion"] and by[SEES]["label"] == "beach"
+    assert by["qwen4-35b"]["figure"]["of"] == len(env.items(rid))
+    # Together: only where a tagger says so too, as in the tag plan.
+    assert got["overall"]["of"] == by[SEES]["figure"]["of"] < by["qwen4-35b"]["figure"]["of"]
+    assert q.label not in json.dumps(body) + logbuf.getvalue()
+    for r in env.conn.execute("SELECT params, counters FROM jobs"):
+        assert q.label not in r["params"] + r["counters"]
+
+
+def test_a_second_opinion_never_clears_a_picture(env):
+    """Not even one that a mapping rule names, or that is the only model on."""
+    with env.cfg.tagging.mapping.open("a") as fh:
+        fh.write('[[labels]]\nmodel = "qwen4-35b"\nlabel = "x"\ntag = "Scene/X"\n')
+    _judge(env)
+    versions = model_versions(env.conn, load_mapping(env.cfg.tagging.mapping))
+    assert gate.safety_set(env.cfg, versions) == {SEES: "1.0.0"}
+    assert gate.safety_set(env.cfg, {"qwen4-35b": "1.0.0"}) is None
+    env.score_all()
+    with tx(env.conn):
+        env.conn.execute("DELETE FROM scores WHERE model = ?", (SEES,))
+        scores.put(env.conn, "main", env.ids[0], "qwen4-35b", "1.0.0-p1", {"q": 0.9}, asked="s")
+    need = gate.safety_set(env.cfg, versions)
+    assert not gate.clear(env.conn, "main", env.ids[0], need)
 
 
 def tag_layer_save(env, at: float) -> None:

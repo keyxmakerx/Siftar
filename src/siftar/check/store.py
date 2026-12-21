@@ -23,7 +23,7 @@ from ..db import tx, utcnow
 from ..jobs import JobKind, JobMode, JobState, create_job
 from ..rails import PauseReason
 from ..tagging import layer as tag_layer
-from ..tagging.plan import Resolver
+from ..tagging.plan import Resolver, judge_may_add
 from ..tagging.vocab import Mapping, load_mapping
 from . import gate, pictures
 from .sample import rate
@@ -513,6 +513,8 @@ def _tag_rounds(
         need = (
             layer.sources_needed(tag, tag.split("/", 1)[0], mapping) if mapping is not None else 1
         )
+        parts = [tag, *(old for old, into in layer.merges.items() if into == tag)]
+        alone = mapping is not None and any(judge_may_add(mapping, tag, p) for p in parts)
         per: dict[int, list[tuple[bool, float]]] = {i: [] for i in cut}
         whole: list[tuple[bool, float]] = []
         for it in rows:
@@ -521,7 +523,10 @@ def _tag_rounds(
             over = [i for i, v in got.items() if v >= cut[i]]
             for i in over:
                 per[i].append(pair)
-            if len({info["sources"][i]["model"] for i in over}) >= need:
+            by = {info["sources"][i]["model"] for i in over}
+            # Second opinions alone don't make the tag, unless the mapping lets them.
+            backed = alone or any(not info["sources"][i].get("judge") for i in over)
+            if backed and len(by) >= need:
                 whole.append(pair)
         out.append(
             {
@@ -532,7 +537,10 @@ def _tag_rounds(
                 "sources": [
                     {
                         "model": s["model"],
-                        "label": s["label"],
+                        # A second opinion's label is a keyed hash: it means
+                        # nothing to a person and never leaves the database.
+                        "label": None if s.get("judge") else s["label"],
+                        "second_opinion": bool(s.get("judge")),
                         "cutoff": round(cut[i], 2),
                         "pictures": s["above"],
                         "figure": _figure(per[i]),

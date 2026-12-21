@@ -41,7 +41,7 @@ DEFAULT_DIRS = {
 }
 MAX_RESTARTS = 3  # per lease
 GPU_LAYERS = "99"
-CONTEXT = "4096"
+CONTEXT = "8192"  # room for a long list of tags (see judge/) and a picture
 
 
 class Code(enum.StrEnum):
@@ -51,6 +51,7 @@ class Code(enum.StrEnum):
     NOT_A_CAPTIONER = "not_a_captioner"
     OUTSIDE_STORE = "outside_store"
     MODEL_NOT_VERIFIED = "model_not_verified"
+    NOT_ENOUGH_MEMORY = "not_enough_memory"
     NO_LLAMA_SERVER = "no_llama_server"
     START_FAILED = "start_failed"
     SELF_TEST_FAILED = "self_test_failed"
@@ -83,6 +84,29 @@ def resolve(store: ModelStore, lease: Lease) -> tuple[Manifest, Path, Path]:
     if not res.ok:
         raise Refused(Code.MODEL_NOT_VERIFIED)
     return m, model, projector
+
+
+CGROUP_MAX = Path("/sys/fs/cgroup/memory.max")
+MEMINFO = Path("/proc/meminfo")
+
+
+def memory_mb(cgroup: Path = CGROUP_MAX, meminfo: Path = MEMINFO) -> int | None:
+    """The memory a model could have here: the container's limit or what the
+    computer has free, whichever is less. None if neither can be read."""
+    found = []
+    try:
+        raw = cgroup.read_text().strip()
+        if raw.isdigit():  # "max" means no limit
+            found.append(int(raw) // 1024**2)
+    except OSError:
+        pass
+    try:
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                found.append(int(line.split()[1]) // 1024)
+    except (OSError, ValueError, IndexError):
+        pass
+    return min(found, default=None)
 
 
 def find_server(cfg: Config, backend: str) -> tuple[Path, str] | None:
@@ -118,6 +142,10 @@ def command(
         str(cfg.captions.threads),
         "-ngl",
         GPU_LAYERS if gpu else "0",
+        "--reasoning",
+        "off",  # answer straight away; a model that thinks aloud takes far longer
+        "--cache-ram",
+        "0",  # no store of old prompts: it can grow to 8 GB, past the memory limit
         "--no-webui",
         "--offline",
         "--log-disable",
@@ -145,6 +173,7 @@ class Supervisor:
         cfg: Config,
         *,
         popen: Callable[..., subprocess.Popen] = subprocess.Popen,
+        memory: Callable[[], int | None] = memory_mb,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
         client_factory: Callable[[Path], CaptionClient] | None = None,
@@ -153,6 +182,7 @@ class Supervisor:
         self.run_dir = cfg.captions.run_dir
         self.store = ModelStore(cfg.models.dir)
         self._popen = popen
+        self._memory = memory
         self._clock = clock
         self._sleep = sleep
         self._client_factory = client_factory or (
@@ -226,12 +256,23 @@ class Supervisor:
         self.stop()
         return False
 
+    def _room(self, lease: Lease) -> None:
+        """Refuse a model that doesn't fit, rather than be killed half way."""
+        try:
+            need = self.store.get_manifest(lease.model, lease.version).min_ram_mb
+        except (OSError, ValueError):
+            return  # resolve() says what is wrong
+        have = self._memory()
+        if need is not None and have is not None and have < need:
+            raise Refused(Code.NOT_ENOUGH_MEMORY)
+
     def start(self, lease: Lease) -> None:
         self.stop()
         self.lease = lease
         self.backend = ""
         self._status("starting")
         try:
+            self._room(lease)  # before reading tens of gigabytes to check them
             m, model, projector = resolve(self.store, lease)
             found = find_server(self.cfg, lease.backend)
             if found is None:

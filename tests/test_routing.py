@@ -323,6 +323,7 @@ def test_catalogue_manifests_are_pinned_and_safe():
     assert {e.name for e in entries} == {
         "nudenet-320n",
         "paddle-ocr-en",
+        "qwen4-35b",
         "smolvlm2-2b",
         "vit-photo-tagger",
         "wd-eva02-tagger",
@@ -400,6 +401,7 @@ def test_add_from_catalogue_goes_through_the_fetcher(tmp_path, monkeypatch):
         "hydra": "not_added",  # a converted model (tests/test_convert_service.py)
         "nudenet-320n": "not_added",
         "paddle-ocr-en": "not_added",
+        "qwen4-35b": "not_added",
         "smolvlm2-2b": "not_added",
         "vit-photo-tagger": "not_added",
         "wd-eva02-tagger": "not_added",
@@ -431,7 +433,7 @@ def test_cli_catalogue_list_and_add(cfg, tmp_path, capsys):
     )
     assert cli.main(["--config", str(conf), "models", "catalogue"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert [r["added"] for r in out["catalogue"]] == [False] * 8
+    assert [r["added"] for r in out["catalogue"]] == [False] * 9
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "vit-photo-tagger"]) == 0
     assert json.loads(capsys.readouterr().out)["added"] == "vit-photo-tagger@1.0.0"
     assert cli.main(["--config", str(conf), "models", "catalogue", "add", "nope"]) == 2
@@ -452,7 +454,7 @@ def http(cfg, conn, tmp_path):
 def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
     c, root = http
     body = c.get("/api/models", headers=AUTH).json()
-    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 9
+    assert [e["state"] for e in body["catalogue"]] == ["not_added"] * 10
     assert set(body["catalogue"][0]) == {
         "name",
         "version",
@@ -461,6 +463,7 @@ def test_models_page_shows_catalogue_styles_and_counts_only(http, conn):
         "license",
         "upstream",
         "bytes",
+        "ram_bytes",
         "styles",
         "needs_safety_model",
         "hears",

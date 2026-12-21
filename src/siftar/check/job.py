@@ -232,7 +232,14 @@ class _Round:
             ]
             info = {
                 "sources": [
-                    {"model": s.model, "label": s.label, "at": s.at, "above": s.above} for s in srcs
+                    {
+                        "model": s.model,
+                        "label": s.label,
+                        "at": s.at,
+                        "above": s.above,
+                        **({"judge": True} if s.model in self.planner.judges else {}),
+                    }
+                    for s in srcs
                 ]
             }
         if not drawn:
