@@ -60,6 +60,7 @@ CODES = frozenset(
         "type",
         "album_name",
         "rating_range",
+        "share_range",  # a video share outside 0 to 1
         "needs_action",
         "trash_alone",  # trash goes in a rule of its own
         "trash_off",  # a new or changed trash rule while allow_trash is off
@@ -74,7 +75,7 @@ CODES = frozenset(
         "duplicates_choice",  # stack them, or an album: one of the two
     }
 )
-FIELDS = frozenset({"title", "all", "any", "none", "type", "album", "rating", "then"})
+FIELDS = frozenset({"title", "all", "any", "none", "type", "share", "album", "rating", "then"})
 
 
 class EditRefused(Exception):  # noqa: N818 - reads better at the call site
@@ -136,6 +137,8 @@ def _problem(e: dict[str, Any], raw: dict[str, Any]) -> tuple[str, str | None]:
             return "tag_format", loc[1]
         if loc[1] == "type":
             return "type", "type"
+        if loc[1] == "share":
+            return "share_range", "share"
         return "not_a_rule", None
     if loc[0] == "then":
         if len(loc) == 1:

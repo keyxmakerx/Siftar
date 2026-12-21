@@ -12,7 +12,7 @@ import zlib
 from collections.abc import Mapping
 
 from ..db import utcnow
-from .plan import ModelScores
+from .plan import Frames, ModelScores
 
 
 def put(
@@ -24,21 +24,36 @@ def put(
     scores: Mapping[str, float],
     *,
     detector: bool = False,
+    frames: Frames | None = None,
 ) -> None:
     """Store one model's scores for one asset. Call inside a transaction.
 
     ``detector`` marks scores made from a detector's boxes, so the tag plan
-    holds them back without needing the model's manifest (fail closed)."""
+    holds them back without needing the model's manifest (fail closed).
+    ``frames`` (videos read frame by frame) keeps each label's frame scores,
+    for the share of the video a tag shows in."""
     doc: dict[str, object] = {"s": {k: round(float(v), 4) for k, v in scores.items()}}
     if detector:
         doc["k"] = "detect"
+    if frames is not None:
+        doc["n"] = int(frames.n)
+        doc["f"] = {k: list(v) for k, v in frames.by_label.items()}
     body = json.dumps(doc, sort_keys=True)
     conn.execute(
-        "INSERT INTO scores(instance, asset_id, model, model_version, output, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO scores(instance, asset_id, model, model_version, output, created_at,"
+        " frames) VALUES (?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(instance, asset_id, model, model_version) DO UPDATE SET"
-        " output = excluded.output, created_at = excluded.created_at",
-        (instance, asset_id, model, version, zlib.compress(body.encode()), utcnow()),
+        " output = excluded.output, created_at = excluded.created_at,"
+        " frames = excluded.frames",
+        (
+            instance,
+            asset_id,
+            model,
+            version,
+            zlib.compress(body.encode()),
+            utcnow(),
+            None if frames is None else int(frames.n),
+        ),
     )
 
 
@@ -66,9 +81,20 @@ def get(
                 scores={str(k): float(v) for k, v in body.get("s", {}).items()},
                 categories=dict((categories or {}).get(model, {})),
                 detector=body.get("k") == "detect",
+                frames=_frames(body),
             )
         )
     return out
+
+
+def _frames(body: dict) -> Frames | None:
+    n = body.get("n")
+    if not isinstance(n, int) or n <= 0:
+        return None
+    raw = body.get("f") or {}
+    return Frames(
+        n, {str(k): tuple(float(x) for x in v) for k, v in raw.items() if isinstance(v, list)}
+    )
 
 
 def page(

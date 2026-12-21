@@ -163,11 +163,26 @@ def fit(x: np.ndarray, y: np.ndarray, t: np.ndarray | None = None) -> Probe:
     return Probe(mean, scale, w, b)
 
 
+def kth_best(s: np.ndarray, k: int) -> float:
+    """The ``k``-th highest of a video's frame scores (k is capped by the frames)."""
+    vals = np.sort(np.asarray(s, dtype=np.float64))[::-1]
+    return float(vals[max(1, min(k, len(vals))) - 1])
+
+
 def held_out_scores(
-    x: np.ndarray, y: np.ndarray, seed: int = 0, t: np.ndarray | None = None
+    x: np.ndarray,
+    y: np.ndarray,
+    seed: int = 0,
+    t: np.ndarray | None = None,
+    frames: list[np.ndarray | None] | None = None,
+    min_agree: int = 1,
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Each item's score from a probe that did not see it (stratified folds),
-    and with words ``t`` also each item's words-alone score, fitted the same way."""
+    and with words ``t`` also each item's words-alone score, fitted the same way.
+
+    ``frames``: per item, a video's frame vectors (None: one vector). Those
+    items learn from ``x`` (their mean) but are scored as the live run scores
+    them: the ``min_agree``-th best frame."""
     y = np.asarray(y)
     rng = np.random.default_rng(seed)
     folds = np.zeros(len(y), dtype=int)
@@ -181,9 +196,16 @@ def held_out_scores(
         test = folds == f
         p = fit(x[~test], y[~test], t)
         out[test] = p.scores(x[test])
+        ab = calibrate(x[~test], y[~test], t) if t is not None else (0.0, 0.0)
         if words is not None and t is not None:
-            ab = calibrate(x[~test], y[~test], t)
             words[test] = words_scores(x[test], t, ab) if ab[0] > 0 else 0.0
+        for i in np.flatnonzero(test) if frames is not None else ():
+            f = frames[i]
+            if f is None or len(f) < 2:
+                continue
+            out[i] = kth_best(p.scores(f), min_agree)
+            if words is not None and t is not None:
+                words[i] = kth_best(words_scores(f, t, ab), min_agree) if ab[0] > 0 else 0.0
     return out, words
 
 
@@ -244,10 +266,13 @@ def learn(
     seed: int = 0,
     library_others: int = 0,
     t: np.ndarray | None = None,
+    frames: list[np.ndarray | None] | None = None,
+    min_agree: int = 1,
 ) -> Learned:
     """``library_others``: how many items in the library are not examples.
-    ``t``: the operator's words as a text embedding (optional)."""
-    held, words = held_out_scores(x, y, seed, t)
+    ``t``: the operator's words as a text embedding (optional). ``frames``
+    and ``min_agree``: see held_out_scores."""
+    held, words = held_out_scores(x, y, seed, t, frames, min_agree)
     steps = curve(held, y)
     others = int(len(y) - np.sum(np.asarray(y) > 0))
     thr, ok = default_threshold(steps, others, library_others)

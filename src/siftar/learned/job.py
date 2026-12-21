@@ -40,6 +40,7 @@ from ..rails import KillSwitch
 from ..routing.clip import MlClient
 from ..safelog import Event, Level, Ref, Report
 from ..tagging import scores
+from ..tagging.plan import FRAME_FLOOR, Frames
 from . import LABEL, model_name, probe
 from . import store as lstore
 from .embed import Embeddings, ml_for, tidy
@@ -153,7 +154,14 @@ def _check_one(
 
 
 class LearnedScorer:
-    """Scores items with learned tags' probes (one weights version each)."""
+    """Scores items with learned tags' probes (one weights version each).
+
+    A video read frame by frame (see Embeddings) is scored on every frame and
+    keeps the ``min_agree``-th best, like model labels, with its frame scores
+    for the share of the video. ``redo``: also score again videos whose score
+    came from the preview only, before frames were read (the learn job's
+    score step does; tagging new uploads doesn't, so it never re-plans old
+    items)."""
 
     def __init__(
         self,
@@ -161,11 +169,14 @@ class LearnedScorer:
         instance: str,
         emb: Embeddings,
         versions: list[tuple[int, int]],
+        *,
+        redo: bool = False,
     ) -> None:
         """``versions``: (learned id, weights version) pairs."""
         self.conn = conn
         self.instance = instance
         self.emb = emb
+        self.redo = redo and emb.reads_frames
         self.probes: list[tuple[str, str, probe.Probe]] = []
         for lid, w in versions:
             r = lstore.version_row(conn, lid, w)
@@ -182,11 +193,12 @@ class LearnedScorer:
         out = []
         for m, v, p in self.probes:
             row = self.conn.execute(
-                "SELECT 1 FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
-                " AND model_version = ?",
+                "SELECT s.frames, a.type FROM scores s JOIN assets a ON a.instance = s.instance"
+                " AND a.asset_id = s.asset_id WHERE s.instance = ? AND s.asset_id = ?"
+                " AND s.model = ? AND s.model_version = ?",
                 (self.instance, asset_id, m, v),
             ).fetchone()
-            if row is None:
+            if row is None or (self.redo and row["type"] == "video" and row["frames"] is None):
                 out.append((m, v, p))
         return out
 
@@ -194,13 +206,34 @@ class LearnedScorer:
         todo = self.missing(asset_id)
         if not todo:
             return
-        vec, fetched = self.emb.get(asset_id)
+        mat, fetched = self.emb.get_frames(asset_id, report)
         report.add("embeddings_fetched" if fetched else "embeddings_reused")
+        video = self._is_video(asset_id)
         with tx(self.conn):
             for m, v, p in todo:
-                s = float(p.scores(vec)[0])
-                scores.put(self.conn, self.instance, asset_id, m, v, {LABEL: s})
+                s, frames = frame_score(p, mat, self.emb.min_agree)
+                if frames is None and video:
+                    frames = Frames(0)  # the preview only: not redone
+                scores.put(self.conn, self.instance, asset_id, m, v, {LABEL: s}, frames=frames)
         report.add("items_scored")
+
+    def _is_video(self, asset_id: str) -> bool:
+        r = self.conn.execute(
+            "SELECT type FROM assets WHERE instance = ? AND asset_id = ?",
+            (self.instance, asset_id),
+        ).fetchone()
+        return r is not None and r["type"] == "video"
+
+
+def frame_score(p: probe.Probe, mat: np.ndarray, min_agree: int) -> tuple[float, Frames | None]:
+    """One item's score from its vectors: a single row is scored as it is;
+    frames give the ``min_agree``-th best frame score, and the frame scores."""
+    if mat.shape[0] == 1:
+        return float(p.scores(mat[0])[0]), None
+    each = sorted((float(x) for x in p.scores(mat)), reverse=True)
+    k = max(1, min(min_agree, len(each)))
+    kept = tuple(round(x, 3) for x in each if x >= FRAME_FLOOR)
+    return each[k - 1], Frames(len(each), {LABEL: kept} if kept else {})
 
 
 # -- the learn job ------------------------------------------------------------------
@@ -288,15 +321,17 @@ def _score_todo(
     types: tuple[str, ...],
     after: str,
     size: int,
+    redo_videos: bool = False,
 ) -> list[str]:
     marks = ",".join("?" * len(types))
     rows = conn.execute(
         "SELECT a.asset_id FROM assets a WHERE a.instance = ?"  # noqa: S608
         f" AND a.type IN ({marks}) AND a.asset_id > ? AND a.status != 'parked'"
         " AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.instance = a.instance"
-        "   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?)"
+        "   AND s.asset_id = a.asset_id AND s.model = ? AND s.model_version = ?"
+        "   AND (a.type != 'video' OR s.frames IS NOT NULL OR ? = 0))"
         " ORDER BY a.asset_id LIMIT ?",
-        (instance, *types, after, model, version, size),
+        (instance, *types, after, model, version, int(redo_videos), size),
     )
     return [r["asset_id"] for r in rows]
 
@@ -370,7 +405,15 @@ def _run(
 ) -> tuple[int, JobResult]:
     types = _types(cfg)
     tidy(conn, instance, cfg.routing.clip_model)
-    emb = Embeddings(conn, instance, cfg.routing.clip_model, client, ml)
+    emb = Embeddings(
+        conn,
+        instance,
+        cfg.routing.clip_model,
+        client,
+        ml,
+        cfg.video,
+        frame_timeout_s=cfg.timeouts.video_extract_s,
+    )
     kwargs = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
 
     def probe_up() -> None:
@@ -439,10 +482,22 @@ def _run(
             _fail_counts(conn, job_id, {**runner.report.counts(), "examples": n_pos})
             raise TooFewExamples()
         x = np.vstack([vecs[a] for a in ids])
+        # Videos read frame by frame are judged the way they will be scored.
+        mats = emb.many_frames(ids)
+        frames = [mats[a] if a in mats and mats[a].shape[0] > 1 else None for a in ids]
+        runner.report.add("videos_by_frames", sum(1 for f in frames if f is not None))
         phrase = lstore.row(conn, lid)["phrase"]
         text = _words(ml, phrase, x.shape[1]) if phrase else None
         lib_others = max(0, _library(conn, instance, types) - len(examples))
-        result = probe.learn(x, y, seed=lid, library_others=lib_others, t=text)
+        result = probe.learn(
+            x,
+            y,
+            seed=lid,
+            library_others=lib_others,
+            t=text,
+            frames=frames,
+            min_agree=emb.min_agree,
+        )
         v = lstore.next_version(conn, lid)
         # Raw held-out counts; the page scales the wrong picks to the library.
         curve = {
@@ -503,15 +558,24 @@ def _run(
         if weights is None:
             weights = train()
         if not scorer:
-            scorer.append(LearnedScorer(conn, instance, emb, [(lid, weights)]))
+            scorer.append(LearnedScorer(conn, instance, emb, [(lid, weights)], redo=True))
         after = cursor[2:] if cursor and cursor.startswith("s:") else ""
-        ids = _score_todo(conn, instance, model_name(lid), f"w{weights}", types, after, size)
+        ids = _score_todo(
+            conn,
+            instance,
+            model_name(lid),
+            f"w{weights}",
+            types,
+            after,
+            size,
+            redo_videos=scorer[0].redo,
+        )
         return ids, (f"s:{ids[-1]}" if len(ids) == size else None)
 
     def work(asset_id: str, batch: int) -> None:
         try:
             if phase["train"]:
-                _, fetched = emb.get(asset_id)
+                _, fetched = emb.get_frames(asset_id, runner.report)
                 runner.report.add("embeddings_fetched" if fetched else "embeddings_reused")
             else:
                 scorer[0].score(asset_id, runner.report)

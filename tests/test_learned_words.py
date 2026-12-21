@@ -334,7 +334,7 @@ def test_upgrade_from_14_keeps_learned_tags(tmp_path):
             c.execute(stmt)
         c.execute(f"PRAGMA user_version = {i}")
     c.commit()
-    assert migrate(c) == 1
+    assert migrate(c) == len(schema.MIGRATIONS) - 14
     cols = {r[1] for r in c.execute("PRAGMA table_info(learned_tags)")}
     assert "phrase" in cols
     cols = {r[1] for r in c.execute("PRAGMA table_info(learned_versions)")}
