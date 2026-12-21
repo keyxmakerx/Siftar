@@ -826,7 +826,15 @@ def _learned(conn: sqlite3.Connection, cfg: Config, instance: str, client: Immic
     if not active(conn, instance) or not embed.available(cfg, instance):
         return None
     ml = embed.ml_for(cfg, instance)
-    emb = embed.Embeddings(conn, instance, cfg.routing.clip_model, client, ml)
+    emb = embed.Embeddings(
+        conn,
+        instance,
+        cfg.routing.clip_model,
+        client,
+        ml,
+        cfg.video,
+        frame_timeout_s=cfg.timeouts.video_extract_s,
+    )
     return LearnedScorer.for_active(conn, instance, emb)
 
 

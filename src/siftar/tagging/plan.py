@@ -3,8 +3,9 @@
 Pure functions: no I/O, no logging. The input is what the models said about
 the asset; the output is the tag paths (under the parent tag) Siftar wants
 on it. Rules are applied in order: safety filter, mapping, family threshold,
-tag-path safety check, agreement (how many different models must back a
-tag), per-family limit (highest scores first), per-asset limit.
+tag-path safety check, share (on a video: in how much of it the label
+shows), agreement (how many different models must back a tag), per-family
+limit (highest scores first), per-asset limit.
 """
 
 from __future__ import annotations
@@ -15,6 +16,25 @@ from dataclasses import dataclass, field
 from . import safety
 from .vocab import Mapping, pretty
 
+# Frame scores below this are not kept: they can't pass any threshold.
+FRAME_FLOOR = 0.05
+
+
+@dataclass(frozen=True)
+class Frames:
+    """A video's frame scores: per label, the frame scores at or above
+    ``FRAME_FLOOR`` (highest first), and how many frames were read. Model
+    labels and numbers only: kept in the local database, never logged."""
+
+    n: int
+    by_label: dict[str, tuple[float, ...]] = field(default_factory=dict)
+
+    def share(self, label: str, threshold: float) -> float:
+        """The fraction of frames where ``label`` scores at least ``threshold``."""
+        if self.n <= 0:
+            return 0.0
+        return sum(1 for v in self.by_label.get(label, ()) if v >= threshold) / self.n
+
 
 @dataclass(frozen=True)
 class ModelScores:
@@ -24,6 +44,7 @@ class ModelScores:
     scores: dict[str, float]
     categories: dict[str, str] = field(default_factory=dict)
     detector: bool = False  # made from a detector's boxes (held like learned tags)
+    frames: Frames | None = None  # a video read frame by frame (None: a picture)
 
 
 @dataclass(frozen=True)
@@ -35,6 +56,9 @@ class Plan:
     learned_held: int = 0  # learned tags held back: the safety models haven't scored it
     detector_held: int = 0  # detector outputs held back for the same reason
     short_of_agreement: int = 0  # tags fewer models backed than the mapping asks for
+    short_of_share: int = 0  # on a video: labels shown in too little of it
+    # On a video: each planned tag's share of frames (see Frames.share).
+    shares: dict[str, float] = field(default_factory=dict)
 
 
 def plan_tags(
@@ -49,7 +73,9 @@ def plan_tags(
     by_label = {(r.model, r.label): r for r in mapping.labels}
     by_cat = {(c.model, c.category): c for c in mapping.categories}
     backing: dict[str, tuple[str, dict[str, float]]] = {}
+    shares: dict[str, dict[str, float]] = {}
     blocked: set[str] = set()
+    short_share = 0
     for o in outputs:
         for label, score in o.scores.items():
             rule = by_label.get((o.model, label))
@@ -71,6 +97,13 @@ def plan_tags(
             if safety.indicates_minor(path):
                 blocked.add(path)
                 continue
+            if o.frames is not None:
+                share = o.frames.share(label, thr)
+                if share < mapping.share_needed(path, fam):
+                    short_share += 1
+                    continue
+                per_share = shares.setdefault(path, {})
+                per_share[o.model] = max(per_share.get(o.model, 0.0), share)
             per_model = backing.setdefault(path, (fam, {}))[1]
             per_model[o.model] = max(per_model.get(o.model, 0.0), score)
 
@@ -99,7 +132,22 @@ def plan_tags(
     kept.sort(key=lambda x: (-x[0], x[1]))
     dropped += max(0, len(kept) - max_per_asset)
     tags = frozenset(f"{parent}/{p}" for _, p in kept[:max_per_asset])
-    return Plan(tags, dropped_by_limit=dropped, blocked=len(blocked), short_of_agreement=short)
+    # A tag's share is that of the n-th best model backing it, like its score.
+    tag_shares = {
+        f"{parent}/{p}": sorted(shares[p].values(), reverse=True)[
+            min(len(shares[p]), mapping.sources_needed(p, cand[p][0])) - 1
+        ]
+        for _, p in kept[:max_per_asset]
+        if shares.get(p)
+    }
+    return Plan(
+        tags,
+        dropped_by_limit=dropped,
+        blocked=len(blocked),
+        short_of_agreement=short,
+        short_of_share=short_share,
+        shares=tag_shares,
+    )
 
 
 def family_of(path: str, parent: str) -> str:

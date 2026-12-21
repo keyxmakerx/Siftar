@@ -19,6 +19,12 @@ Agreement: by default one model is enough for a tag. A family's
 ``min_sources`` (or a per-tag entry in the ``[min_sources]`` table, which
 wins) asks for that many *different models* to each pass the threshold for
 the same tag path before it is planned. Learned tags count as their own model.
+
+Share (videos only): a family's ``min_share`` (or a per-tag entry in the
+``[min_share]`` table, which wins) asks that a model's label pass its
+threshold in at least that fraction of a video's frames before it backs the
+tag there: 0.5 means "in at least half of the video". Pictures ignore it.
+The default, 0, changes nothing.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ Family = Annotated[str, StringConstraints(pattern=rf"^{_SEG}$")]
 ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 MAX_SOURCES = 16
 Sources = Annotated[int, Field(ge=1, le=MAX_SOURCES)]
+Share = Annotated[float, Field(ge=0, le=1)]
 
 
 class _Strict(BaseModel):
@@ -47,6 +54,7 @@ class FamilyConfig(_Strict):
     threshold: float = Field(0.35, gt=0, le=1)
     max: int = Field(10, ge=1, le=100)
     min_sources: int = Field(1, ge=1, le=MAX_SOURCES)
+    min_share: float = Field(0.0, ge=0, le=1)  # videos: fraction of frames
 
 
 class LabelRule(_Strict):
@@ -69,6 +77,8 @@ class Mapping(_Strict):
     categories: list[CategoryRule] = Field(default_factory=list)
     # Per-tag agreement: tag path -> how many different models must agree.
     min_sources: dict[TagPath, Sources] = Field(default_factory=dict)
+    # Per-tag share (videos): tag path -> fraction of frames the label must show in.
+    min_share: dict[TagPath, Share] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _families_known(self) -> Mapping:
@@ -84,6 +94,10 @@ class Mapping(_Strict):
     def sources_needed(self, path: str, family: str) -> int:
         """How many different models must agree on ``path`` (1 = any one)."""
         return self.min_sources.get(path, self.family(family).min_sources)
+
+    def share_needed(self, path: str, family: str) -> float:
+        """On a video, the fraction of frames a label must show in (0 = any)."""
+        return self.min_share.get(path, self.family(family).min_share)
 
     def unreachable_agreement(self) -> int:
         """Agreement settings no mapping can meet: more models asked for than map

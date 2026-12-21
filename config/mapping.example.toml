@@ -31,6 +31,11 @@ enabled = false            # switched off until you want it
 [min_sources]
 "Scene/Beach" = 2          # three models below map to it; two must agree
 
+# Optional, videos only: the share of a video's frames a label must show in
+# (0 to 1, default 0). Per family: `min_share = 0.25` under [families.X].
+[min_share]
+"Scene/Beach" = 0.5        # in at least half of the video
+
 # One model label -> one tag. "model" is the name in the model's manifest.
 [[labels]]
 model = "example-tagger"

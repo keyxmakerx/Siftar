@@ -472,4 +472,24 @@ MIGRATIONS: list[str] = [
     ALTER TABLE learned_tags ADD COLUMN phrase TEXT;
     ALTER TABLE learned_versions ADD COLUMN seeded TEXT
     """,
+    # 16: video upgrades. "frames" on a score: how many frames of a video it
+    # was read from (NULL: a picture, or a video score from before, which the
+    # next score job redoes). "frames" on an embedding: how many frame vectors
+    # "vec" holds (NULL: from before; 1: a picture; 0: a video that could only
+    # use Immich's preview frame). tag_shares: per video and Siftar tag (path
+    # relative to the parent tag), the share of frames that showed it, kept
+    # by live tag runs for rules with a share condition. Numbers only.
+    """
+    ALTER TABLE scores ADD COLUMN frames INTEGER;
+    ALTER TABLE embeddings ADD COLUMN frames INTEGER;
+    CREATE TABLE tag_shares (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        tag         TEXT NOT NULL,              -- Siftar tag, relative to the parent tag
+        share       REAL NOT NULL,
+        job_id      INTEGER REFERENCES jobs(id),
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id, tag)
+    )
+    """,
 ]

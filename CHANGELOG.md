@@ -44,8 +44,21 @@ notes on the GitHub releases page.
   are still needed. Words that suggest a minor are refused. See
   [docs/tagging.md](docs/tagging.md#describe-it-in-words).
 
+- **Better video tagging.** Longer videos get more frames (2 a minute,
+  6 to 24), taken from inside each shot after a quick scene-cut pass, so a
+  short scene isn't missed. A new **share**, how much of a video a tag shows
+  in, can be asked for in the mapping (`min_share`) and in rules
+  (`share = 0.5`, "in at least half of the video", also on the Rules page).
+  Learned tags read the same frames instead of only the preview, and their
+  held-out counts score videos the way tag runs do. Child-safety labels
+  still count on any single frame. Videos scored before are scored again
+  once by the next score job (nothing is written to Immich until you run a
+  tag run). See [docs/models.md](docs/models.md#videos).
+
 ### Changed
 
+- The database moves to version 16 (frame counts on scores and embeddings,
+  and each video tag's share).
 - The database moves to version 15 (two new columns for learned tags).
 
 ## [0.1.0-beta.3] - 2026-12-20

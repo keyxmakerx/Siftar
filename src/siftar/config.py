@@ -254,11 +254,30 @@ class RulesConfig(_Strict):
 
 class VideoConfig(_Strict):
     enabled: bool = True
-    frames: int = Field(6, ge=1, le=64)  # evenly spaced through the video
+    frames: int = Field(6, ge=1, le=64)  # the fewest frames a video gets
+    frames_per_minute: float = Field(2.0, ge=0, le=60)  # longer videos get more
+    max_frames: int = Field(24, ge=1, le=64)  # and never more than this
     min_agree: int = Field(2, ge=1, le=64)  # frames that must show a label
+    # Take frames from the middle of shots (one pass over small copies of the
+    # frames finds the cuts; longer videos than scene_all_frames_up_to_s use
+    # key frames only, which is quicker but can miss a cut). Off, or if the
+    # pass fails or times out, frames are evenly spaced.
+    scene_cuts: bool = True
+    scene_threshold: float = Field(0.3, gt=0, lt=1)
+    scene_timeout_s: float = Field(120, gt=0, le=3600)
+    scene_all_frames_up_to_s: float = Field(900, ge=0)
+    # Learned tags use the CLIP embeddings of the same frames (not only
+    # Immich's preview frame).
+    learned_frames: bool = True
     max_bytes: int = Field(400 * 1024 * 1024, ge=1024)  # bigger videos are skipped
     max_duration_s: float = Field(4 * 3600, gt=0)
     tmp_dir: Path | None = None  # where a video is held while frames are read (tmpfs is best)
+
+    @model_validator(mode="after")
+    def _frames_order(self) -> VideoConfig:
+        if self.max_frames < self.frames:
+            raise ValueError("max_frames must be at least frames")
+        return self
 
 
 class TaggingConfig(_Strict):

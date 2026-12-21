@@ -48,6 +48,7 @@ from ..rails import (
 )
 from ..safelog import Report
 from . import registry, safety, scores
+from . import shares as tag_shares
 from .plan import Plan, family_of, plan_tags
 from .safety import held, indicates_minor
 from .vocab import LabelRule, Mapping, load_mapping
@@ -226,6 +227,7 @@ class _Planner:
                 labels=[*mapping.labels, *rules],
                 categories=list(mapping.categories),
                 min_sources=dict(mapping.min_sources),
+                min_share=dict(mapping.min_share),
             )
             self.all_versions.update({a.model: a.weights_version for a in self.learned})
         # Detectors: their tags are held like learned tags (fail closed).
@@ -449,8 +451,11 @@ def run_tag_job(
         runner.report.add("learned_held_for_safety", p.learned_held)
         runner.report.add("detector_held_for_safety", p.detector_held)
         runner.report.add("tags_short_of_agreement", p.short_of_agreement)
+        runner.report.add("tags_short_of_share", p.short_of_share)
         stop.observe(t for t in p.tags if family_of(t, parent) not in exempt)
         writer.apply(asset_id, p.tags, batch)
+        if live:
+            tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
 
     return job_id, runner.run(fetch, work)
 

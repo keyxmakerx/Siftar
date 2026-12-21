@@ -285,8 +285,11 @@ def test_sound_job_hears_videos_only(senv, conn, clock, logbuf):
     assert _got(conn, vids[1]) == {}
     assert _got(conn, vids[2]) == {}  # done, with nothing heard: not tried again
     assert all(_got(conn, p) is None for p in pics)
+    # Sound has no frames: never stored with frame scores, and never redone for them.
+    assert scores.get(conn, "main", vids[0], {NAME: "1.0.0"})[0].frames is None
     _, again = run_score_job(conn, c2, "main", client, NAME, sleep=clock.sleep, clock=clock)
     assert again.report.counts().get("assets_scored", 0) == 0
+    assert "videos_rescored_for_frames" not in again.report.counts()
     assert immich.writes == 0
     conn.execute("PRAGMA wal_checkpoint(FULL)")
     for blob in (logbuf.getvalue(), res.report.to_json()):

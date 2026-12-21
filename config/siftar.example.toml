@@ -92,8 +92,15 @@ timeout_s = 30
 
 [video]
 enabled = true
-frames = 6                              # frames read, evenly spaced through each video
+frames = 6                              # the fewest frames read from a video
+frames_per_minute = 2                   # longer videos get more frames...
+max_frames = 24                         # ...up to this many
 min_agree = 2                           # a label must show on this many frames
+scene_cuts = true                       # take frames from inside each shot
+scene_threshold = 0.3                   # how big a change counts as a cut
+scene_timeout_s = 120                   # past this, frames are evenly spaced
+scene_all_frames_up_to_s = 900          # longer videos: key frames only
+learned_frames = true                   # learned tags use the same frames
 max_bytes = 419430400                   # 400 MB; bigger videos are skipped and counted
 max_duration_s = 14400
 # tmp_dir = "/tmp"                      # where a video waits while frames are read

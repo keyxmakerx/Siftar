@@ -53,8 +53,18 @@ from ..jobs import (
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import registry
+from ..tagging import shares as tag_shares
 from . import albums as album_steps
-from .model import FIELDS, Rules, desired, has_trash, load_rules, stack_rules, wants_trash
+from .model import (
+    FIELDS,
+    Rules,
+    desired,
+    has_share,
+    has_trash,
+    load_rules,
+    stack_rules,
+    wants_trash,
+)
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
@@ -238,6 +248,14 @@ def run_rules_job(
                 out.add(p[len(parent) + 1 :])
         return out
 
+    sharing = has_share(rules)
+
+    def shares_of(asset_id: str, asset_type: str) -> dict[str, float] | None:
+        """A video's tag shares, read only when a rule asks for a share."""
+        if not sharing or asset_type != "video":
+            return None
+        return tag_shares.of(conn, instance, asset_id)
+
     def trashed_before(asset_id: str) -> bool:
         """Siftar trashed it already (and no undo put it back): never again."""
         row = conn.execute(
@@ -250,7 +268,9 @@ def run_rules_job(
     def to_trash(asset_id: str, asset_type: str) -> bool:
         return (
             trashing
-            and wants_trash(rules, siftar_tags(asset_id), asset_type)
+            and wants_trash(
+                rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+            )
             and not trashed_before(asset_id)
         )
 
@@ -283,7 +303,7 @@ def run_rules_job(
                 continue
             tags = siftar_tags(aid)
             for i in stacking:
-                if rules.rules[i].when.matches(tags, r["type"]):
+                if rules.rules[i].when.matches(tags, r["type"], shares_of(aid, r["type"])):
                     t = _taken(r["taken_at"]) if r["taken_at"] else None
                     if t is None:
                         rep.add("stack_no_date")
@@ -302,7 +322,9 @@ def run_rules_job(
         return out
 
     def plan(asset_id: str, asset_type: str):  # noqa: ANN202
-        titles, fields, conflicts = desired(rules, siftar_tags(asset_id), asset_type)
+        titles, fields, conflicts = desired(
+            rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+        )
         titles = {rules.resolve(t) for t in titles}
         if dup_album is not None and asset_id in in_dups:
             titles.add(dup_album)
@@ -496,6 +518,10 @@ def run_rules_job(
         rep.add("items_stacked", len(order))
 
     def work(asset_id: str, batch: int) -> None:
+        kind = kinds.get(asset_id, "image")
+        if sharing and kind == "video" and siftar_tags(asset_id) and not shares_of(asset_id, kind):
+            # Tagged before shares were kept: share rules skip it until a tag run.
+            rep.add("videos_share_unknown")
         if asset_id in groups:
             make_stack(groups[asset_id], batch)
         if to_trash(asset_id, kinds.get(asset_id, "image")):

@@ -10,7 +10,15 @@ then = { album = "Beach", favorite = true }
 title = "Screenshots out of the timeline"
 when = { any = ["Style/Screenshot"] }
 then = { archive = true }
+
+[[rules]]
+title = "Mostly beach videos"
+when = { any = ["Scene/Beach"], type = "video", share = 0.5 }
+then = { album = "Beach videos" }
 ```
+
+``share`` (videos only) asks that the tags show in at least that share of
+the video's frames: 0.5 is "in at least half of the video".
 
 Tag paths are relative to the parent tag. Rules are applied in order; when
 two rules set the same field, the first one wins. ``enabled = false`` keeps a
@@ -21,6 +29,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -47,6 +56,10 @@ class When(_Strict):
     any: list[TagPath] = Field(default_factory=list)
     none: list[TagPath] = Field(default_factory=list)
     type: Literal["image", "video"] | None = None
+    # Videos only: the rule's tags must show in at least this share of the
+    # video's frames (0.5 = "in at least half of the video"). Each "all" tag
+    # must, and at least one "any" tag. Pictures ignore it.
+    share: float | None = Field(None, gt=0, le=1)
 
     @model_validator(mode="after")
     def _not_empty(self) -> When:
@@ -54,12 +67,29 @@ class When(_Strict):
             raise ValueError("a rule needs 'all' or 'any' tags")
         return self
 
-    def matches(self, tags: set[str], asset_type: str) -> bool:
+    def matches(
+        self, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
+    ) -> bool:
+        """``shares``: this video's tag shares (see tagging/shares). A video
+        with no share for a tag (tagged before shares were kept) doesn't meet
+        a share condition."""
         if self.type is not None and asset_type != self.type:
             return False
-        if any(t not in tags for t in self.all):
+        if self.share is not None and asset_type == "video":
+            sh = shares or {}
+            need = self.share - 1e-9
+
+            def ok(t: str) -> bool:
+                return t in tags and sh.get(t, 0.0) >= need
+
+        else:
+
+            def ok(t: str) -> bool:
+                return t in tags
+
+        if any(not ok(t) for t in self.all):
             return False
-        if self.any and not any(t in tags for t in self.any):
+        if self.any and not any(ok(t) for t in self.any):
             return False
         return not any(t in tags for t in self.none)
 
@@ -263,19 +293,27 @@ def stack_rules(rules: Rules) -> list[int]:
     return [i for i, r in enumerate(rules.rules) if r.enabled and r.then.stack]
 
 
-def wants_trash(rules: Rules, tags: set[str], asset_type: str) -> bool:
-    return any(r.enabled and r.then.trash and r.when.matches(tags, asset_type) for r in rules.rules)
+def has_share(rules: Rules) -> bool:
+    return any(r.enabled and r.when.share is not None for r in rules.rules)
+
+
+def wants_trash(
+    rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
+) -> bool:
+    return any(
+        r.enabled and r.then.trash and r.when.matches(tags, asset_type, shares) for r in rules.rules
+    )
 
 
 def desired(
-    rules: Rules, tags: set[str], asset_type: str
+    rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
 ) -> tuple[set[str], dict[str, object], int]:
     """What the rules want for one asset: (album titles, field -> value, conflicts)."""
     albums: set[str] = set()
     fields: dict[str, object] = {}
     conflicts = 0
     for r in rules.rules:
-        if not r.enabled or not r.when.matches(tags, asset_type):
+        if not r.enabled or not r.when.matches(tags, asset_type, shares):
             continue
         if r.then.album is not None:
             albums.add(r.then.album)
