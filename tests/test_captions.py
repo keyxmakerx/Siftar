@@ -331,6 +331,7 @@ def test_supervisor_starts_tests_and_stops(sup_cfg, logbuf):
         assert args[args.index("--host") + 1] == str(run / L.SOCK)
         assert args[args.index("-m") + 1].startswith(str(c.models.dir))
         assert args[args.index("-np") + 1] == "1" and "--offline" in args
+        assert args[args.index("--cache-ram") + 1] == "0"
         with CaptionClient(run) as cl:
             assert cl.healthy()
         L.drop_lease(run)

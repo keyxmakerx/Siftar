@@ -144,6 +144,8 @@ def command(
         GPU_LAYERS if gpu else "0",
         "--reasoning",
         "off",  # answer straight away; a model that thinks aloud takes far longer
+        "--cache-ram",
+        "0",  # no store of old prompts: it can grow to 8 GB, past the memory limit
         "--no-webui",
         "--offline",
         "--log-disable",
