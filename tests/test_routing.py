@@ -21,7 +21,7 @@ from test_servers import _add, keyring_dir, ring, web  # noqa: F401 - fixtures
 from siftar import cli
 from siftar.api.app import create_app
 from siftar.config import Config
-from siftar.db import kv_get, tx, utcnow
+from siftar.db import kv_get, kv_set, tx, utcnow
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobState
@@ -588,3 +588,76 @@ def test_new_uploads_are_sorted_then_scored_by_their_styles_models(
         assert counts(conn, e.cfg)["photo"] == 2
     finally:
         e.client.close()
+
+
+def test_page_sees_the_download_start_and_why_it_failed(cfg, conn, tmp_path, monkeypatch):
+    """The page reads the fetcher's copy in requests/, so a stale "failed" from an
+    earlier try doesn't hide a running download, and a failure says why."""
+    from siftar.failures import ErrorCode
+    from siftar.models.fetcher import FetchError, Refusal, Refused
+    from siftar.models.switch import CATALOGUE_KV
+
+    store = ModelStore(tmp_path / "models")
+    store.ensure()
+    monkeypatch.setattr(catalogue.shutil, "disk_usage", lambda p: type("U", (), {"free": 10**13}))
+    # The worker last saw an earlier try fail.
+    old = {
+        "wd-vit-tagger": {"version": "3.0.0", "state": "failed", "at": "2000-01-01T00:00:00+00:00"}
+    }
+    with tx(conn):
+        kv_set(conn, CATALOGUE_KV, json.dumps(old))
+    # The web service sees only requests/: hide the fetcher's own file from it.
+    (store.root / "requests").mkdir(exist_ok=True)
+    web_root = tmp_path / "web-view"
+    (web_root / "requests").mkdir(parents=True)
+
+    def page() -> dict:
+        for p in (store.root / "requests").iterdir():
+            (web_root / "requests" / p.name).write_bytes(p.read_bytes())
+        for p in list((web_root / "requests").iterdir()):
+            if not (store.root / "requests" / p.name).exists():
+                p.unlink()
+        return {e["name"]: e for e in catalogue.overview(conn, web_root)}["wd-vit-tagger"]
+
+    assert page()["state"] == "failed"
+    catalogue.request_add(store.root, "wd-vit-tagger")
+    assert page()["state"] == "waiting"
+    added = catalogue.take_requests(store)
+    assert page()["state"] == "downloading"  # not the stale "failed"
+
+    class Raises(StubFetcher):
+        def __init__(self, store, exc):  # noqa: ANN001
+            super().__init__(store)
+            self.exc = exc
+
+        def fetch(self, m):  # noqa: ANN001, ANN201
+            raise self.exc
+
+    for exc, state, why in [
+        (FetchError(ErrorCode.CONNECT), "failed", "connect"),
+        (OSError(), "failed", "io"),
+        (Refused(Refusal.HASH), "refused", "hash"),
+    ]:
+        catalogue.fetch_requested(Raises(store, exc), added)
+        e = page()
+        assert (e["state"], e["why"]) == (state, why)
+
+    class Report:
+        ok = False
+        refused = {"model.onnx": Refusal.TOO_LARGE}
+
+    class Refuses(StubFetcher):
+        def fetch(self, m):  # noqa: ANN001, ANN201
+            return Report()
+
+    catalogue.fetch_requested(Refuses(store), added)
+    assert page()["why"] == "too_large"
+    # Codes only: anything else in the file is dropped.
+    mirror = store.root / "requests" / catalogue.MIRROR_FILE
+    raw = json.loads(mirror.read_text())
+    raw["wd-vit-tagger"]["why"] = "some free text"
+    mirror.write_text(json.dumps(raw))
+    assert "why" not in page()
+    assert not catalogue.requested(store.root)  # the mirror is never a request
+    catalogue.fetch_requested(StubFetcher(store), added)
+    assert page()["state"] == "downloaded" and "why" not in page()
