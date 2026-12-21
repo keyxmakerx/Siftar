@@ -24,7 +24,7 @@ from ..failures import AssetFault, ErrorCode, SiftarError
 from ..health import BreakerConfig, CircuitBreaker
 from ..immich.client import ImmichClient
 from ..instances import ensure_row, verify
-from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
+from ..jobs import ALL, JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job
 from ..rails import KillSwitch
 from ..safelog import Report
 from .clip import MlClient
@@ -194,7 +194,10 @@ def run_route_job(
         def work(asset_id: str, batch: int) -> None:
             sorter.sort(asset_id, runner.report)
 
-        return job_id, runner.run(fetch, work)
+        def remaining(cursor: str | None) -> int:
+            return len(_todo(conn, instance, sorter.fp, cursor or "", ALL, cfg.video.enabled))
+
+        return job_id, runner.run(fetch, work, remaining=remaining)
     finally:
         if own:
             ml.close()

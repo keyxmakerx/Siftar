@@ -492,4 +492,14 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id, tag)
     )
     """,
+    # 17: progress for the page. "progress" is a running job's JSON of
+    # numbers and times only: items looked at so far ("done"), how many in
+    # all when known ("total"), when this run started ("since", "since_done")
+    # and when it last moved ("at"), plus "waiting": "service" while Immich
+    # can't be reached. "from_job" on a live job is the dry run it was
+    # written from, so the page can link the two.
+    """
+    ALTER TABLE jobs ADD COLUMN progress TEXT;
+    ALTER TABLE jobs ADD COLUMN from_job INTEGER REFERENCES jobs(id)
+    """,
 ]
