@@ -153,6 +153,35 @@ model = "wd-vit-tagger"
 label = "flower"
 tag = "Object/Flower"
 
+# wd-eva02-tagger: the same labels as wd-vit-tagger (larger model). Map both to
+# the same tags if you run both; either one scoring over the threshold adds it.
+[[labels]]
+model = "wd-eva02-tagger"
+label = "outdoors"
+tag = "Scene/Outdoors"
+
+[[labels]]
+model = "wd-eva02-tagger"
+label = "cat"
+tag = "Animal/Cat"
+
+# hydra: the converted Hydra tagger (docs/models.md, "Converted models"). Its
+# labels come from the model file; add your own lines in your local mapping.
+[[labels]]
+model = "hydra"
+label = "canine"
+tag = "Animal/Canine"
+
+[[labels]]
+model = "hydra"
+label = "feline"
+tag = "Animal/Cat"
+
+[[labels]]
+model = "hydra"
+label = "beach"
+tag = "Scene/Beach"
+
 # -- Detectors ---------------------------------------------------------------------
 # A detector's labels are its class names, plus "<class>:count>=2" (two or more
 # boxes) and "<class>:large" (a big box). Its model file lists the classes.

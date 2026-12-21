@@ -21,6 +21,13 @@ license = "Apache-2.0"
 upstream = "SmilingWolf/wd-vit-tagger-v3"
 
 [[models]]
+name = "wd-eva02-tagger"
+title = "Drawing tagger, large"
+summary = "A larger, slower and more accurate drawing tagger (WD EVA02 Large v3, same labels as the drawing tagger)."
+license = "Apache-2.0"
+upstream = "SmilingWolf/wd-eva02-large-tagger-v3"
+
+[[models]]
 name = "paddle-ocr-en"
 title = "Text reader"
 summary = "Reads printed text in pictures (signs, screenshots, posters) into a Siftar block of the description."

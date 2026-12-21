@@ -15,6 +15,7 @@ name: release
 #   1.2.3   1.2   latest           (CPU)
 #   1.2.3-vulkan  vulkan           (Vulkan)
 #   1.2.3-rocm    rocm             (ROCm, large, experimental)
+#   1.2.3-converter  converter     (one-time safetensors -> ONNX converter, torch CPU)
 # Before 1.0.0 every release, betas included, also moves latest, vulkan and
 # rocm, because there is no stable release to protect yet. From 1.0.0 on, a
 # pre-release (a version with a "-", such as 1.2.3-beta.1) gets only its own
@@ -112,7 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     # The ROCm image is experimental: a failed ROCm build doesn't hold up the
     # CPU and Vulkan images or the release.
-    continue-on-error: ${{ matrix.flavor == 'rocm' }}
+    # The converter is a one-time tool, so it doesn't hold up a release either.
+    continue-on-error: ${{ matrix.flavor == 'rocm' || matrix.flavor == 'converter' }}
     permissions:
       contents: read
       packages: write
@@ -132,9 +134,13 @@ jobs:
             dockerfile: docker/rocm.Dockerfile
             suffix: "-rocm"
             smoke: accel probe
+          - flavor: converter
+            dockerfile: docker/converter.Dockerfile
+            suffix: "-converter"
+            smoke: convert --help
     steps:
       - name: Free disk space
-        if: matrix.flavor == 'rocm'
+        if: matrix.flavor == 'rocm' || matrix.flavor == 'converter'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - uses: actions/checkout@v4
