@@ -65,6 +65,29 @@ def test_entries_follow_the_plan_and_leave_out_unsafe_names():
     }
 
 
+def test_a_second_opinion_shows_in_words_where_it_may_add_a_tag_alone():
+    m = Mapping.model_validate(
+        {
+            "labels": [{"model": "one", "label": "dog", "tag": "Animal/Dog"}],
+            "judge_alone": {"Animal/Dog": False, "Scene/Lake": True},
+        }
+    )
+    assert tagmap.entries(m, {}, [], ["asker"]) == {
+        ("one", "dog"): ("Animal/Dog", 0.35),
+        ("asker", "second opinion: Scene/Lake"): ("Scene/Lake", 0.5),
+    }
+    assert len(tagmap.entries(m, {}, [])) == 1
+
+
+def test_items_gone_from_the_library_dont_count(tenv):
+    with tx(tenv.conn):
+        tenv.conn.execute(
+            "UPDATE assets SET seen_at = '2000-01-01' WHERE asset_id = ?", (tenv.ids[0],)
+        )
+    tagmap.run_count_job(tenv.conn, tenv.cfg, "main")
+    assert _items(tenv.conn, tenv.cfg)["Animal/Dog"] == 2
+
+
 def test_index_is_rebuilt_only_when_something_changed(tenv):
     assert tagmap.refresh_index(tenv.conn, tenv.cfg)
     assert not tagmap.refresh_index(tenv.conn, tenv.cfg)

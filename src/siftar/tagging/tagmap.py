@@ -29,6 +29,7 @@ import json
 import sqlite3
 from array import array
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from collections.abc import Mapping as MappingT
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ from ..db import kv_get, kv_set, tx, utcnow
 from ..failures import ErrorCode, SiftarError
 from ..health import CircuitBreaker
 from ..instances import ensure_row
+from ..inventory import seen_since
 from ..jobs import JobKind, JobMode, JobResult, JobRunner, JobState, create_job
 from ..rails import KillSwitch
 from ..safelog import Event, Level
@@ -73,8 +75,13 @@ def entries(
     mapping: Mapping,
     categories: MappingT[str, MappingT[str, str]],
     learned: list[tuple[str, str, float]],
+    judges: Iterable[str] = (),
 ) -> dict[tuple[str, str], tuple[str, float]]:
-    """(model, label) -> (tag, threshold), decided the way plan_tags does."""
+    """(model, label) -> (tag, threshold), decided the way plan_tags does.
+
+    ``judges``: second-opinion models that are on. They are listed only for
+    tags they may add alone, in words: their own labels are hashes."""
+    from ..judge.state import THRESHOLD
     from ..learned import LABEL
 
     out: dict[tuple[str, str], tuple[str, float]] = {}
@@ -103,20 +110,28 @@ def entries(
     for model, tag, threshold in learned:
         if mapping.family(tag.split("/", 1)[0]).enabled:
             put(model, LABEL, tag, threshold)
+    for tag, alone in mapping.judge_alone.items():
+        if alone and mapping.family(tag.split("/", 1)[0]).enabled:
+            for judge in judges:
+                put(judge, f"second opinion: {tag}", tag, THRESHOLD)
     return out
 
 
 def _index_version(
-    path: Path, versions: MappingT[str, str], learned: list[tuple[str, str, float]]
+    path: Path,
+    versions: MappingT[str, str],
+    learned: list[tuple[str, str, float]],
+    judges: list[str],
 ) -> str:
     from .job import mapping_version
 
-    body = [__version__, mapping_version(path), sorted(versions.items()), learned]
+    body = [__version__, mapping_version(path), sorted(versions.items()), learned, judges]
     return "tmi-" + hashlib.sha256(json.dumps(body).encode()).hexdigest()[:16]
 
 
 def refresh_index(conn: sqlite3.Connection, cfg: Config) -> bool:
     """Rebuild the index if what it was made from changed. True if it was rebuilt."""
+    from ..judge import state as judge_state
     from .job import model_categories, model_versions
 
     path = cfg.tagging.mapping
@@ -133,11 +148,12 @@ def refresh_index(conn: sqlite3.Connection, cfg: Config) -> bool:
         raise SiftarError(ErrorCode.MAPPING) from None
     versions = model_versions(conn, mapping)
     learned = _learned(conn)
-    now = _index_version(path, versions, learned)
+    judges = sorted(judge_state.active(conn))
+    now = _index_version(path, versions, learned, judges)
     if json.loads(kv_get(conn, INDEX_KV) or "{}").get("version") == now:
         return False
     categories = model_categories(cfg, versions) if mapping.categories else {}
-    rows = entries(mapping, categories, learned)
+    rows = entries(mapping, categories, learned, judges)
     with tx(conn):
         conn.execute("DELETE FROM tag_map")
         conn.executemany(
@@ -239,12 +255,19 @@ def run_count_job(
         **kwargs,
     )
     size = cfg.siftar.batch_size
+    since = seen_since(conn, instance)
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
         ids = scores.page(conn, instance, planner.all_versions, cursor, size)
         return ids, (ids[-1] if len(ids) == size else None)
 
     def work(asset_id: str, batch: int) -> None:
+        here = conn.execute(
+            "SELECT 1 FROM assets WHERE instance = ? AND asset_id = ? AND seen_at >= ?",
+            (instance, asset_id, since),
+        ).fetchone()
+        if here is None:  # gone from the library since it was scored
+            return
         p = planner.plan(asset_id)
         if p.safety_skip:
             runner.report.add("assets_safety_skipped")

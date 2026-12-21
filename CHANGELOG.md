@@ -47,7 +47,7 @@ first). The accuracy check and second opinions each need a small change to
   merge them, or search, or pick several at once; split and undo at any time.
   **Count items** shows how many items each tag would be on, and suggests pairs
   that look the same; nothing is merged unless you say so. There is a list
-  view for small screens and screen readers. Database version 19.
+  view for small screens and screen readers. Database version 21.
 - **Switch off** on every active model in the Models table. Before, the only
   way to turn a model off was Switch back on its last switch, which went away
   as soon as another model was switched. It shows a dry run first, and
@@ -68,7 +68,7 @@ first). The accuracy check and second opinions each need a small change to
   (allowed, ask me or denied), which you can change at any time. For now an
   app can see tag names, how many items each tag has, and album names; it
   can't change anything. Tags can be hidden from every AI app. See
-  [docs/ai.md](docs/ai.md). Database version 21.
+  [docs/ai.md](docs/ai.md). Database version 20.
 
 ### Changed
 

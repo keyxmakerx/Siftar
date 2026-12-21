@@ -172,7 +172,8 @@ an **Undo** right after.
 **Count items** starts a job that works out how many items each tag would be
 on, on the chosen server, from the scores Siftar already has. It applies the
 child-safety check, cutoffs and agreement like a tag run does, but not the
-limits on tags per item, and it changes nothing in Immich. A merged tag says
+limits on tags per item, and it changes nothing in Immich. Items the last
+library check no longer saw don't count. A merged tag says
 "up to" until the next count, because one item can have had both tags. A count
 that was stopped starts over.
 
