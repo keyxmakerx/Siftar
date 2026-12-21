@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import enum
 import hashlib
-import json
 import os
 import re
 from collections.abc import Callable
@@ -332,11 +331,7 @@ class Fetcher:
         return dest
 
     def _write_receipt(self, m: Manifest, rep: FetchReport) -> None:
-        receipt = {"name": m.name, "version": m.version, "files": rep.files, "bytes": rep.bytes}
-        path = self.store.receipts / f"{m.key}.json"
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(receipt, sort_keys=True))
-        os.replace(tmp, path)
+        self.store.write_receipt(m, files=rep.files, nbytes=rep.bytes)
 
 
 def _git_blob_id(data: bytes) -> str:

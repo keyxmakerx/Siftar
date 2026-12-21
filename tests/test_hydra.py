@@ -432,6 +432,9 @@ def test_cli_import_and_fetch_skip(tmp_path, mcfg, capsys):
     )
     assert main(["--config", str(cfg_path), "models", "import", str(folder)]) == 0
     assert '"imported": "tiny-naflex@1.0.0"' in capsys.readouterr().out
+    # The fetcher has no database: import must not create one, only a receipt.
+    assert not cfg.db_path.exists()
+    assert (cfg.models.dir / "receipts" / "tiny-naflex@1.0.0.json").is_file()
     # fetch has nothing to download for a converted model, and does not try.
     assert main(["--config", str(cfg_path), "models", "fetch"]) == 0
     assert "tiny-naflex" not in capsys.readouterr().out
@@ -572,3 +575,42 @@ def test_torch_stays_out_of_the_runtime_images():
         assert "converter" not in (root / df).read_text()
     conv = (root / "requirements" / "converter.lock").read_text()
     assert "\ntorch==" in conv and "+cpu" in conv and "nvidia" not in conv
+
+
+def test_cli_test_records_fresh_import(tmp_path, mcfg, capsys, monkeypatch):
+    """`models test` right after a fetcher import: syncs the receipt first."""
+    from siftar import cli
+
+    cfg = mcfg
+    folder = converted_folder(tmp_path / "out")
+    cfg_path = tmp_path / "siftar.toml"
+    cfg_path.write_text(
+        f'[siftar]\ndata_dir = "{cfg.siftar.data_dir}"\nsecrets_dir = "{cfg.siftar.secrets_dir}"\n'
+        f'[models]\ndir = "{cfg.models.dir}"\n'
+    )
+    assert main(["--config", str(cfg_path), "models", "import", str(folder)]) == 0
+    capsys.readouterr()
+    seen = {}
+
+    def fake_self_test(conn, store, m, **_kw):
+        seen["status"] = ms.status(conn, m.name, m.version)
+        return {"passed": True}
+
+    monkeypatch.setattr("siftar.scoring.selftest.run_self_test", fake_self_test)
+    monkeypatch.setattr("siftar.scoring.job.make_scorer", lambda *a, **k: None)
+    assert cli.main(["--config", str(cfg_path), "models", "test", "tiny-naflex@1.0.0"]) == 0
+    assert seen["status"] is ms.ModelStatus.VERIFIED
+
+
+def test_cli_import_refusals_are_codes(tmp_path, mcfg, capsys):
+    cfg = mcfg
+    cfg_path = tmp_path / "siftar.toml"
+    cfg_path.write_text(
+        f'[siftar]\ndata_dir = "{cfg.siftar.data_dir}"\nsecrets_dir = "{cfg.siftar.secrets_dir}"\n'
+        f'[models]\ndir = "{cfg.models.dir}"\n'
+    )
+    (tmp_path / "empty").mkdir()
+    assert main(["--config", str(cfg_path), "models", "import", str(tmp_path / "empty")]) == 2
+    assert '"error": "import_refused"' in capsys.readouterr().out
+    assert main(["--config", str(cfg_path), "models", "test", "nothing@1.0.0"]) == 2
+    assert '"error": "not_in_store"' in capsys.readouterr().out

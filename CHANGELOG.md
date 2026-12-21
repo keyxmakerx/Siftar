@@ -7,6 +7,13 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Fixed
+
+- `models import` for a converted model (Hydra) failed in the worker, whose
+  model store is read-only. It now runs in the fetcher, which leaves a receipt
+  instead of opening the database, and `models test` records that receipt
+  first. Both say what went wrong as a code instead of a traceback.
+
 ## [0.1.0-beta.4] - 2026-12-21
 
 The fourth public beta: more kinds of models. Hydra (converted once on your

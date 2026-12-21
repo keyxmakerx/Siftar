@@ -141,6 +141,7 @@ services:
   # No network at all. It reads the downloaded source read-only and writes only
   # to ./models/converted (create that folder first). Needs about 10 GB of RAM
   # for a few minutes. Never part of the runtime images: it carries torch.
+  # Then store it with: docker compose run --rm fetcher models import /models/converted/hydra-3.5.0
   converter:
     image: ghcr.io/keyxmakerx/siftar:converter
     profiles: ["convert"]
