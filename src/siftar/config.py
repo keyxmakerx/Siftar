@@ -376,7 +376,7 @@ class JudgeConfig(_Strict):
     "All day" is on."""
 
     models: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]] = Field(
-        default_factory=lambda: ["qwen4-35b"], max_length=4
+        default_factory=lambda: ["qwen4-35b", "joycaption"], max_length=4
     )
     dry_run_sample: int = Field(20, ge=1, le=10_000)
     # Runs that start by themselves need a finished dry run of the same model

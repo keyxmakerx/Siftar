@@ -1,0 +1,25 @@
+name = "joycaption"
+version = "1.0.0"
+task = "caption"
+format = "gguf"
+output = "text"
+license = "llama3.1"
+max_total_bytes = 10737418240
+min_ram_mb = 11000
+
+[source]
+kind = "hf"
+repo = "filvyb/llama-joycaption-beta-one-hf-llava-GGUF"
+revision = "e6fcc17ea43a497fd1cbcadf8987ceb4c71977df"
+
+[[files]]
+path = "llama-joycaption-beta-one.Q8_0.gguf"
+role = "model"
+sha256 = "90733cd8e020ec84f57ec2c1b8483ec7eacb99b2db68fcf3b9d2a4256eea8f49"
+bytes = 8540772672
+
+[[files]]
+path = "llama-joycaption-beta-one.mmproj-Q8_0.gguf"
+role = "projector"
+sha256 = "cc3a8cba8ca20c706e715dd154774c069967e7b78f9b23eb3c41134979b610bc"
+bytes = 592822880

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from ..failures import ErrorCode, SiftarError
+from ..failures import AssetFault, ErrorCode
 from ..rails import PauseReason, RailTripped
 from .lease import SOCK
 
@@ -21,7 +21,9 @@ PROMPT = (
 )
 
 
-class CaptionError(SiftarError):
+class CaptionError(AssetFault):
+    """An answer that can't be used. The picture is tried again later."""
+
     code = ErrorCode.MODEL_OUTPUT
 
 

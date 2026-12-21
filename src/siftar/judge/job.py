@@ -65,7 +65,7 @@ from ..tagging.plan import ModelScores
 from ..tagging.vocab import Mapping, load_mapping
 from ..tagging.writer import TagWriter
 from . import questions, selftest, state
-from .client import Answer, JudgeClient, JudgeError
+from .client import Answer, JudgeError, client_for
 
 BATCH = 5  # a picture takes long: save the place often
 SCAN = 1000  # items looked over per batch at most, so a stop is never far off
@@ -149,7 +149,9 @@ class Judge:
         self._dir = cfg.captions.run_dir
         self._now = now or (lambda: dt.datetime.now(dt.UTC))
         self._sleep = sleep
-        self._ask = judge_client or JudgeClient(self._dir, timeout_s=cfg.judge.request_timeout_s)
+        self._ask = judge_client or client_for(
+            model, self._dir, timeout_s=cfg.judge.request_timeout_s
+        )
         self._started: float | None = None  # when this turn began (None: not yet)
         self._renewed = 0.0
         self._bad = 0

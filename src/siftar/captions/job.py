@@ -31,12 +31,13 @@ from ..safelog import Report
 from ..scoring.imaging import decode
 from ..scoring.scorer import pick_backend
 from . import window
-from .client import CaptionClient
+from .client import CaptionClient, CaptionError
 from .lease import Lease, drop_lease, read_status, write_lease
 
 NIGHTLY_KV = "describe.nightly.caption"
 STATUS_KV = "captioner.status"  # the captioner's last state, for the page
 DRY_RUN_LEASE_S = 3600.0
+BAD_ANSWERS = 5  # unusable answers in a row
 PROMPT_VERSION = 1  # bump when client.PROMPT changes: it changes what runs write
 
 
@@ -112,6 +113,7 @@ class CaptionProducer:
         self._sleep = sleep
         self._night: window.Night | None = None
         self._last_lease = 0.0
+        self._bad = 0
         self._captions = caption_client or CaptionClient(
             self.run_dir,
             timeout_s=cfg.captions.request_timeout_s,
@@ -147,7 +149,14 @@ class CaptionProducer:
 
     def read(self, asset_id: str, report: Report) -> list[str]:
         data = jpeg(self.client.preview(asset_id), self.cfg.captions.preview_px)
-        text = self._captions.caption(data)
+        try:
+            text = self._captions.caption(data)
+        except CaptionError:
+            self._bad += 1
+            if self._bad >= BAD_ANSWERS:
+                raise RailTripped(PauseReason.CAPTION_ANSWERS) from None
+            raise
+        self._bad = 0
         report.add("pictures_described")
         return [text]
 

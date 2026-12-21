@@ -155,6 +155,7 @@
     captioner_not_ready: "The captioner isn't running (start the captioner service)",
     judge_turn: "Letting other jobs go first. It goes on by itself",
     judge_holds: "The second opinion stopped far more pictures than expected",
+    caption_answers: "The describing model's answers can't be used",
     judge_answers: "The model's answers can't be used",
     whisper_missing: "This Siftar image has no speech tools (whisper-cli and ffmpeg)",
     autotag_models_changed: "Tag new uploads waits: the models or tag mapping changed",
@@ -1663,6 +1664,7 @@
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
     if (j.reason === "rules_changed") return "The tag mapping, rules or models changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
     return null;
@@ -3731,12 +3733,18 @@
     });
   }
 
+  // The captioner's memory limit for a model: what it needs, and some room.
+  function captionerRoom(bytes) {
+    const gib = bytes / 1024 ** 3;
+    return Math.ceil(gib + Math.max(3, gib * 0.15));
+  }
+
   function confirmLarge(e) {
     return confirmDialog({
       title: `Download ${e.title}?`,
       body: [
         `It is a ${gbytes(e.bytes)} download, and needs that much disk space plus 1 GB in the models folder.`,
-        `While it runs it needs about ${gbytes(e.ram_bytes)} of memory. The captioner service starts with 6 GB: set SIFTAR_CAPTIONER_MEMORY=32g in the .env file next to your compose file, then start it again. With less, Siftar refuses to start the model and says so.`,
+        `While it runs it needs about ${gbytes(e.ram_bytes)} of memory. The captioner service starts with 6 GB: set SIFTAR_CAPTIONER_MEMORY=${captionerRoom(e.ram_bytes)}g in the .env file next to your compose file, then start it again. With less, Siftar refuses to start the model and says so.`,
         "Nothing is switched on: you do that yourself, with the usual dry run.",
       ],
       ok: "Download",
@@ -3876,7 +3884,7 @@
     no_llama_server: "Its image has no llama.cpp. Use the vulkan or rocm image for the captioner.",
     start_failed: "The model wouldn't start, on the GPU or the CPU. Check its memory limit.",
     self_test_failed: "The model failed its test on generated pictures, so it isn't used.",
-    not_enough_memory: "There isn't enough memory for this model. Set SIFTAR_CAPTIONER_MEMORY (32g for the second-opinion model) next to your compose file, check the server has that much free, then start the captioner again.",
+    not_enough_memory: "There isn't enough memory for this model. Set SIFTAR_CAPTIONER_MEMORY (32g for Qwen4, 14g for JoyCaption) next to your compose file, check the server has that much free, then start the captioner again.",
     crashed: "The model stopped several times, so it isn't used until the next run.",
   };
 

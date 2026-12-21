@@ -37,6 +37,7 @@ class PauseReason(enum.StrEnum):
     CAPTIONER_NOT_READY = "captioner_not_ready"  # captions: the captioner service is not running
     JUDGE_TURN = "judge_turn"  # second opinions: other jobs go first; goes on by itself
     JUDGE_HOLDS = "judge_holds"  # second opinions: far more pictures held than expected
+    CAPTION_ANSWERS = "caption_answers"  # descriptions: the model's answers can't be used
     JUDGE_ANSWERS = "judge_answers"  # second opinions: the model's answers can't be used
     WHISPER_MISSING = "whisper_missing"  # speech: no whisper-cli or ffmpeg in this image
 

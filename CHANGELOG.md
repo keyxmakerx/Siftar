@@ -63,6 +63,9 @@ first). The accuracy check and second opinions each need a small change to
   child-safety model has cleared. It needs about 30 GB of memory
   (`SIFTAR_CAPTIONER_MEMORY=32g`) and `min_sources = 2` to have any effect.
   See [docs/judge.md](docs/judge.md).
+- **JoyCaption**, a second model for second opinions: smaller (9 GB, about
+  12 GB of memory) and made for every kind of picture. It can be used beside
+  Qwen4 or instead of it.
 - **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
   It is off until you turn it on. Each app gets its own key and permissions
   (allowed, ask me or denied), which you can change at any time. For now an
@@ -86,6 +89,8 @@ first). The accuracy check and second opinions each need a small change to
 
 ### Fixed
 
+- One picture whose description couldn't be used stopped the whole run. Now only
+  that picture is skipped and tried again later; five in a row pause the run.
 - Finished dry runs of text, captions, speech, model tests and library checks
   had no button to open them.
 - A job that was running when the worker restarted stayed "Running" for ever,
