@@ -52,9 +52,11 @@ from ..jobs import (
 )
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
+from ..tagging import layer as tag_layer
 from ..tagging import registry
 from ..tagging import shares as tag_shares
 from . import albums as album_steps
+from . import merged
 from .model import (
     FIELDS,
     Rules,
@@ -81,6 +83,14 @@ class ConfirmRequired(SiftarError):
 
 def rules_version(path: Path) -> str:
     return "rules-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def run_version(conn: sqlite3.Connection, path: Path) -> str:
+    """What a rules dry run and its live run must share: the rules file and
+    the tags merged on the web page (merging changes what a rule matches)."""
+    base = rules_version(path) if path.exists() else "rules-inline"
+    merged = tag_layer.merges_version(tag_layer.load(conn))
+    return base if merged is None else f"{base}+{merged}"
 
 
 def check_rules(r: Rules) -> dict[str, int]:
@@ -179,9 +189,11 @@ def run_rules_job(
             rules = load_rules(path)
         except (OSError, ValueError):
             raise SiftarError(ErrorCode.MAPPING) from None
-    version = rules_version(path) if path.exists() else "rules-inline"
+    version = run_version(conn, path)
     parent = cfg.siftar.parent_tag
     trashing = has_trash(rules)
+    layer = tag_layer.load(conn)
+    waiting = merged.held(conn, rules, layer)
     if live and trashing and not confirm_trash:
         raise ConfirmRequired()
     with tx(conn):
@@ -237,6 +249,15 @@ def run_rules_job(
         **kwargs,
     )
     rep = runner.report
+    if waiting:
+        # Trash rules on merged tags match more than when they were written. A
+        # dry run counts what they would do; a live run leaves them out until
+        # the operator confirms them again.
+        rep.add("trash_rules_waiting_for_ok", len(waiting))
+        if live:
+            rules = merged.without(rules, waiting)
+            trashing = has_trash(rules)
+    rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
 
     def siftar_tags(asset_id: str) -> set[str]:
@@ -245,7 +266,7 @@ def run_rules_job(
         for t in ids:
             p = names.get(t)
             if p and p.startswith(parent + "/"):
-                out.add(p[len(parent) + 1 :])
+                out.add(layer.tag(p[len(parent) + 1 :]))
         return out
 
     sharing = has_share(rules)
@@ -254,7 +275,10 @@ def run_rules_job(
         """A video's tag shares, read only when a rule asks for a share."""
         if not sharing or asset_type != "video":
             return None
-        return tag_shares.of(conn, instance, asset_id)
+        shares: dict[str, float] = {}
+        for t, v in tag_shares.of(conn, instance, asset_id).items():
+            shares[layer.tag(t)] = max(v, shares.get(layer.tag(t), 0.0))
+        return shares
 
     def trashed_before(asset_id: str) -> bool:
         """Siftar trashed it already (and no undo put it back): never again."""

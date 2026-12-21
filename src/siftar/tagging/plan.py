@@ -3,9 +3,10 @@
 Pure functions: no I/O, no logging. The input is what the models said about
 the asset; the output is the tag paths (under the parent tag) Siftar wants
 on it. Rules are applied in order: safety filter, mapping, family threshold,
-tag-path safety check, share (on a video: in how much of it the label
-shows), agreement (how many different models must back a tag), per-family
-limit (highest scores first), per-asset limit.
+tag-path safety check, merges saved from the web page (layer.py), share (on
+a video: in how much of it the label shows), agreement (how many different
+models must back a tag), per-family limit (highest scores first), per-asset
+limit.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import safety
+from .layer import EMPTY, Layer
 from .vocab import Mapping, pretty
 
 # Frame scores below this are not kept: they can't pass any threshold.
@@ -62,7 +64,12 @@ class Plan:
 
 
 def plan_tags(
-    outputs: list[ModelScores], mapping: Mapping, *, parent: str, max_per_asset: int
+    outputs: list[ModelScores],
+    mapping: Mapping,
+    *,
+    parent: str,
+    max_per_asset: int,
+    layer: Layer = EMPTY,
 ) -> Plan:
     # 1. Safety comes first and wins over everything.
     for o in outputs:
@@ -92,11 +99,22 @@ def plan_tags(
                 fam = crule.family
                 thr = crule.threshold or mapping.family(fam).threshold
                 path = f"{fam}/{seg}"
+            # A cutoff saved for this label wins over the rule's and the family's.
+            thr = layer.cutoffs.get((o.model, label), thr)
             if score < thr or not mapping.family(fam).enabled:
                 continue
             if safety.indicates_minor(path):
                 blocked.add(path)
                 continue
+            if path in layer.merges:
+                # Written as another tag, whose family's limits then apply.
+                path = layer.tag(path)
+                fam = path.split("/", 1)[0]
+                if not mapping.family(fam).enabled:
+                    continue
+                if safety.indicates_minor(path):
+                    blocked.add(path)
+                    continue
             if o.frames is not None:
                 share = o.frames.share(label, thr)
                 if share < mapping.share_needed(path, fam):
@@ -112,7 +130,7 @@ def plan_tags(
     cand: dict[str, tuple[str, float]] = {}
     short = 0
     for path, (fam, per_model) in backing.items():
-        need = mapping.sources_needed(path, fam)
+        need = layer.sources_needed(path, fam, mapping)
         if len(per_model) < need:
             short += 1
             continue
@@ -135,7 +153,7 @@ def plan_tags(
     # A tag's share is that of the n-th best model backing it, like its score.
     tag_shares = {
         f"{parent}/{p}": sorted(shares[p].values(), reverse=True)[
-            min(len(shares[p]), mapping.sources_needed(p, cand[p][0])) - 1
+            min(len(shares[p]), layer.sources_needed(p, cand[p][0], mapping)) - 1
         ]
         for _, p in kept[:max_per_asset]
         if shares.get(p)

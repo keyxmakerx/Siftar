@@ -22,6 +22,12 @@ the next start (a backup is made first). No compose change.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- Merge tags that mean the same, set a cutoff for one model label, and ask for
+  several models to agree on a tag, without editing the mapping file. The
+  changes are kept in Siftar's database on top of the file, are checked first,
+  can be undone, and need a new dry run before anything is written. This is
+  the control API only (`/api/mapping`); the page for it comes next. See
+  "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
 
 ### Changed
 

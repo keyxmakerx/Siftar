@@ -84,6 +84,41 @@ The dry run counts labels left out this way (`tags_short_of_share`).
 
 `siftar tag check-mapping` checks the file and prints counts.
 
+## Merged tags, and other changes to the mapping
+
+Models have their own words for things: one says "dog", another "canine". If
+your mapping gives them different tags, you can merge the tags without
+editing the file. Siftar keeps these changes in its database, on top of
+`mapping.toml`, which it never rewrites:
+
+- **Merge** tags into one. Every label keeps the threshold it had. The merged
+  tag's own family decides the per-item limit, how many models must agree and
+  the share of a video. **Split** takes a merge apart again, exactly.
+- **Cutoff** for one label of one model. It wins over the rule's and the
+  family's threshold, also for labels a `[[categories]]` rule covers.
+- **How many models must agree** on a tag. It wins over `min_sources`.
+
+What happens next:
+
+- Nothing changes in Immich until a tag dry run and a live run, and **Tag new
+  uploads** waits for that dry run too. No item is scored again.
+- The live run swaps the old tag for the merged one, only where Siftar added
+  it (`tags_moved_by_merge` in the counts). The old tag itself stays in
+  Immich, perhaps empty; Siftar doesn't delete tags.
+- A merge alone doesn't count for the shift check. A split does, so
+  splitting a tag used on many items can pause the run for your OK.
+- **Rules** that name a merged tag follow it, so they match the same before
+  and after the tag run. They need a new dry run too. A rule that **moves
+  items to the trash** and names a merged tag waits: its dry run counts what
+  it would do, and live runs leave it out (`trash_rules_waiting_for_ok`)
+  until you confirm it.
+- Transfers pick by the tags that are in Immich at the time, so do the tag
+  run before a transfer that names a merged tag.
+- **Undo** puts back what a save replaced, as long as nothing was saved after
+  it.
+- Tags and labels that suggest a minor can't be used here. The child-safety
+  check reads the models' own labels before any of this applies.
+
 ## Adding your own tags later
 
 Tags you add in Immich yourself, under the Siftar parent or anywhere else,

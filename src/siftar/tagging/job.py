@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from collections.abc import Mapping as MappingT
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -47,6 +47,7 @@ from ..rails import (
     shift_ratio,
 )
 from ..safelog import Report
+from . import layer as tag_layer
 from . import registry, safety, scores
 from . import shares as tag_shares
 from .plan import Plan, family_of, plan_tags
@@ -65,13 +66,15 @@ def mapping_version(path: Path) -> str:
 
 
 def tag_rules_version(conn: sqlite3.Connection, path: Path, instance: str) -> str:
-    """What a tag dry run and its live run must share: the mapping file and the
-    learned tags that are on for this server (each with its version)."""
+    """What a tag dry run and its live run must share: the mapping file, the
+    changes to it saved from the web page, and the learned tags that are on
+    for this server (each with its version)."""
     from ..learned.store import fingerprint as learned_fingerprint
 
     base = mapping_version(path) if path.exists() else "map-inline"
     learned = learned_fingerprint(conn, instance)
-    return base if learned is None else f"{base}+{learned}"
+    saved = tag_layer.version(tag_layer.load(conn))
+    return "+".join(p for p in (base, saved, learned) if p is not None)
 
 
 def models_version(versions: MappingT[str, str]) -> str:
@@ -210,6 +213,7 @@ class _Planner:
 
         self.conn = conn
         self.instance = instance
+        self.layer = tag_layer.load(conn)
         self.versions = versions
         self.categories = categories
         self.parent = cfg.siftar.parent_tag
@@ -280,10 +284,21 @@ class _Planner:
                 n_learned = sum(1 for o in outs if is_learned(o.model))
                 n_detector = sum(1 for o in outs if o.model in gated_det)
                 outs = [o for o in outs if not is_learned(o.model) and o.model not in gated_det]
-        p = plan_tags(outs, self.mapping, parent=self.parent, max_per_asset=self.max_per_asset)
+        p = plan_tags(
+            outs,
+            self.mapping,
+            parent=self.parent,
+            max_per_asset=self.max_per_asset,
+            layer=self.layer,
+        )
         if n_learned or n_detector:
             p = replace(p, learned_held=n_learned, detector_held=n_detector)
         return p
+
+    def now_called(self, paths: Iterable[str]) -> set[str]:
+        """Full tag paths as they are written now: a tag merged into another
+        counts as that one, so a merge alone is not a shift."""
+        return {self.layer.full(p, self.parent) for p in paths}
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []
@@ -304,7 +319,7 @@ def _shift(planner: _Planner, writer: TagWriter) -> float:
         had = writer.written(aid)
         if not had:
             continue
-        before[aid] = {names.get(t, t) for t in had}
+        before[aid] = planner.now_called(names.get(t, t) for t in had)
         after[aid] = set(planner.plan(aid).tags)
     return shift_ratio(before, after)
 
@@ -386,7 +401,7 @@ def run_tag_job(
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories)
-    unreachable = mapping.unreachable_agreement()
+    unreachable = tag_layer.unreachable_agreement(mapping, planner.layer)
     if unreachable:
         # A warning, not a stop: those tags are simply never planned.
         runner.report.add("agreement_settings_unreachable", unreachable)
@@ -400,6 +415,12 @@ def run_tag_job(
     # Learned tags always count for the runaway-tag stop.
     exempt = set(cfg.rails.same_tag_exempt) - {LEARNED_FAMILY}
     parent = cfg.siftar.parent_tag
+    # So does any tag a learned tag was merged into, whatever its family.
+    taught = {
+        f"{parent}/{into}"
+        for old, into in planner.layer.merges.items()
+        if family_of(old, parent) == LEARNED_FAMILY
+    }
 
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
     if live and fresh:
@@ -432,7 +453,7 @@ def run_tag_job(
         if not had or force_shift:
             return
         names = registry.reverse(conn, instance)
-        before[asset_id] = {names.get(t, t) for t in had}
+        before[asset_id] = planner.now_called(names.get(t, t) for t in had)
         after[asset_id] = set(p.tags)
         existing = sum(len(v) for v in before.values())
         if existing >= SCOPED_SHIFT_MIN_TAGS and shift_ratio(before, after) > cfg.rails.shift_ratio:
@@ -452,7 +473,15 @@ def run_tag_job(
         runner.report.add("detector_held_for_safety", p.detector_held)
         runner.report.add("tags_short_of_agreement", p.short_of_agreement)
         runner.report.add("tags_short_of_share", p.short_of_share)
-        stop.observe(t for t in p.tags if family_of(t, parent) not in exempt)
+        stop.observe(t for t in p.tags if t in taught or family_of(t, parent) not in exempt)
+        had = writer.written(asset_id) if planner.layer.merges else set()
+        if had:
+            names = registry.reverse(conn, instance)
+            old = {names.get(t, t) for t in had}
+            runner.report.add(
+                "tags_moved_by_merge",
+                sum(1 for t in old if t not in p.tags and planner.now_called([t]) <= p.tags),
+            )
         writer.apply(asset_id, p.tags, batch)
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
