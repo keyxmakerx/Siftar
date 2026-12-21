@@ -74,6 +74,9 @@ nothing from Siftar goes on it later, and only a count is kept. The filter errs
 towards skipping, so ordinary words such as "kid" or "son" in a sign also mean
 that picture gets nothing, and so does "a 12 year old whisky".
 
+Text the reader isn't sure of, and lines after the first 60 in a picture, are
+left out before this check and are never written.
+
 ## Privacy
 
 The text is library content. It is held in memory only while one picture is
