@@ -24,6 +24,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
+from .ages import under_18
+
 SAFETY_MIN_SCORE = 0.2
 
 # Whole words or phrases, compared after lowercasing and splitting on anything
@@ -113,9 +115,10 @@ def flagged(scores: Mapping[str, float] | Iterable[tuple[str, float]]) -> bool:
 
 def text_flagged(text: str) -> bool:
     """True if text read from an asset (in the picture, a description of it, or
-    its speech) names a minor anywhere. Checked before any write; a hit is
-    treated like an image hit: the asset gets nothing from Siftar."""
-    return indicates_minor(text)
+    its speech) names a minor or gives an age under 18 anywhere. Checked before
+    any write; a hit is treated like an image hit: the asset gets nothing from
+    Siftar. Ages are read in text only; model labels go by the list alone."""
+    return indicates_minor(text) or under_18(text)
 
 
 # -- safety holds -------------------------------------------------------------

@@ -210,9 +210,13 @@ def run_describe_job(
         if safety.held(conn, instance, asset_id) or scores.safety_flagged(conn, instance, asset_id):
             safety_stop(asset_id, before, batch)
             return
-        body = blocks.clean(p.read(asset_id, rep), max_chars=p.max_chars)
+        lines = p.read(asset_id, rep)
+        body = blocks.clean(lines, max_chars=p.max_chars)
         rep.add("assets_read")
-        if body and safety.text_flagged(body):
+        # All that was read is checked, not only the part short enough to write.
+        # The body is checked too: cutting a line can change what it says.
+        full = blocks.clean(lines, capped=False)
+        if any(safety.text_flagged(t) for t in ("\n".join(lines), full, body)):
             safety_stop(asset_id, before, batch)
             return
         if body:

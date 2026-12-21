@@ -75,7 +75,7 @@ picture in one or two short, plain sentences"). Answers are capped at
 
 Before anything is written, every description is screened by the same
 child-safety filter as tags and text, with no setting. A picture whose
-description mentions children in any way, or whose model scores trip the
+description mentions children or an age under 18, or whose model scores trip the
 filter, gets nothing from Siftar: its Siftar tags and blocks come off, it is
 held so nothing is added later, and only a count is kept. Pictures already
 held are never sent to the model.
