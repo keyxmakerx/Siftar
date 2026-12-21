@@ -7,10 +7,32 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-Jobs are easier to follow, and you can measure how good the tags are. The
-database is brought up to date on its own at the next start (a backup is made
-first). The accuracy check and second opinions each need a small change to
-`compose.yaml`; everything else works without it.
+## [0.1.0-beta.7] - 2026-12-22
+
+The seventh public beta. Measure how good your tags are, merge tags on a map,
+let an AI app help with tags and albums, and get second opinions from a large
+picture model. Jobs are easier to follow, and the child-safety filter finds
+more.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start, and Siftar makes a backup of it first. Everything works with
+your old compose file, except:
+
+- **Accuracy** needs the `siftar-check` volume
+  ([docs/install.md](docs/install.md#accuracy-check)).
+- **Second opinions** need more memory for the captioner
+  ([docs/judge.md](docs/judge.md)). An older compose file also needs
+  `mem_limit: ${SIFTAR_CAPTIONER_MEMORY:-6g}` in the `captioner` service.
+
+Some features need more permissions on the Immich API key. The list is in
+[docs/install.md](docs/install.md#which-permissions-each-feature-needs).
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.7/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.7` (CPU),
+`0.1.0-beta.7-vulkan`, `0.1.0-beta.7-rocm`, and the model converter
+`0.1.0-beta.7-converter`.
 
 ### Added
 
@@ -502,7 +524,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.6...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.7...HEAD
+[0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4
