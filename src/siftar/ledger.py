@@ -39,6 +39,14 @@ class Action(enum.StrEnum):
     # alone too; the child-safety check takes them out of the album again.
     AI_ALBUM_ADD = "ai.album_add"
     AI_ALBUM_REMOVE = "ai.album_remove"
+    # The same on the operator's own tags and albums, if they opened those to an
+    # app. Apart, because what they had there themselves is never Siftar's to
+    # take off, and comes back on undo whatever Siftar thinks of the item.
+    AI_OWN_TAG_ADD = "ai.own_tag_add"
+    AI_OWN_TAG_REMOVE = "ai.own_tag_remove"
+    AI_OWN_ALBUM_ADD = "ai.own_album_add"
+    AI_OWN_ALBUM_REMOVE = "ai.own_album_remove"
+    AI_OWN_ALBUM_RENAME = "ai.own_album_rename"  # before/after: its names
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
     ASSET_TRASH = "asset.trash"
     ASSET_RESTORE = "asset.restore"
@@ -72,6 +80,11 @@ _INVERSE: dict[Action, Action] = {
     Action.ALBUM_MERGE_OUT: Action.ALBUM_MERGE_IN,
     Action.AI_ALBUM_ADD: Action.AI_ALBUM_REMOVE,
     Action.AI_ALBUM_REMOVE: Action.AI_ALBUM_ADD,
+    Action.AI_OWN_TAG_ADD: Action.AI_OWN_TAG_REMOVE,
+    Action.AI_OWN_TAG_REMOVE: Action.AI_OWN_TAG_ADD,
+    Action.AI_OWN_ALBUM_ADD: Action.AI_OWN_ALBUM_REMOVE,
+    Action.AI_OWN_ALBUM_REMOVE: Action.AI_OWN_ALBUM_ADD,
+    Action.AI_OWN_ALBUM_RENAME: Action.AI_OWN_ALBUM_RENAME,
     # Created tags and albums are left in place on undo; emptying them is enough,
     # and a later cleanup removes empty Siftar-owned objects.
 }

@@ -17,13 +17,14 @@ Beach but not Snow".
 
 | Permission | What it opens |
 |---|---|
-| See tag names | The names of the tags Siftar made. Your own Immich tags are never listed |
+| See tag names | The names of the tags Siftar made. Your own Immich tags are not in it |
 | See how many items each tag has | Numbers only, never which items. Needs tag names too |
 | See album names | The names of the albums Siftar made |
 | Put tags on items, or take them off | Siftar's tags, on every item that has certain tags. It may make a new tag |
 | Merge or rename tags | One tag written as another, on all your servers |
 | Put items in albums, or take them out | Siftar's albums, for every item that has certain tags |
 | Make and rename albums | Siftar's albums, and none that your rules use |
+| Use your own tags and albums | The names of the tags and albums you made in Immich, for use in the changes above. Denied until you change it |
 
 There is no permission for pictures, file names, places, people, descriptions,
 text in pictures, keys, accounts or settings. An AI app can't get them.
@@ -75,7 +76,8 @@ doesn't say whether an album is shared, Siftar treats it as shared.
 
 What a change never does:
 
-- **Your own tags and albums** are left alone. An app can take off only tags
+- **Your own tags and albums** are left alone, unless you open them to the app
+  (see below). An app can take off only tags
   that Siftar or an AI app put on, and take items out of an album only if
   Siftar or an AI app put them in.
 - **Nothing goes to the trash** because of an AI app. Your rules look at the
@@ -102,6 +104,39 @@ back, as long as nothing was saved to the mapping after it.
 
 An app can have five changes open at a time. If a name can't be used, the app
 gets the same answer whether it is hidden, unknown or not allowed.
+
+## Your own tags and albums
+
+**Use your own tags and albums** is a permission of its own. It starts as
+Denied for every app, and **Set all to** and **Always allow all** never turn it
+on. **Set all to** Denied turns it off with the rest. Turning it on needs your password.
+
+> **These names can say a lot.** They may name real people or places, and they
+> go to the company that runs the app. Hide the ones you want kept private
+> before you turn this on.
+
+With it, an app can see the names of the tags and albums you made in Immich,
+and use them in changes, as far as its other permissions go:
+
+- find items by one of your tags, for example "put everything with my tag Trips
+  in the album Holidays",
+- put one of your tags on items, or take it off,
+- put items in one of your albums, or take them out,
+- rename one of your albums.
+
+Every change that uses one of them waits for your approval, even with
+everything set to Allowed. It is marked in the list, and **Undo** in History
+puts back what was there.
+If you deleted a tag or album of yours since, undo can't put items back in it.
+It counts those and puts everything else back.
+
+It can't delete a tag or an album, or merge or rename one of your tags. It
+never sees albums that other people share with you. If two of your albums have
+the same name, neither is offered. Tags and albums that Siftar learns a tag of
+your own from can be used to find items, but not changed.
+
+Siftar keeps these names for an hour at most. A change keeps the names it
+uses, so the list of changes and Undo still work.
 
 ## How to do common things
 

@@ -10,15 +10,20 @@
   const { h, btn, pill, card, num, when, api, act, confirmDialog, passwordDialog, checkLine, SETTINGS_SECTIONS } = app;
 
   const PERMS = {
-    see_tags: ["See tag names", "The names of Siftar's tags. Your own Immich tags are never listed."],
+    see_tags: ["See tag names", "The names of Siftar's tags. Your own Immich tags aren't in it."],
     see_counts: ["See how many items each tag has", "Numbers only, never which items. Needs tag names too."],
     see_albums: ["See album names", "The names of the albums Siftar made."],
-    tag_items: ["Put tags on items, or take them off", "By tag, for example everything with Beach. Only Siftar's tags, never the ones you added. Needs tag names too."],
+    tag_items: ["Put tags on items, or take them off", "By tag, for example everything with Beach. Only Siftar's tags, unless you open your own below. Needs tag names too."],
     merge_tags: ["Merge or rename tags", "On all your servers. Items change after you write the practice run. Needs tag names too."],
-    album_items: ["Put items in albums, or take them out", "Only Siftar's albums. Items you put in an album yourself stay. Needs tag and album names too."],
-    edit_albums: ["Make and rename albums", "Only Siftar's albums, and none that your rules use. Needs album names too."],
+    album_items: ["Put items in albums, or take them out", "Only Siftar's albums, unless you open your own below. Items you put in Siftar's albums yourself stay. Needs tag and album names too."],
+    edit_albums: ["Make and rename albums", "Only Siftar's albums, and none that your rules use, unless you open your own below. Needs album names too."],
+    own_names: ["Use your own tags and albums", "The ones you made in Immich. It sees their names, and can use them in the changes above. Each such change waits for you. \"Set all\" never turns this one on."],
   };
   const SETTINGS = [["allowed", "Allowed"], ["ask", "Ask me"], ["denied", "Denied"]];
+  const OWN = "own_names"; // opened only by itself, never as part of "all"
+  // What "Set all to" covers. Denied means everything: that only takes away.
+  const covered = (v, to) => v.permissions.filter((p) => p !== OWN || to === "denied");
+  const OWN_WARNING = "The names of your own tags and albums then go to the company that runs the app. They may name real people or places. Hide the ones you want kept private first, under \"Tags hidden from every AI app\".";
   const RANK = { denied: 0, ask: 1, allowed: 2 };
   const TOOLS = {
     siftar_access: "Checked what it may do",
@@ -26,6 +31,7 @@
     count_tags: "Asked for counts",
     list_albums: "Asked for album names",
     request_permission: "Asked for a permission",
+    list_own_names: "Asked for your own tag or album names",
     change_item_tags: "Asked to change tags on items",
     merge_tags: "Asked to merge tags",
     change_album_items: "Asked to change what's in an album",
@@ -95,17 +101,18 @@
       if (answer !== "always") return go();
       return withPassword({
         title: `Always allow "${permName(r.permission)}"?`,
-        body: `${r.connection} can then do this without asking. You can change it back at any time.`,
+        body: r.permission === OWN ? OWN_WARNING : `${r.connection} can then do this without asking. You can change it back at any time.`,
         ok: "Always allow",
       }, go);
     });
     const ids = (a) => a.map((r) => r.id);
-    const uses = v.requests.filter((r) => r.kind === "use");
+    const some = v.requests.filter((r) => r.permission !== OWN);
+    const uses = some.filter((r) => r.kind === "use");
     const every = (b, body, word) => act(b, slot, async () => { const r = await api("ai/requests", body); paint(r, "requests", allLine(r, word)); });
     const allOnce = uses.length > 1 ? btn("Allow all for an hour", { onclick: () => every(allOnce, { ids: ids(uses), answer: "once" }, "allowed for an hour") }) : null;
-    const allAlways = btn("Always allow all", { kind: "g", onclick: () => act(allAlways, slot, () => withPassword({
-      title: "Always allow all of these?", body: `${v.requests.map((r) => `${r.connection}: ${permName(r.permission)}`).filter((x, i, a) => a.indexOf(x) === i).join(". ")}. You can change it back at any time.`, ok: "Always allow",
-    }, async (password) => { const r = await api("ai/requests", { ids: ids(v.requests), answer: "always", password }); paint(r, "requests", checkLine("ok", "Allowed from now on.")); })) });
+    const allAlways = some.length > 1 ? btn("Always allow all", { kind: "g", onclick: () => act(allAlways, slot, () => withPassword({
+      title: "Always allow all of these?", body: `${some.map((r) => `${r.connection}: ${permName(r.permission)}`).filter((x, i, a) => a.indexOf(x) === i).join(". ")}. You can change it back at any time.`, ok: "Always allow",
+    }, async (password) => { const r = await api("ai/requests", { ids: ids(some), answer: "always", password }); paint(r, "requests", checkLine("ok", "Allowed from now on.")); })) }) : null;
     const allDeny = btn("Deny all", { kind: "x", onclick: () => every(allDeny, { ids: ids(v.requests), answer: "deny" }, "denied") });
     return h("section.card", h("h2", "Waiting for your answer ", pill(num(v.requests.length), "warn")),
       v.requests.length > 1 ? h("div.setall", allOnce, allAlways, allDeny) : null,
@@ -116,6 +123,7 @@
         return h("div.wait.airq", h("span.dot.warn"),
           h("div.t", h("b", permName(r.permission)),
             h("span", `${r.connection} asks ${r.kind === "use" ? "to do this" : "to always be allowed to do this"}, ${when(r.at)}.`),
+            r.permission === OWN ? h("span.meta.warn", OWN_WARNING) : null,
             r.reason ? h("span.meta", "Reason, written by the AI: ", h("q", r.reason)) : null),
           h("div.acts", once, always, deny));
       }), slot);
@@ -158,9 +166,10 @@
     const every = (b, yes) => act(b, slot, async () => {
       const large = wait.filter((c) => c.large).length;
       const merges = wait.filter((c) => c.body.op === "merge").length;
+      const own = wait.filter((c) => c.own).length;
       const shared = wait.filter(sharedWith).length;
-      if (yes && (large || merges || shared)) {
-        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : "", shared ? `${num(shared)} that ${shared === 1 ? "puts" : "put"} items in an album other people can see` : ""].filter(Boolean);
+      if (yes && (large || merges || own || shared)) {
+        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : "", own ? `${num(own)} that ${own === 1 ? "uses" : "use"} your own tags or albums` : "", shared ? `${num(shared)} that ${shared === 1 ? "puts" : "put"} items in an album other people can see` : ""].filter(Boolean);
         if (!(await confirmDialog({ title: `Approve all ${num(wait.length)}?`, body: `This includes ${list(what, "and")}. Each one is in the list.`, ok: "Approve all" }))) return;
       }
       const r = await api("ai/changes", { ids: wait.map((c) => c.id), yes });
@@ -174,7 +183,7 @@
         const yes = btn("Approve", { onclick: () => send(yes, c, true) });
         const no = btn("Deny", { kind: "x", onclick: () => send(no, c, false) });
         return h("div.wait.airq", h("span.dot.warn"),
-          h("div.t", h("b", `${sentence(c.body)}.`, c.large ? [" ", pill("Large change", "warn")] : null),
+          h("div.t", h("b", `${sentence(c.body)}.`, c.large ? [" ", pill("Large change", "warn")] : null, c.own ? [" ", pill("Uses your own tags or albums", "warn")] : null),
             h("span", `${c.connection} asks, ${when(c.at)}. ${byItem(c.body) ? `${num(c.items)} ${c.items === 1 ? "item changes" : "items change"} on ${c.instance}.` : c.body.op === "merge" ? "For all your servers." : `On ${c.instance}.`}`),
             sharedWith(c) ? h("span.meta.warn", sharedWith(c)) : null,
             c.reason ? h("span.meta", "Reason, written by the AI: ", h("q", c.reason)) : null),
@@ -203,13 +212,14 @@
       const save = async (password) => paint(await api(`ai/connections/${c.id}/permissions`, { permissions: { [p]: to }, password }), key, checkLine("ok", "Saved.", "It works from the app's next question on."));
       el.value = from; // until it is saved
       if (RANK[to] <= RANK[from]) return save();
-      return withPassword({ title: "Give this app more access?", body: `${c.name}: "${permName(p)}" becomes "${SETTINGS.find((s) => s[0] === to)[1]}".`, ok: "Save" }, save);
+      return withPassword({ title: "Give this app more access?", body: p === OWN ? `${c.name}: ${OWN_WARNING}` : `${c.name}: "${permName(p)}" becomes "${SETTINGS.find((s) => s[0] === to)[1]}".`, ok: "Save" }, save);
     });
     const all = (to, el, label) => act(el, slot, async () => {
-      const permissions = Object.fromEntries(v.permissions.map((p) => [p, to]));
+      const most = covered(v, to);
+      const permissions = Object.fromEntries(most.map((p) => [p, to]));
       const save = async (password) => paint(await api(`ai/connections/${c.id}/permissions`, { permissions, password }), key, checkLine("ok", "Saved.", "It works from the app's next question on."));
-      if (v.permissions.every((p) => RANK[to] <= RANK[c.permissions[p]])) return save();
-      return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking. Large changes, and adding to an album other people can see, still ask you first.` : `${c.name}: every permission becomes "${label}".`, ok: "Save" }, save);
+      if (most.every((p) => RANK[to] <= RANK[c.permissions[p]])) return save();
+      return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking, except your own tags and albums. Large changes, and adding to an album other people can see, still ask you first.` : `${c.name}: every permission becomes "${label}", except the one for your own tags and albums.`, ok: "Save" }, save);
     });
     const off = btn("Disconnect", { kind: "x", onclick: () => act(off, slot, async () => {
       const yes = await confirmDialog({ title: `Disconnect ${c.name}?`, body: "Its key stops working at once. To use the app again, add a new connection.", ok: "Disconnect", danger: true });
@@ -254,7 +264,8 @@
     if (!v.servers.length) return card("Connect an AI app", h("p.note", "Add an Immich server first, in Settings > Immich servers."), slot);
     const name = h("input.in", { id: "ai-name", type: "text", maxlength: "60", required: true, autocomplete: "off", placeholder: "For example: Claude on my laptop" });
     const server = h("select.in", { id: "ai-server" }, ...v.servers.map((s) => h("option", { value: s }, s)));
-    const chosen = Object.fromEntries(v.permissions.map((p) => [p, "ask"]));
+    const chosen = Object.fromEntries(v.permissions.map((p) => [p, p === OWN ? "denied" : "ask"]));
+    const ownNote = h("p.note.warn", { hidden: true, role: "status" }, OWN_WARNING);
     const b = h("button.btn", { type: "submit" }, "Add connection");
     const form = h("form.ed", { onsubmit: (e) => {
       e.preventDefault();
@@ -266,12 +277,12 @@
       }));
     } },
     h("div.g2", h("label.f", { for: "ai-name" }, "Name, for you to tell apps apart", name), h("label.f", { for: "ai-server" }, "Server it may see", server)),
-    setAll((to) => { for (const p of v.permissions) { chosen[p] = to; document.getElementById(`new-${p}`).value = to; } }),
+    setAll((to) => { for (const p of covered(v, to)) { chosen[p] = to; document.getElementById(`new-${p}`).value = to; } if (to === "denied") ownNote.hidden = true; }),
     h("div.perms", ...v.permissions.map((p) => {
       const id = `new-${p}`;
       return h("div.perm", h("label", { for: id }, h("b", permName(p)), h("span.note", PERMS[p] ? PERMS[p][1] : "")),
-        picker(id, "ask", (to) => { chosen[p] = to; }));
-    })),
+        picker(id, chosen[p], (to) => { chosen[p] = to; if (p === OWN) ownNote.hidden = to === "denied"; }));
+    })), ownNote,
     h("p.note", "Allowed: it can, without asking. Ask me: each time waits here for your answer. Changes also show how many items they touch first. Denied: it can't, and can't ask."),
     h("div.head", b), slot);
     return card("Connect an AI app", form);

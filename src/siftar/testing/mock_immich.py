@@ -400,7 +400,12 @@ class MockImmich:
         if path == "/api/albums" and method == "GET":
             aid = request.url.params.get("assetId")
             out = [
-                {"id": a["id"], "albumName": a["albumName"], "assetCount": len(a["assets"])}
+                {
+                    "id": a["id"],
+                    "albumName": a["albumName"],
+                    **self._owner(a.get("ownerId", self.owner_id)),
+                    "assetCount": len(a["assets"]),
+                }
                 for a in self.albums.values()
                 if aid is None or aid in a["assets"]
             ]

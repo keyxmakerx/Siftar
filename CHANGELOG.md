@@ -79,6 +79,9 @@ first). The accuracy check and second opinions each need a small change to
   permissions, answer all waiting requests or changes, and hide or stop hiding
   many tags. [docs/ai.md](docs/ai.md) has examples of what to ask for, and how
   to get real folders from albums.
+- You can let an AI app use the tags and albums you made yourself in Immich. It
+  is a permission of its own that starts as Denied, and every such change waits
+  for your approval. Database version 23.
 
 ### Changed
 

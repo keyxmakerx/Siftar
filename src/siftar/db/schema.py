@@ -712,4 +712,16 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (change_id, asset_id)
     ) WITHOUT ROWID
     """,
+    # 23: the operator's own tag and album names, for AI apps they opened them
+    # to (see ai/own.py). Kept for an hour at most, never logged or audited.
+    """
+    CREATE TABLE ai_own (
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        kind        TEXT NOT NULL,                  -- tag, album, none (there are none)
+        object_id   TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, kind, object_id)
+    ) WITHOUT ROWID
+    """,
 ]

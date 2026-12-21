@@ -15,6 +15,10 @@ class Permission(enum.StrEnum):
     MERGE_TAGS = "merge_tags"  # one tag written as another: merge or rename
     ALBUM_ITEMS = "album_items"  # put items in Siftar's albums, or take them out
     EDIT_ALBUMS = "edit_albums"  # make and rename Siftar's albums
+    # The operator's own tags and albums: see their names, and name them in the
+    # changes above. Never opened as part of "all": it is picked by itself, and a
+    # change that names one waits for a yes even if everything is allowed.
+    OWN_NAMES = "own_names"
 
 
 class Setting(enum.StrEnum):

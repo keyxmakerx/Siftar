@@ -39,7 +39,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .. import __version__
-from ..ai import changes, counts, names, store
+from ..ai import changes, counts, names, own, store
 from ..ai.changes import State
 from ..ai.permissions import Permission, Setting
 from ..ai.store import AiRefused, Connection, Kind, Outcome
@@ -200,6 +200,30 @@ def _albums(conn: sqlite3.Connection, cfg: Config, c: Connection, args: dict[str
     )
 
 
+_READING = Answer(
+    Outcome.NOT_READY,
+    {
+        "status": "reading",
+        "message": "Siftar is reading the names. Try again in a minute; if a job is running,"
+        " after that job.",
+    },
+)
+
+
+def _own(conn: sqlite3.Connection, cfg: Config, c: Connection, args: dict[str, Any]) -> Answer:
+    kind = args.get("kind")
+    if kind not in ("tags", "albums"):
+        raise RpcError(BAD_PARAMS, "kind must be tags or albums")
+    no = _need(conn, c, Permission.OWN_NAMES)
+    if no is not None:
+        return no
+    got = own.stored(conn, cfg, c.instance)
+    if got is None:
+        own.want(conn, c.instance)
+        return _READING
+    return _paged(list(got.tags if kind == "tags" else got.albums), args, kind)
+
+
 def _counts(conn: sqlite3.Connection, cfg: Config, c: Connection, args: dict[str, Any]) -> Answer:
     # Counts come with the tags' names, so they need both.
     for p in (Permission.SEE_TAGS, Permission.SEE_COUNTS):
@@ -259,6 +283,8 @@ _WORDS = {
     " list_albums; a new name may have letters, numbers and simple punctuation, as Group/Name"
     " for tags.",
     "album_used_by_rule": "One of the owner's rules fills this album, so it can't be renamed.",
+    "used_as_examples": "Siftar learns from this tag or album of the owner's, so it can't be"
+    " changed. It can still pick items.",
     "invalid": "These arguments don't fit together. Read the tool's description.",
 }
 
@@ -284,9 +310,14 @@ def _change(p: Permission) -> Callable[..., Answer]:
             if no is not None:
                 return no
         raw = {k: v for k, v in args.items() if k != "reason"}
+        opened = store.may_now(conn, c, Permission.OWN_NAMES)
+        mine = own.stored(conn, cfg, c.instance) if opened else None
         try:
-            r = changes.propose(conn, cfg, c, p, raw, args.get("reason"))
+            r = changes.propose(conn, cfg, c, p, raw, args.get("reason"), mine)
         except AiRefused as exc:
+            if exc.code == "name_not_available" and opened and mine is None:
+                own.want(conn, c.instance)  # it may be one of the owner's
+                return _READING
             if exc.code not in _WORDS:
                 raise
             return Answer(Outcome.DENIED, {"status": "refused", "message": _WORDS[exc.code]})
@@ -382,6 +413,16 @@ TOOLS: dict[str, Tool] = {
             "The names of the albums Siftar made.",
             _albums,
             _PAGE,
+        ),
+        Tool(
+            "list_own_names",
+            "List the owner's own tags or albums",
+            "The names of the tags or albums the owner made themselves, if they opened these to"
+            " you. Call it before you name one in a change; such a change always waits for the"
+            " owner. Don't repeat these names more than you need to.",
+            _own,
+            {"kind": {"type": "string", "enum": ["tags", "albums"]}, **_PAGE},
+            ("kind",),
         ),
         Tool(
             "request_permission",

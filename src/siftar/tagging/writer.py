@@ -66,7 +66,11 @@ class TagWriter:
             bool(self.written(asset_id))
             or bool(marks.of(self.conn, self.instance, asset_id)[0])
             or bool(marks.albums_of(self.conn, self.instance, asset_id))
+            or any(self._own(asset_id, k) for k in ("tag", "album"))
         )
+
+    def _own(self, asset_id: str, kind: str) -> set[str]:
+        return marks.own_added(self.conn, self.instance, asset_id, kind)
 
     def _ids(self, paths: Iterable[str], batch: int) -> set[str]:
         paths = set(paths)
@@ -106,17 +110,19 @@ class TagWriter:
         remove -= ai_on
         ai_strip = ai_on if safety_skip else set()
         ai_albums = marks.albums_of(self.conn, self.instance, asset_id) if safety_skip else set()
+        own_tags = self._own(asset_id, "tag") if safety_skip else set()
+        own_albums = self._own(asset_id, "album") if safety_skip else set()
         if safety_skip:
             remove |= have & ai_on
         self.report.add("tags_kept", len(have & want_ids))
-        if not add and not remove and not ai_strip and not ai_albums:
+        if not add and not remove and not (ai_strip or ai_albums or own_tags or own_albums):
             self.report.add("assets_unchanged")
             return
         self.report.add("assets_changed")
         if not self.live:
             self.report.add("tags_added", len(add))
-            self.report.add("tags_removed", len(remove | ai_strip))
-            self.report.add("album_removes", len(ai_albums))
+            self.report.add("tags_removed", len(remove | ai_strip | own_tags))
+            self.report.add("album_removes", len(ai_albums | own_albums))
             return
 
         assert self.client is not None
@@ -130,11 +136,13 @@ class TagWriter:
                 for t in put:
                     record(self.conn, self.job_id, batch, self._change(asset_id, True, t))
             self.report.add("tags_added", len(put))
-        for t in sorted(remove | ai_strip):
+        for t in sorted(remove | ai_strip | own_tags):
             on = t in present
             actions = [Action.TAG_REMOVE] if t in remove else []
             if t in ai_strip:
                 actions.append(Action.AI_TAG_REMOVE)
+            if t in own_tags:
+                actions.append(Action.AI_OWN_TAG_REMOVE)
             with tx(self.conn):
                 if on:
                     self.client.remove_tag(asset_id, t)
@@ -147,19 +155,21 @@ class TagWriter:
                         Change(self.instance, asset_id, action, t, before=on, after=False),
                     )
             self.report.add("tags_removed" if on else "tags_gone_already")
-        if ai_albums:
-            self._leave_albums(asset_id, ai_albums, batch)
+        if ai_albums or own_albums:
+            self._leave_albums(asset_id, ai_albums, own_albums, batch)
 
-    def _leave_albums(self, asset_id: str, albums: set[str], batch: int) -> None:
+    def _leave_albums(self, asset_id: str, ai: set[str], own: set[str], batch: int) -> None:
         """Out of the albums an AI app put it in."""
         assert self.client is not None
         inside = self.client.album_ids(asset_id)
         by_rule = current_targets(
             self.conn, self.instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
         )
-        for aid in sorted(albums):
+        for aid in sorted(ai | own):
             on = aid in inside
-            actions = [Action.AI_ALBUM_REMOVE]
+            actions = [Action.AI_ALBUM_REMOVE] if aid in ai else []
+            if aid in own:
+                actions.append(Action.AI_OWN_ALBUM_REMOVE)
             if aid in by_rule:  # so the rules don't take it for still being there
                 actions.append(Action.ALBUM_REMOVE)
             with tx(self.conn):

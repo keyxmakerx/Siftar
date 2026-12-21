@@ -25,7 +25,7 @@ from typing import Any
 from ..auth.store import sha
 from ..db import kv_get, kv_set, tx, utcnow
 from ..instances import ensure_row
-from . import counts
+from . import counts, own
 from .hidden import TAG_MAX, Scope, fold
 from .permissions import Permission, Setting, dump, read, widens
 
@@ -109,6 +109,7 @@ def enabled(conn: sqlite3.Connection) -> bool:
 def set_enabled(conn: sqlite3.Connection, on: bool) -> None:
     with tx(conn):
         kv_set(conn, ENABLED_KV, "1" if on else None)
+        own.prune(conn)
         audit(conn, "ai.on" if on else "ai.off")
 
 
@@ -186,6 +187,7 @@ def set_permissions(
                 conn.execute(
                     "DELETE FROM ai_requests WHERE conn_id = ? AND permission = ?", (cid, p.value)
                 )
+        own.prune(conn)
         audit(conn, "ai.permissions")
 
 
@@ -194,6 +196,7 @@ def revoke(conn: sqlite3.Connection, cid: int) -> None:
         _get(conn, cid)
         conn.execute("UPDATE ai_connections SET revoked_at = ? WHERE id = ?", (utcnow(), cid))
         conn.execute("DELETE FROM ai_requests WHERE conn_id = ?", (cid,))
+        own.prune(conn)
         audit(conn, "ai.disconnect")
 
 
@@ -264,6 +267,15 @@ def check(
         return Outcome.DENIED
     state = ask(conn, c, Kind.USE, permission, args)
     return {"approved": Outcome.OK, "waiting": Outcome.ASKED}.get(state, Outcome.DENIED)
+
+
+def may_now(conn: sqlite3.Connection, c: Connection, permission: Permission) -> bool:
+    """Like ``check``, without leaving a request."""
+    setting = c.permissions.get(permission, Setting.DENIED)
+    if setting is not Setting.ASK:
+        return setting is Setting.ALLOWED
+    got = _find(conn, c.id, Kind.USE, permission, "{}")
+    return got is not None and got["state"] == "approved"
 
 
 def waiting(conn: sqlite3.Connection) -> int:

@@ -185,7 +185,14 @@ def routes(
         b = AnswersBody.model_validate(body)
         if b.answer is Answer.ALWAYS:
             require_password(conn, b.password)
-        return each(conn, b.ids, lambda i: store.answer(conn, i, b.answer))
+
+        def one(i: int) -> None:
+            r = store.request(conn, i)
+            if b.answer is not Answer.DENY and r["permission"] == Permission.OWN_NAMES.value:
+                raise AiRefused("ai_not_allowed")  # always answered by itself
+            store.answer(conn, i, b.answer)
+
+        return each(conn, b.ids, one)
 
     def post_changes(conn, request, body):  # noqa: ANN001, ANN202
         b = ChangesBody.model_validate(body)

@@ -45,9 +45,13 @@ UNDOABLE = {
     Action.ALBUM_MERGE_OUT,
     Action.AI_ALBUM_ADD,
     Action.AI_ALBUM_REMOVE,
+    Action.AI_OWN_TAG_ADD,
+    Action.AI_OWN_TAG_REMOVE,
+    Action.AI_OWN_ALBUM_ADD,
+    Action.AI_OWN_ALBUM_REMOVE,
 }
 # Album-level changes (no asset): undone last, after the items.
-ALBUM_LEVEL = {Action.ALBUM_RENAME, Action.ALBUM_ADOPT}
+ALBUM_LEVEL = {Action.ALBUM_RENAME, Action.ALBUM_ADOPT, Action.AI_OWN_ALBUM_RENAME}
 _ALBUM_KEY = "~albums"  # where the run meets the album-level changes
 _FAMILY = {
     Action.TAG_ADD: "tag",
@@ -64,11 +68,21 @@ _FAMILY = {
     Action.ALBUM_MERGE_OUT: "album",
     Action.AI_ALBUM_ADD: "album",
     Action.AI_ALBUM_REMOVE: "album",
+    Action.AI_OWN_TAG_ADD: "tag",
+    Action.AI_OWN_TAG_REMOVE: "tag",
+    Action.AI_OWN_ALBUM_ADD: "album",
+    Action.AI_OWN_ALBUM_REMOVE: "album",
     Action.DESCRIBE: "describe",
 }
 
 _TAG_ON = {Action.TAG_ADD, Action.AI_TAG_ADD}
-_ALBUM_IN = {Action.ALBUM_ADD, Action.ALBUM_MERGE_IN, Action.AI_ALBUM_ADD}
+_ALBUM_IN = {
+    Action.ALBUM_ADD,
+    Action.ALBUM_MERGE_IN,
+    Action.AI_ALBUM_ADD,
+    Action.AI_OWN_ALBUM_ADD,
+}
+_OWN_ON = {Action.AI_OWN_TAG_ADD, Action.AI_OWN_ALBUM_ADD}
 
 UNDO_KINDS = {
     JobKind.TAG.value,
@@ -184,13 +198,32 @@ def run_undo(
         kwargs["sleep"] = sleep
     if clock is not None:
         kwargs["clock"] = clock
+    there: dict[str, set[str]] = {}  # the operator's own tags and albums, read once a batch
+
+    def before_batch() -> None:
+        for n, c in sorted(clients.items()):
+            verify(conn, n, c)
+        there.clear()
+
+    def gone(c: Change) -> bool:
+        """Whether an own tag or album to put an item back in was deleted since.
+        Immich doesn't always say so when asked to add to it."""
+        family = _FAMILY[c.action]
+        if family not in there:
+            there[family] = set(
+                client.tags_matching(lambda _: True).values()
+                if family == "tag"
+                else client.albums_of_user(client.identity().key_owner)
+            )
+        return c.target not in there[family]
+
     runner = JobRunner(
         conn,
         job_id,
         kill=KillSwitch(Path(cfg.siftar.data_dir), conn),
         breaker=client.breaker,
         limits=RunnerLimits(retry_schedule_s=tuple(cfg.retry.schedule_s)),
-        before_batch=lambda: [verify(conn, n, c) for n, c in sorted(clients.items())],
+        before_batch=before_batch,
         probe=client.ping,
         **kwargs,
     )
@@ -234,6 +267,10 @@ def run_undo(
                 Action.ALBUM_MERGE_OUT: "album_removes",
                 Action.AI_ALBUM_ADD: "album_adds",
                 Action.AI_ALBUM_REMOVE: "album_removes",
+                Action.AI_OWN_TAG_ADD: "tags_added",
+                Action.AI_OWN_TAG_REMOVE: "tags_removed",
+                Action.AI_OWN_ALBUM_ADD: "album_adds",
+                Action.AI_OWN_ALBUM_REMOVE: "album_removes",
             }[c.action]
         )
 
@@ -251,6 +288,18 @@ def run_undo(
             if conn.execute("SELECT undone_by FROM ledger WHERE id = ?", (e.id,)).fetchone()[0]:
                 continue
             aid = e.target or ""
+            if e.action is Action.AI_OWN_ALBUM_RENAME:
+                if aid not in client.album_ids_named(str(e.after)):
+                    rep.add("undo_conflicts")  # renamed again, or gone
+                    continue
+                if live:
+                    with tx(conn):
+                        client.rename_album(aid, str(e.before))
+                        back = Change(e.instance, None, e.action, aid, e.after, e.before)
+                        record(conn, job_id, batch, back)
+                        mark_undone(conn, e.id, job_id)
+                rep.add("albums_renamed")
+                continue
             if e.action is Action.ALBUM_RENAME:
                 row = conn.execute(
                     "SELECT 1 FROM album_ids WHERE instance = ? AND value = ? AND album_id = ?",
@@ -340,8 +389,16 @@ def run_undo(
             elif kept_off and c.action in _TAG_ON:
                 # Held by the minor-safety filter: Siftar's tags stay off.
                 rep.add("tags_kept_off_for_safety")
+            elif kept_off and c.action in _OWN_ON and row["kind"] != JobKind.AI_CHANGE.value:
+                # An app had put it on and the safety check took it off. (What an
+                # app took off was the operator's own, and does come back.)
+                rep.add("own_kept_off_for_safety")
             elif kept_off and c.action is Action.AI_ALBUM_ADD:
                 rep.add("albums_kept_out_for_safety")  # likewise, an AI app's album place
+            elif c.action in _OWN_ON and c.after and gone(c):
+                # Nothing to put back; the rest of the item still is.
+                tag = c.action is Action.AI_OWN_TAG_ADD
+                rep.add("own_tags_gone" if tag else "own_albums_gone")
             elif c.action is Action.DESCRIBE and c.before is None:
                 # Siftar removed a block; its text was never kept, so it can't come back.
                 rep.add("blocks_not_restorable")
@@ -394,7 +451,7 @@ def run_undo(
                 if _FAMILY.get(c.action) == "tag":
                     if tags is None:
                         tags = client.asset_tags(asset_id)[1]
-                    want_on = c.action in _TAG_ON and bool(c.after)
+                    want_on = c.action in {*_TAG_ON, Action.AI_OWN_TAG_ADD} and bool(c.after)
                     if want_on != (target in tags):
                         if want_on:
                             client.add_tags(asset_id, [target])

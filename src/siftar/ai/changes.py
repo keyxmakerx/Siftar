@@ -30,7 +30,11 @@ map does (tagging/layer.py) and queues the usual dry run, which the operator
 writes for real.
 
 An app can't touch tags the operator put on items or items the operator put
-in albums: only what Siftar or an AI app put there comes off.
+in albums: only what Siftar or an AI app put there comes off. The exception is
+an app the operator opened their own tags and albums to (see ``own``). A change
+that names one of those always waits for a yes. Immich alone knows who has an
+own tag, so the items are looked up there when the practice run starts, and
+each one is checked again right before its write.
 """
 
 from __future__ import annotations
@@ -72,7 +76,7 @@ from ..tagging import registry
 from ..tagging.job import model_versions
 from ..tagging.safety import indicates_minor
 from ..tagging.vocab import load_mapping
-from . import marks, names, store
+from . import marks, names, own, store
 from .counts import hidden_items
 from .hidden import Hidden, fold
 from .permissions import Permission, Setting, read
@@ -161,14 +165,19 @@ def _tags(raw: object, *args: Any, need: bool, new: bool = False) -> list[str]:
     return sorted({_tag(t, *args, new=new) for t in raw})
 
 
-def _album(raw: object, conn: sqlite3.Connection, cfg: Config, instance: str) -> str:
-    """The title of a Siftar album the app may name."""
+def _album(
+    raw: object, conn: sqlite3.Connection, cfg: Config, instance: str, mine: own.Own
+) -> tuple[str, dict[str, str]]:
+    """The title of an album the app may name, and its id if it's the operator's."""
     if isinstance(raw, str):
         key = plain(raw, 200).casefold()
         prefix = _rules(cfg).album_prefix.casefold()
         for title in names.albums(conn, cfg, instance):
             if key in (title.casefold(), prefix + title.casefold()):
-                return title
+                return title, {}
+        for title, aid in mine.albums.items():
+            if fold(raw) == fold(title):
+                return title, {"own_album": aid}
     raise _no_name()
 
 
@@ -200,7 +209,12 @@ def _rule_titles(cfg: Config) -> set[str]:
 
 
 def _checked(
-    conn: sqlite3.Connection, cfg: Config, c: Connection, p: Permission, raw: Mapping[str, Any]
+    conn: sqlite3.Connection,
+    cfg: Config,
+    c: Connection,
+    p: Permission,
+    raw: Mapping[str, Any],
+    mine: own.Own,
 ) -> dict[str, Any]:
     """The change with every name resolved, or AiRefused."""
     h = names.filters(conn, cfg)
@@ -216,11 +230,22 @@ def _checked(
         to = _new_album(raw.get("to"), conn, cfg, c, h)
         if raw.get("album") is None:
             return {"op": "album_new", "to": to}
-        album = _album(raw["album"], conn, cfg, c.instance)
-        if album.casefold() in _rule_titles(cfg):
+        album, theirs = _album(raw["album"], conn, cfg, c.instance, mine)
+        if not theirs and album.casefold() in _rule_titles(cfg):
             # The rule would make an album with the old name again.
             raise AiRefused("album_used_by_rule")
-        return {"op": "album_rename", "album": album, "to": to}
+        return _untaught(
+            conn, c.instance, {"op": "album_rename", "album": album, "to": to, **theirs}
+        )
+    # An app may leave the parent off Siftar's tags. Where the operator has a tag
+    # of that very name, it means theirs, and Siftar's needs its full name.
+    at = ({**{fold(t): t for t in mine.tags}, **seen}, cfg, h)
+
+    def with_ids(body: dict[str, Any]) -> dict[str, Any]:
+        used = {t for k in ("with", "without", "add", "remove") for t in body.get(k, ())}
+        ids = {t: mine.tags[t] for t in sorted(used) if t in mine.tags}
+        return _untaught(conn, c.instance, body | ({"own_tags": ids} if ids else {}))
+
     out: dict[str, Any] = {
         "with": _tags(raw.get("with"), *at, need=True),
         "without": _tags(raw.get("without"), *at, need=False),
@@ -235,14 +260,27 @@ def _checked(
         }
         if not (out["add"] or out["remove"]) or set(out["add"]) & set(out["remove"]):
             raise AiRefused("invalid")
-        return out
+        return with_ids(out)
     if raw.get("do") not in ("add", "remove"):
         raise AiRefused("invalid")
-    return out | {
-        "op": "album_items",
-        "album": _album(raw.get("album"), conn, cfg, c.instance),
-        "do": raw["do"],
-    }
+    album, theirs = _album(raw.get("album"), conn, cfg, c.instance, mine)
+    return with_ids(out | {"op": "album_items", "album": album, "do": raw["do"], **theirs})
+
+
+def _untaught(conn: sqlite3.Connection, instance: str, body: dict[str, Any]) -> dict[str, Any]:
+    if _teaches(conn, instance, body):
+        raise AiRefused("used_as_examples")
+    return body
+
+
+def _teaches(conn: sqlite3.Connection, instance: str, body: Mapping[str, Any]) -> bool:
+    """Whether it changes something a learned tag has as its examples."""
+    ids = body.get("own_tags") or {}
+    changed = [t for k in ("add", "remove") for t in body.get(k, ()) if t in ids]
+    return any(own.taught(conn, instance, "tag", t, ids[t]) for t in changed) or (
+        "own_album" in body
+        and own.taught(conn, instance, "album", body["album"], body["own_album"])
+    )
 
 
 # -- asking --------------------------------------------------------------------------
@@ -269,12 +307,14 @@ def propose(
     p: Permission,
     raw: Mapping[str, Any],
     reason: object,
+    mine: own.Own | None = None,
 ) -> sqlite3.Row:
     """Check a change and set it going. The same change again returns the one
-    already there. The endpoint has checked that ``p`` isn't denied."""
+    already there. The endpoint has checked that ``p`` isn't denied. ``mine``: the
+    operator's own tags and albums, if this app may name them now."""
     if c.permissions.get(p, Setting.DENIED) is Setting.DENIED:
         raise AiRefused("denied")
-    body = json.dumps(_checked(conn, cfg, c, p, raw), sort_keys=True)
+    body = json.dumps(_checked(conn, cfg, c, p, raw, mine or own.Own()), sort_keys=True)
     old = conn.execute(
         "SELECT id FROM ai_changes WHERE conn_id = ? AND body = ? ORDER BY id DESC LIMIT 1",
         (c.id, body),
@@ -385,7 +425,8 @@ def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
             "connection": r["name"],
             "instance": r["instance"],
             "permission": r["permission"],
-            "body": json.loads(r["body"]),
+            "body": {k: v for k, v in json.loads(r["body"]).items() if not k.startswith("own_")},
+            "own": own.touches(json.loads(r["body"])),
             "reason": r["reason"],
             "state": s.value,
             "items": r["items"],
@@ -436,8 +477,15 @@ def _audit(conn: sqlite3.Connection, action: str) -> None:
 
 def _allowed(conn: sqlite3.Connection, r: sqlite3.Row) -> bool:
     """AI access is on, and the app still connected and not denied this."""
-    p = read(r["permissions"])[Permission(r["permission"])]
-    return store.enabled(conn) and r["revoked_at"] is None and p is not Setting.DENIED
+    now = read(r["permissions"])
+    need = {Permission(r["permission"])}
+    if own.touches(json.loads(r["body"])):
+        need.add(Permission.OWN_NAMES)
+    return (
+        store.enabled(conn)
+        and r["revoked_at"] is None
+        and all(now[p] is not Setting.DENIED for p in need)
+    )
 
 
 def _write(conn: sqlite3.Connection, r: sqlite3.Row) -> int:
@@ -522,8 +570,11 @@ class _Items:
         body: Mapping[str, Any],
     ) -> None:
         self.conn, self.cfg, self.instance, self.client = conn, cfg, instance, client
-        self.want = {fold(t) for t in body.get("with", ())}
-        self.none = {fold(t) for t in body.get("without", ())}
+        ids = body.get("own_tags") or {}
+        self.want = {fold(t) for t in body.get("with", ()) if t not in ids}
+        self.none = {fold(t) for t in body.get("without", ()) if t not in ids}
+        self.own_want = {ids[t] for t in body.get("with", ()) if t in ids}
+        self.own_none = {ids[t] for t in body.get("without", ()) if t in ids}
         self.h: Hidden | None = None
         self.away: set[str] = set()
         self.need: dict[str, str] | None = None
@@ -553,6 +604,29 @@ class _Items:
         if any(t not in by_id or self.h.items(by_id[t]) for t in tag_ids):
             return None
         return {fold(by_id[t]) for t in tag_ids}
+
+    def candidates(self) -> dict[str, set[str]]:
+        """Items to look at, with the tags Siftar has on them. For an own tag
+        Immich is asked; it may name a few too many (tags below it count
+        there), which ``own_fits`` sorts out one by one."""
+        have = marks.effective(self.conn, self.instance)
+        if not self.own_want:
+            return have
+        found: set[str] | None = None
+        for tag_id in sorted(self.own_want):
+            got = {a.id for page, _ in self.client.iter_assets(tag_ids=[tag_id]) for a in page}
+            found = got if found is None else found & got
+        seen = {
+            r["asset_id"]
+            for r in self.conn.execute(
+                "SELECT asset_id FROM assets WHERE instance = ? AND seen_at >= ?",
+                (self.instance, seen_since(self.conn, self.instance)),
+            )
+        }
+        return {a: have.get(a, set()) for a in (found or set()) & seen}
+
+    def own_fits(self, present: set[str]) -> bool:
+        return self.own_want <= present and not self.own_none & present
 
     def fits(self, asset_id: str, tag_ids: set[str]) -> bool:
         if not self.need or asset_id in self.away:
@@ -604,6 +678,14 @@ def run_change_job(
         aid = _album_id(conn, instance, body)
         return 0 if aid is None else int(client.album_sharing(aid))
 
+    def same_own() -> None:
+        """The operator's own tags and album are still the ones they approved."""
+        if own.touches(body) and (
+            not own.still_there(client, body) or _teaches(conn, instance, body)
+        ):
+            _set(conn, cid, state=State.STOPPED.value)
+            raise RailTripped(PauseReason.OPERATOR)
+
     def before_batch() -> None:
         verify(conn, instance, client)
         still_allowed()
@@ -633,6 +715,7 @@ def run_change_job(
         if live and fresh and r["decided_at"] <= _iso(_now() - YES_FOR):
             _set(conn, cid, state=State.EXPIRED.value)
             raise RailTripped(PauseReason.OPERATOR)
+        runner.guard(same_own)
         whole = body["op"] in ("album_new", "album_rename")
         if not live and fresh and not whole:
             runner.guard(before_batch)
@@ -651,7 +734,7 @@ def run_change_job(
         ),
         **kwargs,
     )
-    run = _Run(conn, cfg, instance, client, body, items, job_id, live, budget, rep.add)
+    run = _Run(conn, cfg, instance, client, body, items, job_id, live, budget, rep.add, cid)
     size = cfg.siftar.batch_size
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
@@ -683,7 +766,7 @@ def run_change_job(
 
 
 def _album_id(conn: sqlite3.Connection, instance: str, body: Mapping[str, Any]) -> str | None:
-    return album_steps.cached(conn, instance).get(body["album"])
+    return body.get("own_album") or album_steps.cached(conn, instance).get(body["album"])
 
 
 def _closed(conn: sqlite3.Connection, job_id: int, result: JobResult) -> JobResult:
@@ -700,7 +783,7 @@ def _closed(conn: sqlite3.Connection, job_id: int, result: JobResult) -> JobResu
 
 def _pick(conn: sqlite3.Connection, cid: int, instance: str, items: _Items) -> None:
     """Keep the ids of the items the change is about. Ids only, in the database."""
-    found = [a for a, t in marks.effective(conn, instance).items() if items.fits(a, t)]
+    found = [a for a, t in items.candidates().items() if items.fits(a, t)]
     with tx(conn):
         conn.execute("DELETE FROM ai_change_items WHERE change_id = ?", (cid,))
         conn.executemany(
@@ -720,7 +803,8 @@ def _finish(conn: sqlite3.Connection, cfg: Config, cid: int, live: bool, changed
     r = row(conn, cid)
     large = _large(conn, cfg, r["instance"], changed)
     alone = read(r["permissions"])[Permission(r["permission"])] is Setting.ALLOWED
-    if alone and not large and not r["shared"] and _allowed(conn, r):
+    theirs = own.touches(json.loads(r["body"]))
+    if alone and not (large or theirs or r["shared"]) and _allowed(conn, r):
         _write(conn, r)
     else:
         _set(conn, cid, state=State.WAITING.value)
@@ -741,10 +825,12 @@ class _Run:
         live: bool,
         budget: WriteBudget,
         count: Any,
+        cid: int,
     ) -> None:
         self.conn, self.cfg, self.instance, self.client = conn, cfg, instance, client
         self.body, self.items, self.job_id, self.live = body, items, job_id, live
-        self.budget, self.count = budget, count
+        self.budget, self.count, self.cid = budget, count, cid
+        self.own_tags: dict[str, str] = body.get("own_tags") or {}
 
     def _record(
         self, batch: int, asset: str | None, action: Action, target: str, **kw: Any
@@ -753,36 +839,71 @@ class _Run:
 
     def item(self, asset_id: str, batch: int) -> None:
         have = marks.effective(self.conn, self.instance, asset_id).get(asset_id, set())
-        if not self.items.fits(asset_id, have):
-            self.count("left_out_changed_since")
+        present = self.client.asset_tags(asset_id)[1] if self.own_tags else None
+        if not self.items.fits(asset_id, have) or (
+            present is not None and not self.items.own_fits(present)
+        ):
+            if self.live:
+                self.count("left_out_changed_since")
+            self._drop(asset_id)
             return
         done = (
-            self._tags(asset_id, have, batch)
+            self._tags(asset_id, have, batch, present)
             if self.body["op"] == "tags"
             else (self._place(asset_id, batch))
         )
         self.count("assets_changed" if done else "assets_unchanged")
+        if not done:
+            self._drop(asset_id)
 
-    def _tags(self, asset_id: str, have: set[str], batch: int) -> bool:
+    def _drop(self, asset_id: str) -> None:
+        """A practice run keeps exactly the items it counted."""
+        if not self.live:
+            with tx(self.conn):
+                self.conn.execute(
+                    "DELETE FROM ai_change_items WHERE change_id = ? AND asset_id = ?",
+                    (self.cid, asset_id),
+                )
+
+    def _tags(self, asset_id: str, have: set[str], batch: int, present: set[str] | None) -> bool:
         cached = registry.cached(self.conn, self.instance)
-        off = sorted({cached[t] for t in self.body["remove"] if t in cached} & have)
-        new = [t for t in self.body["add"] if cached.get(t) not in have]
+        theirs = self.own_tags
+        ours = {k: [t for t in self.body[k] if t not in theirs] for k in ("add", "remove")}
+        off = sorted({cached[t] for t in ours["remove"] if t in cached} & have)
+        new = [t for t in ours["add"] if cached.get(t) not in have]
+        now = present or set()
+        own_on = sorted({theirs[t] for t in self.body["add"] if t in theirs} - now)
+        own_off = sorted({theirs[t] for t in self.body["remove"] if t in theirs} & now)
         if len(have) - len(off) + len(new) > self.cfg.rails.max_tags_per_asset:
             self.count("tags_dropped_by_limit", len(new))
             new = []
-        if not new and not off:
+        if not (new or off or own_on or own_off):
             return False
-        _, present = self.client.asset_tags(asset_id)
+        if present is None:
+            _, present = self.client.asset_tags(asset_id)
         there = [t for t in new if cached.get(t) in present]  # the operator's own: not claimed
         new = [t for t in new if t not in there]
         self.count("tags_already_present", len(there))
-        if not new and not off:
+        if not (new or off or own_on or own_off):
             return False
         if not self.live:
-            self.count("tags_added", len(new))
-            self.count("tags_removed", len(off))
+            self.count("tags_added", len(new) + len(own_on))
+            self.count("tags_removed", len(off) + len(own_off))
             return True
         self.budget.acquire()
+        if own_on:
+            with tx(self.conn):
+                self.client.add_tags(asset_id, own_on)
+                for t in own_on:
+                    self._record(
+                        batch, asset_id, Action.AI_OWN_TAG_ADD, t, before=False, after=True
+                    )
+            self.count("tags_added", len(own_on))
+        for t in own_off:
+            with tx(self.conn):
+                self.client.remove_tag(asset_id, t)
+                self._record(batch, asset_id, Action.AI_OWN_TAG_REMOVE, t, before=True, after=False)
+            self.count("tags_removed")
         if new:
             ids, made = registry.ensure(
                 self.conn, self.client, self.instance, new, job_id=self.job_id, batch=batch
@@ -804,6 +925,7 @@ class _Run:
         return True
 
     def _place(self, asset_id: str, batch: int) -> bool:
+        theirs = self.body.get("own_album")
         aid = _album_id(self.conn, self.instance, self.body)
         if aid is None:
             self.count("album_gone")
@@ -812,7 +934,11 @@ class _Run:
         inside = aid in self.client.album_ids(asset_id)
         if inside == add:
             return False
-        if not add and asset_id not in marks.album_items(self.conn, self.instance, aid):
+        if (
+            not add
+            and not theirs
+            and asset_id not in marks.album_items(self.conn, self.instance, aid)
+        ):
             self.count("album_items_yours")  # the operator put it there: it stays
             return False
         if self.live:
@@ -822,7 +948,10 @@ class _Run:
                     self.client.add_to_album(aid, asset_id)
                 else:
                     self.client.remove_from_album(aid, asset_id)
-                act = Action.AI_ALBUM_ADD if add else Action.AI_ALBUM_REMOVE
+                if theirs:
+                    act = Action.AI_OWN_ALBUM_ADD if add else Action.AI_OWN_ALBUM_REMOVE
+                else:
+                    act = Action.AI_ALBUM_ADD if add else Action.AI_ALBUM_REMOVE
                 self._record(batch, asset_id, act, aid, before=not add, after=add)
         self.count("album_adds" if add else "album_removes")
         return True
@@ -857,6 +986,16 @@ class _Run:
             self.count("assets_changed")
             return
         old = self.body["album"]
+        if theirs := self.body.get("own_album"):
+            if self.live:
+                self.budget.acquire()
+                with tx(conn):
+                    self.client.rename_album(theirs, to)
+                    act = Action.AI_OWN_ALBUM_RENAME
+                    self._record(batch, None, act, theirs, before=old, after=to)
+            self.count("albums_renamed")
+            self.count("assets_changed")
+            return
         aid = cached.get(old)
         own = conn.execute(
             "SELECT adopted FROM owned WHERE instance = ? AND kind = 'album' AND object_id = ?",

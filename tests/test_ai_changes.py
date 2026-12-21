@@ -18,7 +18,14 @@ from siftar.rails import PAUSE_KV
 from siftar.tagging import layer, safety
 from siftar.testing.mock_immich import CANARY
 
-ASK = {**ALL, "tag_items": "ask", "merge_tags": "ask", "album_items": "ask", "edit_albums": "ask"}
+ASK = {
+    **ALL,
+    "own_names": "denied",
+    "tag_items": "ask",
+    "merge_tags": "ask",
+    "album_items": "ask",
+    "edit_albums": "ask",
+}
 SUN = "Siftar/Scene/Sun"
 
 

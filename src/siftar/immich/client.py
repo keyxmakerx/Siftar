@@ -219,6 +219,15 @@ class _NamedAlbumList(_Lenient):
     items: list[_NamedAlbum]
 
 
+class _UserAlbum(_AlbumOwner):
+    id: str
+    albumName: str = ""  # noqa: N815
+
+
+class _UserAlbumList(_Lenient):
+    items: list[_UserAlbum]
+
+
 class TagRef(_Lenient):
     """A tag: its id and full path. Only tags under Siftar's parent are kept."""
 
@@ -640,6 +649,18 @@ class ImmichClient:
         raw = self._request("GET", "/albums", asset_scoped=False)
         items = self._parse(_NamedAlbumList, {"items": raw}, asset_scoped=False).items
         return sorted(a.id for a in items if a.albumName == name)
+
+    def albums_of_user(self, user_id: str) -> dict[str, str]:
+        """Id -> name of the albums this user owns. Only for an AI app the
+        operator opened their own albums to; those of others are dropped."""
+        raw = self._request("GET", "/albums", asset_scoped=False)
+        items = self._parse(_UserAlbumList, {"items": raw}, asset_scoped=False).items
+        return {
+            a.id: a.albumName
+            for a in items
+            if (a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None))
+            == user_id
+        }
 
     def upsert_tags(self, paths: list[str]) -> dict[str, str]:
         """Create tags by full path (parents too). Returns path -> id for the paths asked."""

@@ -126,3 +126,32 @@ def album_items(conn: sqlite3.Connection, instance: str, album_id: str) -> set[s
     ):
         (out.add if r["action"] in adds else out.discard)(r["asset_id"])
     return out
+
+
+def own_added(conn: sqlite3.Connection, instance: str, asset_id: str, kind: str) -> set[str]:
+    """The operator's own tags (``kind`` "tag") or albums ("album") an AI app
+    put this item in, and that weren't theirs before: one an app took off and
+    then put back is the operator's again."""
+    add, off = {
+        "tag": (Action.AI_OWN_TAG_ADD, Action.AI_OWN_TAG_REMOVE),
+        "album": (Action.AI_OWN_ALBUM_ADD, Action.AI_OWN_ALBUM_REMOVE),
+    }[kind]
+    out: set[str] = set()
+    theirs: set[str] = set()
+    for r in conn.execute(
+        "SELECT l.action, l.target FROM ledger l JOIN jobs j ON j.id = l.job_id"
+        " WHERE l.instance = ? AND l.asset_id = ? AND l.undone_by IS NULL AND j.kind != 'undo'"
+        " AND l.action IN (?, ?) ORDER BY l.id",
+        (instance, asset_id, add.value, off.value),
+    ):
+        t = r["target"]
+        if r["action"] == add.value:
+            if t in theirs:
+                theirs.discard(t)
+            else:
+                out.add(t)
+        elif t in out:
+            out.discard(t)
+        else:
+            theirs.add(t)
+    return out
