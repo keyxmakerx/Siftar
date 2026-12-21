@@ -36,6 +36,7 @@ import pytest
 from PIL import Image
 from test_scoring import NAME, install_model
 
+from siftar.describe import blocks
 from siftar.health import BreakerConfig, CircuitBreaker
 from siftar.immich.client import ImmichClient
 from siftar.models.store import ModelStore
@@ -447,13 +448,24 @@ def test_the_other_calls_siftar_makes(live):
         assert isinstance(c.server_ocr(), bool)
         assert c.duplicates() == []
 
-        # Text blocks: onto an empty description and back to empty, and onto the user's own.
-        for i, mine in ((a, ""), (b, "Made-up words")):
+        # Siftar's text block, onto an empty description and onto the user's own,
+        # and off again. Each write waits for Immich to copy the one before to the
+        # item's sidecar file and read it back: a job never writes an item twice in
+        # a row, and Immich can lose one of two such writes to the same item.
+        block = blocks.clean(["made-up line one", "made-up line two"])
+        own = {a: "", b: "Made-up words"}
+        want = {i: dict(v) for i, v in before.items()}
+        for i, mine in own.items():
             assert c.description(i) == mine
-            c.set_description(i, mine + "\nA block")
-            assert c.description(i) == mine + "\nA block"
+            want[i]["description"] = blocks.add(mine, blocks.Kind.OCR, block)
+            c.set_description(i, want[i]["description"])
+        settles_at(main, want)
+        for i, mine in own.items():
+            now = c.description(i)
+            (found,) = blocks.find(now, blocks.Kind.OCR)
+            assert found.body == block and blocks.remove(now, found) == mine
             c.set_description(i, mine)
-            assert c.description(i) == mine
+        settles_at(main, before)
 
         # Small pages, and "changed since", which tag new uploads lives on.
         seen = [x.id for page, _ in c.iter_assets(page_size=5) for x in page]
