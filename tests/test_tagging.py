@@ -12,6 +12,7 @@ import pytest
 from siftar import config as config_mod
 from siftar.config import Config
 from siftar.db import tx, utcnow
+from siftar.describe.job import image_flagged
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobState
@@ -323,6 +324,57 @@ def test_safety_skip_removes_siftar_tags(env):
     assert res.report["assets_safety_skipped"] == 1
     assert env.siftar_tags(2) == set()
     assert USER_TAG["value"] in env.immich.tag_values(env.ids[2])
+
+
+def _second_model(env, status: str = "active") -> None:
+    """Another model for the same labels, so tags could still come from it."""
+    with tx(env.conn):
+        env.conn.execute(
+            "INSERT INTO models(name, version, files, source, status, updated_at)"
+            " VALUES ('second-tagger', '1.0.0', '[]', 'hf:x/y@0', ?, ?)",
+            (status, utcnow()),
+        )
+        for aid in env.ids:
+            scores.put(env.conn, "main", aid, "second-tagger", "1.0.0", {"sky": 0.9})
+    env.mapping_path.write_text(
+        MAPPING + '[[labels]]\nmodel = "second-tagger"\nlabel = "sky"\ntag = "Scene/Sky"\n'
+    )
+
+
+def _set_status(env, status: str) -> None:
+    with tx(env.conn):
+        env.conn.execute("UPDATE models SET status = ? WHERE name = ?", (status, MODEL))
+
+
+@pytest.mark.parametrize("status", ["tested", "retired", "held"])
+def test_a_switched_off_models_flags_still_stop_the_item(env, status):
+    _second_model(env)
+    env.score(2, {"sky": 0.9, "dog": 0.9, "child": 0.3})
+    _set_status(env, status)
+    _, res = env.dry_then_live()
+    assert res.state is JobState.DONE
+    assert res.report["assets_safety_skipped"] == 1
+    assert env.siftar_tags(2) == set()
+    # For safety only: its other scores make no tags (no Animal/Dog, no Beach).
+    assert env.siftar_tags(1) == {"Siftar/Scene/Sky"}
+    # Text jobs read the same flags.
+    assert image_flagged(env.conn, "main", env.ids[2])
+    assert not image_flagged(env.conn, "main", env.ids[1])
+
+
+def test_off_flags_use_the_latest_scores_only(env):
+    aid = env.ids[2]
+    env.score(2, {"child": 0.9})
+    _set_status(env, "tested")
+    assert scores.off_flagged(env.conn, "main", aid)
+    with tx(env.conn):
+        scores.put(env.conn, "main", aid, MODEL, "2.0.0", {"sky": 0.9, "child": 0.0})
+    assert not scores.off_flagged(env.conn, "main", aid)
+    assert not image_flagged(env.conn, "main", aid)
+    # With a version on, that version's scores decide, as before.
+    _set_status(env, "active")
+    assert not scores.off_flagged(env.conn, "main", aid)
+    assert image_flagged(env.conn, "main", aid)
 
 
 def test_shift_check_pauses_before_writing(env):

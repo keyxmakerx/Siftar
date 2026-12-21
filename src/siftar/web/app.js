@@ -360,6 +360,7 @@
     paused: "Siftar is paused. Resume it first, then switch.",
     busy: "A scoring or tagging job is running. Switch when it has finished.",
     dry_run_first: "Look at what would change first, then switch.",
+    not_active: "That model isn't switched on.",
     changed_since: "The model was switched since then, so this can't be put back.",
     nothing_to_undo: "There is nothing to switch back.",
     fetcher_unreachable: "Siftar's downloader can't be reached. Check that the fetcher is running and can see the requests folder.",
@@ -3436,20 +3437,44 @@
     off: "Siftar only looks for new versions when you press Check for updates.",
   };
 
+  // Said before a model goes off, when no other one can check pictures.
+  const lastSafety = (p) => p.last_safety
+    ? h("p.say", h("b", "This is the last model in use with the child-safety labels."),
+      " New pictures won't be checked by it. Your own tags and detector tags will wait until a model with these labels is on again. Items it already stopped stay stopped.")
+    : null;
+
   // Preview, confirm, then switch back. Resolves true if it switched.
   async function switchBack(jobId) {
     const p = await api(`jobs/${jobId}/undo`, { live: false });
     const yes = await confirmDialog({
       title: `Switch ${p.name} back?`,
-      body: [p.to
+      body: [!p.from
+        ? `${p.name} is switched on again, at version ${p.to}.`
+        : p.to
         ? `${p.name} goes back to version ${p.to}, which is still on disk. Version ${p.from} stays downloaded.`
         : `${p.name} is switched off again. Version ${p.from} stays downloaded.`,
-      "Photos keep the scores they already have from each version."],
+      lastSafety(p),
+      "Photos keep the scores they already have from each version."].filter(Boolean),
       ok: "Switch back",
     });
     if (!yes) return false;
     await api(`jobs/${jobId}/undo`, { live: true });
     return true;
+  }
+
+  // Dry run, confirm, then switch a model off. Undo: Switch back in History.
+  async function switchOff(name) {
+    const p = await api("models/switch-off", { name, live: false });
+    const yes = await confirmDialog({
+      title: `Switch ${name} off?`,
+      body: [`Siftar stops using ${name} for new scoring and tags. Version ${p.from} stays downloaded and tested, so you can switch it on again at any time.`,
+        lastSafety(p),
+        `${Number(p.assets_scored || 0).toLocaleString()} items keep the scores they already have from it. To undo this, use Switch back on this switch in History.`].filter(Boolean),
+      ok: "Switch off",
+    });
+    if (!yes) return;
+    await api("models/switch-off", { name, live: true });
+    render(true);
   }
 
   // Preview, confirm, then put a learned tag's earlier version back.
@@ -3887,9 +3912,13 @@
         if (await switchBack(ls.job)) render(true);
       }));
       recent.push(h("section.card.job",
-        h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p")),
+        ls.to
+          ? h("h3", `${ls.name} switched to version ${ls.to}`, pill("In use", "p"))
+          : h("h3", `${ls.name} switched off`, pill("Off", null)),
         h("div.act", back),
-        h("p", `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`),
+        h("p", ls.to
+          ? `${words(when(ls.at) || "recently")}${ls.from ? `, from version ${ls.from}` : ""}. The old version is kept, so switching back is instant.`
+          : `${words(when(ls.at) || "recently")}. Version ${ls.from} is kept, so switching it back on is instant.`),
         bslot));
     }
     out.push(card("Updates",
@@ -3916,13 +3945,16 @@
     if (!ms.length) {
       out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
     } else {
-      out.push(h("section.card", h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"))),
+      const tslot = h("div");
+      out.push(h("section.card", tslot, h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", ""))),
         h("tbody", ...ms.map((m) => {
           const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
           const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
           const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
-          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)));
+          const off = m.status === "active" ? btn("Switch off…", { kind: "g", icon: "pause" }) : null;
+          if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)), h("td", off));
         }))))));
     }
     out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));

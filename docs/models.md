@@ -146,6 +146,13 @@ Switching works like every other change Siftar makes:
    History. The old version stays on disk, so "Switch back" is instant.
    "Keep current" sets a ready version aside; "Test again" brings it back.
 
+**Switch off** in the Models table turns a model off, with the same dry run,
+rails and undo. The version stays downloaded and tested. Its scores make no
+more tags, but the child-safety filter still reads them: an item the model had
+stopped stays stopped. If it is the last model with the child-safety labels,
+the page says so first: new pictures won't be checked by it, and your own tags
+and detector tags wait until one is on again.
+
 From the command line:
 
 ```sh

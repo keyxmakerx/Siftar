@@ -12,6 +12,7 @@ import zlib
 from collections.abc import Mapping
 
 from ..db import utcnow
+from . import safety
 from .plan import Frames, ModelScores
 
 
@@ -85,6 +86,29 @@ def get(
             )
         )
     return out
+
+
+def off_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    """True if a model that is switched off had flagged this item for safety.
+
+    Switching a model off must not let go of items it stopped. So for every
+    model with no active version, its latest stored scores for the item still
+    go through the minor-safety filter. They are used for nothing else.
+    """
+    seen: set[str] = set()
+    for r in conn.execute(
+        "SELECT s.model, s.output FROM scores s WHERE s.instance = ? AND s.asset_id = ?"
+        " AND NOT EXISTS (SELECT 1 FROM models m WHERE m.name = s.model"
+        " AND m.status = 'active') ORDER BY s.created_at DESC, s.rowid DESC",
+        (instance, asset_id),
+    ):
+        if r["model"] in seen:
+            continue
+        seen.add(r["model"])
+        body = json.loads(zlib.decompress(r["output"]))
+        if safety.flagged({str(k): float(v) for k, v in body.get("s", {}).items()}):
+            return True
+    return False
 
 
 def _frames(body: dict) -> Frames | None:
