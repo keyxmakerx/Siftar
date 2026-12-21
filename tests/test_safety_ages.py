@@ -92,6 +92,13 @@ def test_every_age_on_the_right_side_of_18(form):
         "15 ye-\nars old",
         "NAME\nAGE\n15\nCITY",
         "Open 9 to 5\nsince 1917\naged\nfifteen",
+        # spaces lost
+        "15yrsoldgirl",
+        "15 year oldgirl",
+        "ages 13,14,15",
+        "ages 35,36,12",
+        "14.15.16 yo",
+        "12,13,14 years old",
     ],
 )
 def test_ages_under_18_hold(text):
@@ -106,6 +113,12 @@ def test_ages_under_18_hold(text):
         "fifteen years ago",
         "15 years",
         "15 years older",
+        "15 years oldest",
+        "15yearsolder",
+        "aged 35,36,37",
+        "35.36.37 yo",
+        "12.05.2020",
+        "1.2.3",
         "5 years later",
         "15",
         "Open 9 to 5",
@@ -160,7 +173,9 @@ def test_the_word_list_still_counts_in_text():
     assert text_flagged("The kid is here") and not under_18("The kid is here")
 
 
-@pytest.mark.parametrize("piece", ["5 ", "-\n", "age ", "ages 35, ", "twenty ", " ", "1", "years "])
+@pytest.mark.parametrize(
+    "piece", ["5 ", "5,", "5.", "-\n", "age ", "ages 35, ", "twenty ", " ", "1", "years "]
+)
 def test_long_text_is_read_quickly(piece):
     start = time.perf_counter()
     under_18(piece * (20_000 // len(piece)))

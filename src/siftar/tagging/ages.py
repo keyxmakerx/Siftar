@@ -65,7 +65,8 @@ _ANY_AGE = r"\d{1,3}(?![.,]?\d)"
 _YEARS = r"(?:years?|yrs?|y)(?:\W?s\b)?"
 _SHORTER = r"(?:months?|mos?|weeks?|wks?|days?)"
 _HALF = r"(?:\W*(?:and\s+a\s+half|and\s+a\s+quarter))?"
-_OLD = r"\W*(?:olds?\b|of\s+age\b)"
+# Not "older". What follows may have lost its space: 15yrsoldgirl.
+_OLD = r"\W*(?:old(?!er|est)|of\s+age\b)"
 _JOIN = r"(?:\s*[,&/\u2010-\u2015-]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+)"
 _ABOUT = (
     r"(?:(?:of|is|was|are|in|years?|group|range|limit|between|from|about|around|approximately"
@@ -99,11 +100,16 @@ _UNDER_18 = re.compile(
 # "35 years and 5 months old" is one age, not a child of 5 months.
 _AND_MONTHS = re.compile(rf"(\d\W*{_YEARS})[\s-]*(?:and[\s-]+)?\d+\W*{_SHORTER}(?=\W*(?:old|of)\b)")
 _BROKEN_WORD = re.compile(r"-[ ]*\n\s*")
+# "13,14,15" and "14.15.16" are lists, not decimals (a date's year is longer).
+_LIST = re.compile(
+    r"(?<![\d.,])\d{1,2}(?:,\d{1,2}){2,}(?![.,]?\d)|(?<![\d.,])\d{1,2}(?:\.\d{1,2}){2,}(?![.,]?\d)"
+)
 _FRACTION = re.compile("[\u00bc-\u00be]")
 
 
 def _found(text: str) -> bool:
-    return _UNDER_18.search(_AND_MONTHS.sub(r"\1", _NUMBER.sub(_digits, text))) is not None
+    s = _LIST.sub(lambda m: re.sub(r"[.,]", ", ", m[0]), _NUMBER.sub(_digits, text))
+    return _UNDER_18.search(_AND_MONTHS.sub(r"\1", s)) is not None
 
 
 def under_18(text: str) -> bool:

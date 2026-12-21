@@ -209,8 +209,7 @@ YES_SURE = 0.5
 YES_MAYBE = 0.2
 MIN_MASS = 0.5  # less than this on "yes" and "no" together is no answer
 # text_flagged reads written ages too, and far more ways of writing them. This
-# is kept beside it for the few it lets through: lists without spaces ("ages
-# 13,14,15") and words run together ("15yrsoldgirl").
+# second look is kept beside it; either one holds the picture.
 _YOUNG = re.compile(
     r"(?<!\d)(?:\d|1[0-7])[\s-]*(?:(?:years?|yrs?)[\s-]*old|y[./]?o\b)"
     r"|\bage[ds]?\W{0,3}(?:\d|1[0-7])(?!\d)",

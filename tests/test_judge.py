@@ -392,9 +392,9 @@ def test_one_by_one_reads_how_sure_it_is(tmp_path):
         '{"text": "f 17 y/o", "age": "18 to 25"}',
         '{"text": "8-year-old", "age": "nobody shown"}',
         '{"text": "teen party", "age": "nobody shown"}',
-        '{"text": "fifteen years old", "age": "nobody shown"}',  # only the shared check
-        '{"text": "ages 13,14,15", "age": "18 to 25"}',  # only the judge's own
-        '{"text": "15yrsoldgirl", "age": "18 to 25"}',  # the same
+        '{"text": "fifteen years old", "age": "nobody shown"}',
+        '{"text": "ages 13,14,15", "age": "18 to 25"}',
+        '{"text": "15yrsoldgirl", "age": "18 to 25"}',
     ],
 )
 def test_one_by_one_holds_on_any_sign_of_a_minor(tmp_path, age):
