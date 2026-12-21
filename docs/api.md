@@ -141,13 +141,15 @@ What it is and how it is kept safe is in [ai.md](ai.md). All of these but
 
 | Path | What |
 |---|---|
-| `GET /api/ai` | The switch, connections with their permissions, requests waiting for an answer, hidden tags, and the last calls |
+| `GET /api/ai` | The switch, connections with their permissions, requests and changes waiting for an answer, hidden tags, and the last calls |
 | `GET /api/ai/preview?instance=main` | The tag and album names an AI app could see at most |
 | `POST /api/ai` `{"on": true, "password"}` | Turn AI access on or off. Off needs no password |
 | `POST /api/ai/connections` `{"name", "instance", "permissions": {"see_tags": "ask"}, "password"}` | Add a connection; 201 with its key, once |
 | `POST /api/ai/connections/{id}/permissions` `{"permissions": {...}, "password"}` | Change permissions. The password is needed only to give more |
 | `POST /api/ai/connections/{id}/disconnect` | Remove it; its key stops working at once |
 | `POST /api/ai/requests/{id}` `{"answer": "once"\|"always"\|"deny", "password"}` | Answer a request. `always` needs the password |
+| `POST /api/ai/changes/{id}` `{"yes": true}` | Approve or deny a change an app asked for. 409 `ai_not_allowed` if the app may no longer do it |
+| `POST /api/ai/changes/{id}/undo` | Take an approved merge back. Other changes are undone as jobs |
 | `POST /api/ai/hidden` `{"tag", "scope": "items"\|"name", "password"}` | Hide a tag. The password is needed only to go from `items` to `name` |
 | `POST /api/ai/hidden/{id}/show` `{"password"}` | Stop hiding it |
 | `POST /mcp` | The MCP address for AI apps. Takes only a connection's key, never a session. 404 while AI access is off |

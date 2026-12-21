@@ -232,6 +232,10 @@ def _run_claimed(
                 from .check.job import run_check_job
 
                 run_check_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.AI_CHANGE:
+                from .ai.changes import run_change_job
+
+                run_change_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 

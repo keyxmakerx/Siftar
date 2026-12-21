@@ -65,10 +65,14 @@ first). The accuracy check and second opinions each need a small change to
   See [docs/judge.md](docs/judge.md).
 - **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
   It is off until you turn it on. Each app gets its own key and permissions
-  (allowed, ask me or denied), which you can change at any time. For now an
-  app can see tag names, how many items each tag has, and album names; it
-  can't change anything. Tags can be hidden from every AI app. See
-  [docs/ai.md](docs/ai.md). Database version 20.
+  (allowed, ask me or denied), which you can change at any time. It can see
+  tag names, how many items each tag has, and album names. Tags can be hidden
+  from every AI app. See [docs/ai.md](docs/ai.md). Database version 20.
+- AI apps can ask to change things: put Siftar's tags on items or take them
+  off, merge and rename tags, and make, rename and fill Siftar's albums. Siftar
+  counts what would change first, and you approve it unless you allowed that
+  kind of change. History can undo it. What an app changes never makes a rule
+  send anything to the trash. Database version 22.
 
 ### Changed
 

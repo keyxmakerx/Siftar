@@ -6,7 +6,9 @@ against the asset's other tags:
 * a planned tag Siftar has not written is added (unless the asset already
   has it, in which case it is left alone and not claimed),
 * a tag Siftar wrote that is no longer planned is removed,
-* tags the user added, or that other tools added, are never touched.
+* tags the user added, or that other tools added, are never touched,
+* a tag an AI app put on stays, and one it took off stays off (ai/marks.py),
+  except on an item the child-safety check stops: Siftar takes off both.
 
 Each call to Immich runs in its own transaction with the ledger rows that
 describe it, so a failure halfway leaves the ledger matching the server.
@@ -18,6 +20,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 
+from ..ai import marks
 from ..db import tx
 from ..immich.client import ImmichClient
 from ..ledger import Action, Change, current_targets, record
@@ -78,20 +81,30 @@ class TagWriter:
                 out.add("new:" + p)
         return out
 
-    def apply(self, asset_id: str, want: Iterable[str], batch: int) -> None:
-        """Bring Siftar's tags on ``asset_id`` to ``want`` (full tag paths)."""
+    def apply(
+        self, asset_id: str, want: Iterable[str], batch: int, *, safety_skip: bool = False
+    ) -> None:
+        """Bring Siftar's tags on ``asset_id`` to ``want`` (full tag paths).
+        ``safety_skip``: the child-safety check stopped this item."""
         want_ids = self._ids(want, batch)
         have = self.written(asset_id)
         add = want_ids - have
         remove = have - want_ids
+        ai_on, ai_off = marks.of(self.conn, self.instance, asset_id)
+        self.report.add("tags_left_off_by_ai", len(add & ai_off))
+        add -= ai_off
+        remove -= ai_on
+        ai_strip = ai_on if safety_skip else set()
+        if safety_skip:
+            remove |= have & ai_on
         self.report.add("tags_kept", len(have & want_ids))
-        if not add and not remove:
+        if not add and not remove and not ai_strip:
             self.report.add("assets_unchanged")
             return
         self.report.add("assets_changed")
         if not self.live:
             self.report.add("tags_added", len(add))
-            self.report.add("tags_removed", len(remove))
+            self.report.add("tags_removed", len(remove | ai_strip))
             return
 
         assert self.client is not None
@@ -105,18 +118,22 @@ class TagWriter:
                 for t in put:
                     record(self.conn, self.job_id, batch, self._change(asset_id, True, t))
             self.report.add("tags_added", len(put))
-        for t in sorted(remove):
+        for t in sorted(remove | ai_strip):
             on = t in present
+            actions = [Action.TAG_REMOVE] if t in remove else []
+            if t in ai_strip:
+                actions.append(Action.AI_TAG_REMOVE)
             with tx(self.conn):
                 if on:
                     self.client.remove_tag(asset_id, t)
                 # Recorded either way, so the ledger stops counting it as Siftar's.
-                record(
-                    self.conn,
-                    self.job_id,
-                    batch,
-                    Change(self.instance, asset_id, Action.TAG_REMOVE, t, before=on, after=False),
-                )
+                for action in actions:
+                    record(
+                        self.conn,
+                        self.job_id,
+                        batch,
+                        Change(self.instance, asset_id, action, t, before=on, after=False),
+                    )
             self.report.add("tags_removed" if on else "tags_gone_already")
 
     def _change(self, asset_id: str, add: bool, tag_id: str) -> Change:

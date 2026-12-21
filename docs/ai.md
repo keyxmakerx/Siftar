@@ -11,13 +11,19 @@ It is off until you turn it on in **Settings > AI access**.
 
 ## What an app can do
 
-For now, an AI app can only read. It can't change anything.
+An AI app never sees pictures or single items. It works with tag and album
+names, and asks for changes by tag, such as "put Summer on everything with
+Beach but not Snow".
 
 | Permission | What it opens |
 |---|---|
 | See tag names | The names of the tags Siftar made. Your own Immich tags are never listed |
 | See how many items each tag has | Numbers only, never which items. Needs tag names too |
 | See album names | The names of the albums Siftar made |
+| Put tags on items, or take them off | Siftar's tags, on every item that has certain tags. It may make a new tag |
+| Merge or rename tags | One tag written as another, on all your servers |
+| Put items in albums, or take them out | Siftar's albums, for every item that has certain tags |
+| Make and rename albums | Siftar's albums, and none that your rules use |
 
 There is no permission for pictures, file names, places, people, descriptions,
 text in pictures, keys, accounts or settings. An AI app can't get them.
@@ -37,6 +43,48 @@ permissions.
 
 A request may come with a reason. The AI app wrote it, so read it as a claim,
 not as a fact.
+
+## Changes
+
+Every change is worked out first, and nothing is written until it is counted.
+
+1. The app asks, for example: on items with Beach, add Summer.
+2. Siftar does a practice run and counts the items that would change.
+3. With **Ask me**, the change waits in Settings > AI access. You see what it
+   does and to how many items, and press **Approve** or **Deny**. With
+   **Allowed**, it goes on by itself, unless it changes more than a quarter of
+   your library (`rails.large_change_ratio`): then it asks you anyway.
+4. Siftar makes the change, within its usual write limits. **Undo** in History
+   puts it back.
+
+Your yes covers those items and that change only. It can't reach an item the
+practice run didn't count, and it lapses if Siftar can't start within a day.
+Turning AI access off, disconnecting the app or setting the permission to
+Denied stops a change that is under way.
+
+What a change never does:
+
+- **Your own tags and albums** are left alone. An app can take off only tags
+  that Siftar or an AI app put on, and take items out of an album only if
+  Siftar or an AI app put them in.
+- **Nothing goes to the trash** because of an AI app. Your rules look only at
+  tags the models chose, so a tag an app adds or takes off never makes a rule
+  match or stop matching.
+- **Hidden items** and items the child-safety check hasn't cleared are never
+  changed. If the check stops an item later, tags from AI apps come off it as
+  well at the next tag run.
+
+A tag run doesn't undo what an app did: a tag it added stays, and one it took
+off stays off.
+
+**Merging or renaming a tag** works like the tag mapping's own merges
+([tagging.md](tagging.md)). Once you approve, Siftar saves the merge and queues
+a tag dry run. Items change when you write that dry run. A tag that an AI app
+put on an item itself keeps its old name. **Undo** next to the merge takes it
+back, as long as nothing was saved to the mapping after it.
+
+An app can have five changes open at a time. If a name can't be used, the app
+gets the same answer whether it is hidden, unknown or not allowed.
 
 ## Connecting an app
 

@@ -11,6 +11,10 @@ class Permission(enum.StrEnum):
     SEE_TAGS = "see_tags"
     SEE_COUNTS = "see_counts"
     SEE_ALBUMS = "see_albums"
+    TAG_ITEMS = "tag_items"  # put Siftar's tags on items, or take them off
+    MERGE_TAGS = "merge_tags"  # one tag written as another: merge or rename
+    ALBUM_ITEMS = "album_items"  # put items in Siftar's albums, or take them out
+    EDIT_ALBUMS = "edit_albums"  # make and rename Siftar's albums
 
 
 class Setting(enum.StrEnum):

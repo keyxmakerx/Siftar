@@ -82,7 +82,8 @@ def _iso(t: _dt.datetime) -> str:
     return t.isoformat(timespec="seconds")
 
 
-def _audit(conn: sqlite3.Connection, action: str) -> None:
+def audit(conn: sqlite3.Connection, action: str) -> None:
+    """Call inside a transaction."""
     conn.execute(
         "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', ?, NULL)",
         (utcnow(), action),
@@ -108,7 +109,7 @@ def enabled(conn: sqlite3.Connection) -> bool:
 def set_enabled(conn: sqlite3.Connection, on: bool) -> None:
     with tx(conn):
         kv_set(conn, ENABLED_KV, "1" if on else None)
-        _audit(conn, "ai.on" if on else "ai.off")
+        audit(conn, "ai.on" if on else "ai.off")
 
 
 # -- connections ---------------------------------------------------------------
@@ -143,7 +144,7 @@ def create(
             " VALUES (?, ?, ?, ?, ?)",
             (name, instance, sha(key), dump({**read(None), **permissions}), utcnow()),
         )
-        _audit(conn, "ai.connect")
+        audit(conn, "ai.connect")
     return int(cur.lastrowid or 0), key
 
 
@@ -185,7 +186,7 @@ def set_permissions(
                 conn.execute(
                     "DELETE FROM ai_requests WHERE conn_id = ? AND permission = ?", (cid, p.value)
                 )
-        _audit(conn, "ai.permissions")
+        audit(conn, "ai.permissions")
 
 
 def revoke(conn: sqlite3.Connection, cid: int) -> None:
@@ -193,7 +194,7 @@ def revoke(conn: sqlite3.Connection, cid: int) -> None:
         _get(conn, cid)
         conn.execute("UPDATE ai_connections SET revoked_at = ? WHERE id = ?", (utcnow(), cid))
         conn.execute("DELETE FROM ai_requests WHERE conn_id = ?", (cid,))
-        _audit(conn, "ai.disconnect")
+        audit(conn, "ai.disconnect")
 
 
 # -- requests ------------------------------------------------------------------
@@ -312,7 +313,7 @@ def answer(conn: sqlite3.Connection, rid: int, how: Answer) -> None:
         )
         if cur.rowcount != 1:
             raise KeyError("request")
-        _audit(conn, "ai.approve" if yes else "ai.deny")
+        audit(conn, "ai.approve" if yes else "ai.deny")
 
 
 # -- hidden tags ---------------------------------------------------------------
@@ -339,7 +340,7 @@ def hide(conn: sqlite3.Connection, tag: str, scope: Scope, *, may_show: bool) ->
             " ON CONFLICT(tag_key) DO UPDATE SET scope = excluded.scope",
             (tag, key, scope.value, utcnow()),
         )
-        _audit(conn, "ai.hide")
+        audit(conn, "ai.hide")
 
 
 def show(conn: sqlite3.Connection, hid: int) -> None:
@@ -348,7 +349,7 @@ def show(conn: sqlite3.Connection, hid: int) -> None:
         cur = conn.execute("DELETE FROM ai_hidden WHERE id = ?", (hid,))
         if cur.rowcount != 1:
             raise KeyError("hidden")
-        _audit(conn, "ai.show")
+        audit(conn, "ai.show")
 
 
 # -- the log -------------------------------------------------------------------

@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from ..ai import names, store
+from ..ai import changes, names, store
 from ..ai.hidden import TAG_MAX, Scope
 from ..ai.permissions import Permission, Setting
 from ..ai.store import AiRefused, Answer
@@ -48,6 +48,10 @@ class PermissionsBody(_Body):
 
 class AnswerBody(_Body):
     answer: Answer
+
+
+class ChangeBody(_Body):
+    yes: bool
 
 
 class HideBody(_Body):
@@ -87,6 +91,7 @@ def routes(
         eff = servers(conn)
         return {
             **store.view(conn),
+            "changes": changes.view(conn),
             "servers": [i.name for i in eff.instances],
             "public_url": cfg.api.public_url,
         }
@@ -140,6 +145,17 @@ def routes(
         store.answer(conn, _id(request), b.answer)
         return shown(conn)
 
+    def post_change(conn, request, body):  # noqa: ANN001, ANN202
+        """The answer to one change, for exactly what the page showed."""
+        b = ChangeBody.model_validate(body)
+        changes.answer(conn, cfg, _id(request), b.yes)
+        return shown(conn)
+
+    def post_change_undo(conn, request, body):  # noqa: ANN001, ANN202
+        _Body.model_validate(body)
+        changes.undo_merge(conn, _id(request))
+        return shown(conn)
+
     def post_hide(conn, request, body):  # noqa: ANN001, ANN202
         b = HideBody.model_validate(body)
         if b.password is not None:
@@ -161,6 +177,8 @@ def routes(
         Route("/api/ai/connections/{id}/permissions", guarded(post_permissions), methods=["POST"]),
         Route("/api/ai/connections/{id}/disconnect", guarded(post_revoke), methods=["POST"]),
         Route("/api/ai/requests/{id}", guarded(post_answer), methods=["POST"]),
+        Route("/api/ai/changes/{id}", guarded(post_change), methods=["POST"]),
+        Route("/api/ai/changes/{id}/undo", guarded(post_change_undo), methods=["POST"]),
         Route("/api/ai/hidden", guarded(post_hide), methods=["POST"]),
         Route("/api/ai/hidden/{id}/show", guarded(post_show), methods=["POST"]),
     ]

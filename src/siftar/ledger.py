@@ -22,6 +22,10 @@ class Action(enum.StrEnum):
     TAG_ADD = "tag.add"
     TAG_REMOVE = "tag.remove"
     TAG_CREATE = "tag.create"
+    # A tag an AI app put on or took off (see ai/marks.py). Kept apart from
+    # tag.add/remove so the tag plan and the rules never act on it.
+    AI_TAG_ADD = "ai.tag_add"
+    AI_TAG_REMOVE = "ai.tag_remove"
     ALBUM_ADD = "album.add"
     ALBUM_REMOVE = "album.remove"
     ALBUM_CREATE = "album.create"
@@ -29,6 +33,7 @@ class Action(enum.StrEnum):
     ALBUM_ADOPT = "album.adopt"  # one of the user's albums, now managed by Siftar
     # An item the user put in a Siftar album, moved by a merge. Kept apart from
     # album.add/remove so the rules never later take it out of its new album.
+    # An AI app's album changes are recorded the same way, for the same reason.
     ALBUM_MERGE_IN = "album.merge_in"
     ALBUM_MERGE_OUT = "album.merge_out"
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
@@ -48,6 +53,8 @@ class Action(enum.StrEnum):
 _INVERSE: dict[Action, Action] = {
     Action.TAG_ADD: Action.TAG_REMOVE,
     Action.TAG_REMOVE: Action.TAG_ADD,
+    Action.AI_TAG_ADD: Action.AI_TAG_REMOVE,
+    Action.AI_TAG_REMOVE: Action.AI_TAG_ADD,
     Action.ALBUM_ADD: Action.ALBUM_REMOVE,
     Action.ALBUM_REMOVE: Action.ALBUM_ADD,
     Action.ASSET_UPDATE: Action.ASSET_UPDATE,

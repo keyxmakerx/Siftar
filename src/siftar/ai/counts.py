@@ -20,7 +20,7 @@ import datetime as _dt
 import hashlib
 import json
 import sqlite3
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable
 
 from .. import safelog
@@ -30,12 +30,11 @@ from ..db import kv_get, kv_set, tx, utcnow
 from ..immich.client import ImmichClient
 from ..instances import verify
 from ..inventory import seen_since
-from ..ledger import Action
 from ..safelog import Event, Ref
 from ..tagging import registry
 from ..tagging.job import model_versions
 from ..tagging.vocab import load_mapping
-from . import names
+from . import marks, names
 from .hidden import Hidden, load
 
 COUNTED = Event("ai.counted")
@@ -113,9 +112,9 @@ def count(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichCl
     out: Counter[str] = Counter()
     cleared = 0
     if now is not None and need:
-        away = _hidden_items(conn, h, client)
+        away = hidden_items(conn, h, client)
         by_id = registry.reverse(conn, instance)
-        for asset_id, tag_ids in _written(conn, instance).items():
+        for asset_id, tag_ids in marks.effective(conn, instance).items():
             # An id with no name any more can't be compared with the hidden tags.
             if asset_id in away or any(t not in by_id or h.items(by_id[t]) for t in tag_ids):
                 continue
@@ -135,25 +134,7 @@ def count(conn: sqlite3.Connection, cfg: Config, instance: str, client: ImmichCl
     return cleared
 
 
-def _written(conn: sqlite3.Connection, instance: str) -> dict[str, set[str]]:
-    """Item -> ids of the tags Siftar has on it, for items the last library check
-    still saw."""
-    out: dict[str, set[str]] = defaultdict(set)
-    for r in conn.execute(
-        "SELECT l.asset_id, l.action, l.target FROM ledger l JOIN assets a"
-        " ON a.instance = l.instance AND a.asset_id = l.asset_id AND a.seen_at >= ?"
-        " WHERE l.instance = ? AND l.undone_by IS NULL AND l.target IS NOT NULL"
-        " AND l.action IN (?, ?) ORDER BY l.id",
-        (seen_since(conn, instance), instance, Action.TAG_ADD.value, Action.TAG_REMOVE.value),
-    ):
-        if r["action"] == Action.TAG_ADD.value:
-            out[r["asset_id"]].add(r["target"])
-        else:
-            out[r["asset_id"]].discard(r["target"])
-    return {a: t for a, t in out.items() if t}
-
-
-def _hidden_items(conn: sqlite3.Connection, h: Hidden, client: ImmichClient) -> set[str]:
+def hidden_items(conn: sqlite3.Connection, h: Hidden, client: ImmichClient) -> set[str]:
     """Ids of the items that carry a tag whose items are hidden, from Immich."""
     if not h.rows:
         return set()

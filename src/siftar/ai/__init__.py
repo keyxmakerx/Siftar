@@ -12,6 +12,10 @@ goes to whoever runs that app, so everything here fails closed:
   (``hidden``, ``names``, ``counts``).
 * Pictures, file names, places, people, descriptions and text read from
   pictures are never offered. There is no permission for them.
+* **Changes** are named by tag, never by item. Each is counted in a practice
+  run first, then waits for the operator's yes unless they allowed that kind
+  (``changes``). They are kept apart from the tag plan and the rules
+  (``marks``), and can be undone.
 
 The endpoint itself is ``api/mcp.py``, the page's routes ``api/ai_routes.py``.
 """

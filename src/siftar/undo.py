@@ -32,6 +32,8 @@ from .tagging import safety
 UNDOABLE = {
     Action.TAG_ADD,
     Action.TAG_REMOVE,
+    Action.AI_TAG_ADD,
+    Action.AI_TAG_REMOVE,
     Action.ALBUM_ADD,
     Action.ALBUM_REMOVE,
     Action.ASSET_UPDATE,
@@ -48,6 +50,8 @@ _ALBUM_KEY = "~albums"  # where the run meets the album-level changes
 _FAMILY = {
     Action.TAG_ADD: "tag",
     Action.TAG_REMOVE: "tag",
+    Action.AI_TAG_ADD: "tag",
+    Action.AI_TAG_REMOVE: "tag",
     Action.ALBUM_ADD: "album",
     Action.ALBUM_REMOVE: "album",
     Action.ASSET_UPDATE: "field",
@@ -59,6 +63,7 @@ _FAMILY = {
     Action.DESCRIBE: "describe",
 }
 
+_TAG_ON = {Action.TAG_ADD, Action.AI_TAG_ADD}
 
 UNDO_KINDS = {
     JobKind.TAG.value,
@@ -67,6 +72,7 @@ UNDO_KINDS = {
     JobKind.OCR.value,
     JobKind.CAPTION.value,
     JobKind.SPEECH.value,
+    JobKind.AI_CHANGE.value,
     JobKind.JUDGE.value,
 }
 
@@ -210,6 +216,8 @@ def run_undo(
             {
                 Action.TAG_ADD: "tags_added",
                 Action.TAG_REMOVE: "tags_removed",
+                Action.AI_TAG_ADD: "tags_added",
+                Action.AI_TAG_REMOVE: "tags_removed",
                 Action.ALBUM_ADD: "album_adds",
                 Action.ALBUM_REMOVE: "album_removes",
                 Action.ASSET_UPDATE: "fields_set",
@@ -330,7 +338,7 @@ def run_undo(
         for e, c in pending:
             if _later_touch(conn, e):
                 rep.add("undo_conflicts")
-            elif kept_off and c.action is Action.TAG_ADD:
+            elif kept_off and c.action in _TAG_ON:
                 # Held by the minor-safety filter: Siftar's tags stay off.
                 rep.add("tags_kept_off_for_safety")
             elif c.action is Action.DESCRIBE and c.before is None:
@@ -382,10 +390,10 @@ def run_undo(
                 _undo_block(conn, client, e, c, job_id, batch, rep)
                 continue
             with tx(conn):
-                if c.action in (Action.TAG_ADD, Action.TAG_REMOVE):
+                if _FAMILY.get(c.action) == "tag":
                     if tags is None:
                         tags = client.asset_tags(asset_id)[1]
-                    want_on = c.action is Action.TAG_ADD and bool(c.after)
+                    want_on = c.action in _TAG_ON and bool(c.after)
                     if want_on != (target in tags):
                         if want_on:
                             client.add_tags(asset_id, [target])

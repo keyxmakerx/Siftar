@@ -13,6 +13,10 @@
     see_tags: ["See tag names", "The names of Siftar's tags. Your own Immich tags are never listed."],
     see_counts: ["See how many items each tag has", "Numbers only, never which items. Needs tag names too."],
     see_albums: ["See album names", "The names of the albums Siftar made."],
+    tag_items: ["Put tags on items, or take them off", "By tag, for example everything with Beach. Only Siftar's tags, never the ones you added. Needs tag names too."],
+    merge_tags: ["Merge or rename tags", "On all your servers. Items change after you write the practice run. Needs tag names too."],
+    album_items: ["Put items in albums, or take them out", "Only Siftar's albums. Items you put in an album yourself stay. Needs tag and album names too."],
+    edit_albums: ["Make and rename albums", "Only Siftar's albums, and none that your rules use. Needs album names too."],
   };
   const SETTINGS = [["allowed", "Allowed"], ["ask", "Ask me"], ["denied", "Denied"]];
   const RANK = { denied: 0, ask: 1, allowed: 2 };
@@ -22,6 +26,11 @@
     count_tags: "Asked for counts",
     list_albums: "Asked for album names",
     request_permission: "Asked for a permission",
+    change_item_tags: "Asked to change tags on items",
+    merge_tags: "Asked to merge tags",
+    change_album_items: "Asked to change what's in an album",
+    edit_album: "Asked to make or rename an album",
+    list_changes: "Checked its changes",
   };
   const permName = (p) => (PERMS[p] ? PERMS[p][0] : p);
 
@@ -62,7 +71,7 @@
       h("h2", "AI access ", v.enabled ? pill("On", "ok") : pill("Off")),
       h("p.say", "Lets an AI app you choose work with Siftar's tags and albums, through a standard called MCP."),
       checkLine("warn", "What an AI app reads leaves this server", "Tag and album names you let it see go to the company that runs the app. Hide any you want kept private."),
-      checkLine("ok", "Never shared", "Pictures, file names, places, people, descriptions and text in pictures. There is no setting for them."),
+      checkLine("ok", "Never shared", "Pictures, file names, places, people, descriptions and text in pictures. There is no setting for them. An app also never sees which items a tag is on."),
       h("div.head", b), slot);
   }
 
@@ -91,6 +100,62 @@
             r.reason ? h("span.meta", "Reason, written by the AI: ", h("q", r.reason)) : null),
           h("div.acts", once, always, deny));
       }), slot);
+  }
+
+  // ----------------------------------------------------------------- changes
+
+  const list = (a, word) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} ${word} ${a[a.length - 1]}`);
+
+  // One change in words. Every name comes from the checked change itself.
+  function sentence(b) {
+    const which = () => `items with ${list(b.with, "and")}${b.without.length ? `, but not ${list(b.without, "or")}` : ""}`;
+    if (b.op === "merge") return b.tags.length === 1 ? `Turn the tag ${b.tags[0]} into ${b.into}` : `Merge the tags ${list(b.tags, "and")} into ${b.into}`;
+    if (b.op === "album_new") return `Make a new album called ${b.to}`;
+    if (b.op === "album_rename") return `Rename the album ${b.album} to ${b.to}`;
+    if (b.op === "album_items") return b.do === "add" ? `Put ${which()} in the album ${b.album}` : `Take ${which()} out of the album ${b.album}`;
+    const add = b.add.length ? `add ${list(b.add, "and")}` : "";
+    const off = b.remove.length ? `take off ${list(b.remove, "and")}` : "";
+    return `On ${which()}: ${[add, off].filter(Boolean).join(", and ")}`;
+  }
+
+  const STATES = {
+    counting: ["Being counted"], waiting: ["Waits for you", "warn"], writing: ["Being made", "warn"], done: ["Done", "ok"], nothing: ["Nothing to change"],
+    denied: ["Denied"], stopped: ["Stopped", "err"], expired: ["Waited too long"], undone: ["Undone"],
+  };
+  const byItem = (b) => ["tags", "album_items"].includes(b.op);
+
+  function changesCard(v) {
+    if (!v.changes.length) return slotFor("changes");
+    const slot = slotFor("changes");
+    const wait = v.changes.filter((c) => c.state === "waiting");
+    const rest = v.changes.filter((c) => c.state !== "waiting");
+    const send = (b, c, yes) => act(b, slot, async () => {
+      const line = !yes ? checkLine("ok", "Denied.", "It can't ask for the same change again for a day.")
+        : c.body.op === "merge" ? checkLine("ok", "Merged.", "A dry run is queued. Items change when you write it, on Jobs.")
+          : checkLine("ok", "Approved.", "Siftar makes the change now. You can undo it in History.");
+      paint(await api(`ai/changes/${c.id}`, { yes }), "changes", line);
+    });
+    return h("section.card", h("h2", "Changes AI apps asked for ", wait.length ? pill(num(wait.length), "warn") : null),
+      ...wait.map((c) => {
+        const yes = btn("Approve", { onclick: () => send(yes, c, true) });
+        const no = btn("Deny", { kind: "x", onclick: () => send(no, c, false) });
+        return h("div.wait.airq", h("span.dot.warn"),
+          h("div.t", h("b", `${sentence(c.body)}.`),
+            h("span", `${c.connection} asks, ${when(c.at)}. ${byItem(c.body) ? `${num(c.items)} ${c.items === 1 ? "item changes" : "items change"} on ${c.instance}.` : c.body.op === "merge" ? "For all your servers." : `On ${c.instance}.`}`),
+            c.reason ? h("span.meta", "Reason, written by the AI: ", h("q", c.reason)) : null),
+          h("div.acts", yes, no));
+      }),
+      rest.length ? h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "When"), h("th", "Change"), h("th", "State"), h("th.r", ""))),
+        h("tbody", ...rest.map((c) => {
+          const undo = c.can_undo ? btn("Undo", { kind: "g", onclick: () => act(undo, slot, async () => {
+            const yes = await confirmDialog({ title: "Take this merge back?", body: "The tags are separate again after the next tag run.", ok: "Undo" });
+            if (yes) paint(await api(`ai/changes/${c.id}/undo`, {}), "changes", checkLine("ok", "Undone.", "Start a tag dry run on Jobs to put the tags back on items."));
+          }) }) : null;
+          return h("tr", h("td", when(c.at)), h("td", h("div", sentence(c.body)), h("div.note", c.connection, byItem(c.body) && c.items !== null ? `, ${num(c.items)} ${c.items === 1 ? "item" : "items"}` : "")),
+            h("td", pill(...(STATES[c.state] || ["Unknown"]))),
+            h("td.r", undo, c.job ? h("a", { href: `#/plan/${c.job}` }, `Job #${c.job}`) : null));
+        })))) : null, slot);
   }
 
   // ------------------------------------------------------------- connections
@@ -164,7 +229,7 @@
       return h("div.perm", h("label", { for: id }, h("b", permName(p)), h("span.note", PERMS[p] ? PERMS[p][1] : "")),
         picker(id, "ask", (to) => { chosen[p] = to; }));
     })),
-    h("p.note", "Allowed: it can, without asking. Ask me: each time waits here for your answer. Denied: it can't, and can't ask."),
+    h("p.note", "Allowed: it can, without asking. Ask me: each time waits here for your answer. Changes also show how many items they touch first. Denied: it can't, and can't ask."),
     h("div.head", b), slot);
     return card("Connect an AI app", form);
   }
@@ -218,7 +283,7 @@
   }
   const pillOf = (text, kind) => () => pill(text, kind);
 
-  const parts = (v) => [switchCard(v), requestsCard(v), ...v.connections.map((c) => connectionCard(v, c)), newCard(v), hiddenCard(v), logCard(v)].filter(Boolean);
+  const parts = (v) => [switchCard(v), requestsCard(v), changesCard(v), ...v.connections.map((c) => connectionCard(v, c)), newCard(v), hiddenCard(v), logCard(v)].filter(Boolean);
 
   async function section() {
     root = h("div.sec");
