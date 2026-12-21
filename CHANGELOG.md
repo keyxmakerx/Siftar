@@ -40,6 +40,12 @@ else works without it.
   can be undone, and need a new dry run before anything is written. This is
   the control API only (`/api/mapping`); the page for it comes next. See
   "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
+  It is off until you turn it on. Each app gets its own key and permissions
+  (allowed, ask me or denied), which you can change at any time. For now an
+  app can see tag names, how many items each tag has, and album names; it
+  can't change anything. Tags can be hidden from every AI app. See
+  [docs/ai.md](docs/ai.md). Database version 21.
 
 ### Changed
 

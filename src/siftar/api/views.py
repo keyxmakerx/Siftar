@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any
 
 from .. import autotag
+from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
@@ -143,6 +144,9 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         at = autotag.load(conn, i.name)
         if at.get("on") and at.get("waiting"):
             waiting.append({"reason": f"autotag_{at['waiting']}", "instance": i.name, "servers": 1})
+    asks = ai_store.waiting(conn)
+    if asks:
+        waiting.append({"reason": "ai_requests", "requests": asks})
     parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
     if parked:
         waiting.append({"reason": "parked_items", "items": parked})

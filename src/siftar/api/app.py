@@ -3,7 +3,9 @@
 Auth: every ``/api`` request outside ``/api/auth`` needs a signed-in session
 (the ``siftar_session`` cookie, HttpOnly and SameSite=Strict), made by
 first-run setup or sign-in (see ``auth_routes``). A POST whose Origin doesn't
-match the address it was sent to is refused. The app binds to localhost by
+match the address it was sent to is refused. The one other way in is ``/mcp``,
+for AI apps the operator connected, with keys that work only there (see
+``mcp``); it is off by default. The app binds to localhost by
 default. No CORS headers are sent, so other sites can't read responses.
 
 Actions never run a job here. They queue a pending job (always a dry run
@@ -35,11 +37,13 @@ from ..rails import PAUSE_KV
 from ..server_settings import effective
 from . import (
     account_routes,
+    ai_routes,
     auth_routes,
     autotag_routes,
     check_routes,
     learned_routes,
     mapping_routes,
+    mcp,
     model_routes,
     notify_routes,
     server_routes,
@@ -105,7 +109,7 @@ class SecurityHeaders:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        api = scope["path"].startswith("/api")
+        api = scope["path"].startswith("/api") or scope["path"] == "/mcp"
 
         async def wrapped(message: Any) -> None:
             if message["type"] == "http.response.start":
@@ -540,6 +544,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *mapping_routes.routes(cfg, endpoint),
+        *ai_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *mcp.routes(cfg, db),  # AI apps, with their own keys: never the page's session
         *check_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():

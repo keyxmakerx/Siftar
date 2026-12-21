@@ -583,6 +583,13 @@ class ImmichClient:
         items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
         return sorted(t.id for t in items if t.value == value)
 
+    def tags_matching(self, pick: Callable[[str], bool]) -> dict[str, str]:
+        """Tags whose full path ``pick`` accepts: path -> id. The rest are
+        compared and dropped, never kept."""
+        raw = self._request("GET", "/tags", asset_scoped=False)
+        items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
+        return {t.value: t.id for t in items if pick(t.value)}
+
     def album_ids_named(self, name: str) -> list[str]:
         """Ids of the albums called exactly ``name``. Other names are dropped unread."""
         raw = self._request("GET", "/albums", asset_scoped=False)
@@ -715,7 +722,8 @@ class ImmichClient:
     ) -> Iterator[tuple[list[AssetRef], str | None]]:
         """Yield (page of assets, resume token). Supports page and cursor paging.
 
-        ``album_id`` limits it to one album, ``tag_ids`` to assets with any of the tags.
+        ``album_id`` limits it to one album, ``tag_ids`` to assets that
+        have all of the tags (a tag below one of them counts as it).
         """
         token = start
         while True:

@@ -275,3 +275,15 @@ dialog .qr-box{width:fit-content;margin:10px auto}
   .ask kbd,.ask .why{display:none}
   .ask .ans{min-height:44px}
 }
+
+/* settings: AI access */
+.perms{display:flex;flex-direction:column}
+.perm{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:4px 14px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.perm:last-child{border-bottom:0}
+.perm label b{display:block;font-weight:600}
+.perm label .note{display:block}
+.wait.airq{flex-wrap:wrap}
+.wait.airq .t{flex:1 1 260px}
+.wait.airq .acts{display:flex;gap:8px;flex-wrap:wrap}
+.wait.airq q{overflow-wrap:anywhere}
+@media (max-width:720px){.perm{grid-template-columns:minmax(0,1fr)}}

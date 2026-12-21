@@ -18,6 +18,8 @@ look through the library to organise it.
 - **Moves or copies** assets between Immich instances, verifying every byte
   before the source is touched.
 - **Undoes** any job, in whole or by batch, from its ledger.
+- **Connects** an AI app over MCP if you want: off by default, with a
+  permission for each thing it may see, and tags you can hide from it.
 
 It is not a gallery or viewer, and it never edits your originals or touches
 Immich's database directly. It uses the public Immich API only.
@@ -89,6 +91,7 @@ Radeon 780M) are a first-class target, through Vulkan or ROCm. See
 | [Rules](docs/rules.md) | Albums, archive, favourite, rating, stacks and trash |
 | [Transfers](docs/transfers.md) | Copying or moving items to another Immich server |
 | [Models](docs/models.md) | Manifests, fetching, self-tests and updates |
+| [AI access](docs/ai.md) | Connecting an AI app, its permissions, and hidden tags |
 | [Hardware](docs/hardware.md) | CPU, Vulkan and ROCm, and the speed test |
 | [Privacy](docs/privacy.md) | What Siftar records and what it never does |
 | [Architecture](docs/architecture.md) | How the parts fit together |

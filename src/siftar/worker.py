@@ -27,11 +27,12 @@ from .immich.client import ImmichClient
 from .instances import make_client
 from .jobs import JobKind, JobMode, JobState, set_state
 from .keyring import Keyring
-from .rails import PauseReason
+from .rails import PauseReason, RailTripped
 from .safelog import Event, Level, Ref
 from .secrets import SecretMissing
 
 WORKER_CLAIMED = Event("worker.claimed")
+AI_FAILED = Event("ai.failed", Level.ERROR)
 WORKER_FAILED = Event("worker.failed", Level.ERROR)
 
 ClientFactory = Callable[[Config, str], ImmichClient]
@@ -463,6 +464,19 @@ def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_ai(
+    conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
+) -> None:
+    """AI access: count items per tag when an AI app that may see it asked."""
+    from .ai.counts import tend
+    from .server_settings import effective
+
+    try:
+        tend(conn, effective(cfg, conn), client_factory)
+    except (SiftarError, RailTripped, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(AI_FAILED, **safelog.exc_fields(exc))
+
+
 def loop(
     conn: sqlite3.Connection, cfg: Config, *, poll_s: float = 5.0, tend_every_s: float = 60.0
 ) -> None:
@@ -478,6 +492,7 @@ def loop(
         tend_servers(conn, cfg, keyring, ping=due)
         tend_learned(conn, cfg)
         tend_check(conn, cfg)
+        tend_ai(conn, cfg)
         if run_one(conn, cfg) is None:
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()

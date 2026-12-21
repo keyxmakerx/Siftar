@@ -589,4 +589,61 @@ MIGRATIONS: list[str] = [
     CREATE INDEX check_items_round ON check_items(round_id, ord);
     CREATE INDEX check_items_asset ON check_items(instance, asset_id)
     """,
+    # 20: AI access (see ai/): apps that may use Siftar over MCP. A connection
+    # sees one server. Its key is a SHA-256 hash; "permissions" is JSON of
+    # allowed/ask/denied words, and anything missing or unknown is denied.
+    # Names of connections, hidden tags and the reason an AI app gives are
+    # shown to the signed-in page only, never logged or audited. ai_requests:
+    # what an app asked for and the answer. ai_log: which tool, how it ended
+    # and how many entries it returned, never which. ai_counts: items per tag
+    # as the worker last counted them, with the version of everything the count
+    # depends on. "matched" on a hidden tag: Immich tags it covers on the
+    # server last counted (NULL: not looked up yet).
+    """
+    CREATE TABLE ai_connections (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        key_hash    TEXT NOT NULL UNIQUE,
+        permissions TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        last_used   TEXT,
+        revoked_at  TEXT
+    );
+    CREATE TABLE ai_requests (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        kind        TEXT NOT NULL,                  -- use (once) or permission
+        permission  TEXT NOT NULL,
+        args        TEXT NOT NULL,                  -- JSON of the exact arguments
+        reason      TEXT NOT NULL DEFAULT '',       -- written by the AI app
+        state       TEXT NOT NULL,                  -- waiting, approved, denied
+        at          TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        decided_at  TEXT
+    );
+    CREATE INDEX ai_requests_conn ON ai_requests(conn_id, state);
+    CREATE TABLE ai_hidden (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tag         TEXT NOT NULL,
+        tag_key     TEXT NOT NULL UNIQUE,           -- the tag, folded for comparing
+        scope       TEXT NOT NULL,                  -- items (and the name) or name
+        matched     INTEGER,
+        at          TEXT NOT NULL
+    );
+    CREATE TABLE ai_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        at          TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        outcome     TEXT NOT NULL,
+        n           INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE ai_counts (
+        instance    TEXT PRIMARY KEY,
+        version     TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        body        TEXT NOT NULL                   -- JSON {tag: items}
+    )
+    """,
 ]

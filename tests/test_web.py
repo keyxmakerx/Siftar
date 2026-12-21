@@ -9,7 +9,8 @@ from siftar.api.app import WEB_DIR
 
 APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
-JS = APP_JS + ACCURACY_JS
+AI_JS = (WEB_DIR / "ai.js").read_text()
+JS = APP_JS + ACCURACY_JS + AI_JS
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text()
 

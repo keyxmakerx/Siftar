@@ -1,0 +1,48 @@
+"""What an AI app may be allowed to do, and the three settings of each."""
+
+from __future__ import annotations
+
+import enum
+import json
+from collections.abc import Mapping
+
+
+class Permission(enum.StrEnum):
+    SEE_TAGS = "see_tags"
+    SEE_COUNTS = "see_counts"
+    SEE_ALBUMS = "see_albums"
+
+
+class Setting(enum.StrEnum):
+    DENIED = "denied"
+    ASK = "ask"
+    ALLOWED = "allowed"
+
+
+_RANK = {Setting.DENIED: 0, Setting.ASK: 1, Setting.ALLOWED: 2}
+
+
+def read(raw: str | None) -> dict[Permission, Setting]:
+    """Every permission's setting. Anything missing, unknown or damaged is denied."""
+    try:
+        got = json.loads(raw or "{}")
+    except ValueError:
+        got = {}
+    if not isinstance(got, dict):
+        got = {}
+    out = {}
+    for p in Permission:
+        try:
+            out[p] = Setting(got.get(p.value))
+        except ValueError:
+            out[p] = Setting.DENIED
+    return out
+
+
+def dump(settings: Mapping[Permission, Setting]) -> str:
+    return json.dumps({p.value: s.value for p, s in settings.items()}, sort_keys=True)
+
+
+def widens(old: Mapping[Permission, Setting], new: Mapping[Permission, Setting]) -> bool:
+    """True if any permission in ``new`` gives more than in ``old``."""
+    return any(_RANK[s] > _RANK[old.get(p, Setting.DENIED)] for p, s in new.items())

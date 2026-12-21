@@ -20,8 +20,10 @@ run by `siftar worker`. In the example compose file, `web` runs the API and
   before anything else happens; no answer, log line or audit row ever holds
   one.
 - The API reads only Siftar's database and config. It never talks to Immich,
-  so nothing from your library can reach an answer. Tag and album names show
-  up only in `/api/rules` and `/api/mapping`, which return what you wrote.
+  so file names, captions and places can't reach an answer. Tag and album
+  names show up only in `/api/rules` and `/api/mapping`, which return what you
+  wrote, and in `/api/ai/preview` and `/mcp`, which name only the tags and
+  albums Siftar made, without the ones you hid.
 
 ## Sign-in
 
@@ -126,6 +128,24 @@ Errors are `{"error": "<code>"}`; a bad request body also lists the field
 names that are wrong, never their values. A rules save that fails its checks
 answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 "needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
+
+## AI access (Settings > AI access)
+
+What it is and how it is kept safe is in [ai.md](ai.md). All of these but
+`/mcp` need a signed-in session, like the rest of `/api`.
+
+| Path | What |
+|---|---|
+| `GET /api/ai` | The switch, connections with their permissions, requests waiting for an answer, hidden tags, and the last calls |
+| `GET /api/ai/preview?instance=main` | The tag and album names an AI app could see at most |
+| `POST /api/ai` `{"on": true, "password"}` | Turn AI access on or off. Off needs no password |
+| `POST /api/ai/connections` `{"name", "instance", "permissions": {"see_tags": "ask"}, "password"}` | Add a connection; 201 with its key, once |
+| `POST /api/ai/connections/{id}/permissions` `{"permissions": {...}, "password"}` | Change permissions. The password is needed only to give more |
+| `POST /api/ai/connections/{id}/disconnect` | Remove it; its key stops working at once |
+| `POST /api/ai/requests/{id}` `{"answer": "once"\|"always"\|"deny", "password"}` | Answer a request. `always` needs the password |
+| `POST /api/ai/hidden` `{"tag", "scope": "items"\|"name", "password"}` | Hide a tag. The password is needed only to go from `items` to `name` |
+| `POST /api/ai/hidden/{id}/show` `{"password"}` | Stop hiding it |
+| `POST /mcp` | The MCP address for AI apps. Takes only a connection's key, never a session. 404 while AI access is off |
 
 ## Notifications (Settings > Notifications)
 

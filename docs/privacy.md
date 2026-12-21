@@ -13,6 +13,11 @@ connects out only to the SMTP host in `[mail]` and the notification URLs you
 set up, and a notification holds counts per event code and a link to the
 page, never a name or id of what is waiting.
 
+There is one exception, off until you turn it on: an AI app you connect in
+Settings > AI access can read tag names, counts per tag and album names, as
+far as you allow. What it reads goes to the company that runs the app. See
+[ai.md](ai.md).
+
 ## Previews
 
 To score a photo, Siftar asks Immich for its preview, decodes it in memory,
@@ -86,7 +91,9 @@ Their messages go to `/dev/null`; only exit codes are logged.
 ## What the database holds
 
 Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
-name, path, caption or description. Immich responses are parsed into models
+name, path, caption or description. With AI access on, it also keeps the
+names you gave your connections (their keys only as a hash), the tags you hid,
+the reasons AI apps gave for their requests, and a list of their last calls. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 

@@ -155,6 +155,7 @@
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
     autotag_identity_changed: "Tag new uploads waits: the Immich server looks different",
+    ai_requests: "An AI app asks for your OK",
   };
   const reasonName = (r) => REASONS[r] || words(r);
 
@@ -338,6 +339,10 @@
 
   // Errors in fixed words only. Unknown codes get a generic line.
   const ERRORS = {
+    // AI access
+    ai_name: "Give the connection a name.",
+    ai_tag: "Type the tag you want to hide.",
+    ai_too_many: "That's as many as Siftar keeps. Remove one first.",
     unauthorised: "That key didn't work.",
     not_found: "That isn't there any more.",
     invalid: "Some of the choices aren't valid.",
@@ -1816,7 +1821,7 @@
     const ready = list.filter(readyToWrite);
     const waits = (st.waiting || []).filter((w) => !w.items);
     const parked = (st.waiting || []).find((w) => w.items);
-    const waitN = ready.length + waits.reduce((n, w) => n + (w.jobs || 0) + (w.servers ? 1 : 0), 0);
+    const waitN = ready.length + waits.reduce((n, w) => n + (w.jobs || 0) + (w.requests || 0) + (w.servers ? 1 : 0), 0);
     const out = [head("Overview")];
 
     if (!st.instances.length) {
@@ -1872,10 +1877,10 @@
         linkBtn("Review", `#/plan/${j.id}`))]);
     }
     for (const w of waits) {
-      const detail = w.servers ? `On ${w.instance}` : `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}`;
+      const detail = w.requests ? `${num(w.requests)} to answer` : w.servers ? `On ${w.instance}` : `${num(w.jobs)} ${w.jobs === 1 ? "job" : "jobs"}`;
       add(waitCard, [h("div.wait", h("span.dot.warn"),
         h("div.t", h("b", reasonName(w.reason)), h("span", detail)),
-        w.servers ? null : linkBtn("Open", "#/jobs", "g"))]);
+        w.servers ? null : linkBtn("Open", w.requests ? "#/settings/ai" : "#/jobs", "g"))]);
     }
     // Nothing to press for these, so they don't count as waiting.
     if (parked) add(waitCard, [h("p.note", `${items(parked.items)} set aside: Siftar couldn't read ${parked.items === 1 ? "it" : "them"} after several tries, so jobs leave ${parked.items === 1 ? "it" : "them"} out.`)]);
@@ -4824,7 +4829,7 @@
 
   // Pages in files of their own (loaded before this one) add themselves here.
   for (const add_ of window.siftarPages || []) {
-    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, SCREENS, S });
+    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
   }
 
   applyTheme();

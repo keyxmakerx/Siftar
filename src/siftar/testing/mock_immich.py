@@ -620,7 +620,16 @@ class MockImmich:
             held = self.albums.get(album, {}).get("assets", set())
             pool = [a for a in pool if a["id"] in held]
         for tid in body.get("tagIds") or []:
-            pool = [a for a in pool if any(t["id"] == tid for t in a["tags"])]
+            # As in Immich: every tag asked for, and a tag below one counts as it.
+            top = self.tags.get(tid, {}).get("value", "")
+            pool = [
+                a
+                for a in pool
+                if any(
+                    t["id"] == tid or (top and t.get("value", "").startswith(f"{top}/"))
+                    for t in a["tags"]
+                )
+            ]
         items = [self._fill(a) for a in pool[start : start + size]]
         more = start + size < len(pool)
         page: dict[str, Any] = {"count": len(items), "items": items, "facets": []}

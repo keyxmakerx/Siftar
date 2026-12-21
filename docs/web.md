@@ -21,7 +21,7 @@ shows a picture.
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
-| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), AI access, safety limits, theme |
 
 ## Dry runs and real runs
 
@@ -114,6 +114,13 @@ its own from **Sign in with a passkey**, without the password.
   up (counts only).
 - The authenticator app's secret is kept in Siftar's database as it is, as
   apps need it to make codes. Keep the `data` folder private.
+
+## AI access (Settings > AI access)
+
+Connect an AI app to Siftar and choose what it may do: **Allowed**, **Ask me**
+or **Denied** for each permission. Requests wait here and on Overview for your
+answer. You can also hide tags from every AI app, see what the apps can see,
+and see what they did. It is off until you turn it on. See [ai.md](ai.md).
 
 ## Notifications (Settings > Notifications)
 
