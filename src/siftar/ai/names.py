@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sqlite3
 import unicodedata
+from collections.abc import Callable
 
 from ..config import Config
 from ..rules.model import load_rules
@@ -57,33 +58,36 @@ def tags(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:
     return sorted(t for t in found if not h.name(t) and not indicates_minor(t))
 
 
-def albums(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:
-    """Titles of the albums Siftar made on this server, as its rules name them.
+def album_filter(conn: sqlite3.Connection, cfg: Config) -> Callable[[str], bool]:
+    """Whether an album title may be named to an AI app.
 
-    An album is left out if its title gives a hidden tag away, or a rule fills
-    it from one. With tags hidden and no readable rules file, there is no way
-    to tell, so no album is given.
+    Not if it gives a hidden tag away, or a rule fills the album from one. With
+    tags hidden and no readable rules file, there is no way to tell, so no
+    title may.
     """
     h = filters(conn, cfg)
-    found = {
-        r["value"]
-        for r in conn.execute("SELECT value FROM album_ids WHERE instance = ?", (instance,))
-        if not r["value"].startswith("~")  # a transfer's own key, not a title
-    }
     drop: set[str] = set()
     if h.rows:
         try:
             rules = load_rules(cfg.rules.file)
         except (OSError, ValueError):
-            return []
+            return lambda _: False
         for r in rules.rules:  # switched-off rules too: they may have filled it
             if r.then.album is None:
                 continue
             if any(h.name(t) for t in (*r.when.all, *r.when.any)):
                 for title in (r.then.album, rules.resolve(r.then.album)):
                     drop |= {title.casefold(), (rules.album_prefix + title).casefold()}
-    return sorted(
-        t
-        for t in found
-        if t.casefold() not in drop and not h.in_title(t) and not indicates_minor(t)
-    )
+    return lambda t: t.casefold() not in drop and not h.in_title(t) and not indicates_minor(t)
+
+
+def albums(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:
+    """Titles of the albums Siftar made on this server, as its rules name them,
+    without the ones ``album_filter`` leaves out."""
+    ok = album_filter(conn, cfg)
+    found = {
+        r["value"]
+        for r in conn.execute("SELECT value FROM album_ids WHERE instance = ?", (instance,))
+        if not r["value"].startswith("~")  # a transfer's own key, not a title
+    }
+    return sorted(t for t in found if ok(t))

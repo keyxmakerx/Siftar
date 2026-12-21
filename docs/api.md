@@ -149,9 +149,11 @@ What it is and how it is kept safe is in [ai.md](ai.md). All of these but
 | `POST /api/ai/connections/{id}/disconnect` | Remove it; its key stops working at once |
 | `POST /api/ai/requests/{id}` `{"answer": "once"\|"always"\|"deny", "password"}` | Answer a request. `always` needs the password |
 | `POST /api/ai/changes/{id}` `{"yes": true}` | Approve or deny a change an app asked for. 409 `ai_not_allowed` if the app may no longer do it |
+| `POST /api/ai/requests` `{"ids": [1, 2], "answer", "password"}`, `POST /api/ai/changes` `{"ids": [1, 2], "yes": true}` | The same answer to several at once. `done` and `left` say how many took it |
 | `POST /api/ai/changes/{id}/undo` | Take an approved merge back. Other changes are undone as jobs |
-| `POST /api/ai/hidden` `{"tag", "scope": "items"\|"name", "password"}` | Hide a tag. The password is needed only to go from `items` to `name` |
+| `POST /api/ai/hidden` `{"tags": ["Private", "Work"], "scope": "items"\|"name", "password"}` | Hide tags, all or none (`"tag"` for a single one). The password is needed only to go from `items` to `name` |
 | `POST /api/ai/hidden/{id}/show` `{"password"}` | Stop hiding it |
+| `POST /api/ai/hidden/show` `{"ids": [1, 2], "password"}` | Stop hiding several |
 | `POST /mcp` | The MCP address for AI apps. Takes only a connection's key, never a session. 404 while AI access is off |
 
 ## Notifications (Settings > Notifications)

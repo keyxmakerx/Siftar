@@ -11,7 +11,8 @@ goes the same way:
 3. With "Ask me" the operator sees the change and the count, and says yes or
    no. "Allowed" goes on alone, unless the change is large.
 4. The real run checks everything again: AI access is on, the app is still
-   connected and not denied, the yes is not too old. Then, item by item, that
+   connected and not denied, the yes is not too old, and no name in the change
+   has been hidden since (looked up again before every batch). Then, item by item, that
    it is still one the change is about, still cleared by the child-safety
    check, and not carrying a hidden tag. It can't reach an item the practice
    run didn't count.
@@ -242,6 +243,20 @@ def _checked(
 # -- asking --------------------------------------------------------------------------
 
 
+def _names_ok(conn: sqlite3.Connection, cfg: Config, body: Mapping[str, Any]) -> bool:
+    """Whether every name in a checked change may still be used: a tag may
+    have been hidden since the app asked."""
+    h = names.filters(conn, cfg)
+    tags = [t for k in ("with", "without", "add", "remove", "tags") for t in body.get(k, ())]
+    titles = [body[k] for k in ("album", "to") if k in body]
+    if "into" in body:
+        tags.append(body["into"])
+    if any(h.name(t) or indicates_minor(t) for t in tags):
+        return False
+    ok = names.album_filter(conn, cfg) if titles else None
+    return ok is None or all(ok(t) for t in titles)
+
+
 def propose(
     conn: sqlite3.Connection,
     cfg: Config,
@@ -349,7 +364,15 @@ def waiting(conn: sqlite3.Connection) -> int:
     )
 
 
-def view(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def _large(conn: sqlite3.Connection, cfg: Config, instance: str, changed: int) -> bool:
+    total = conn.execute(
+        "SELECT COUNT(*) FROM assets WHERE instance = ? AND seen_at >= ?",
+        (instance, seen_since(conn, instance)),
+    ).fetchone()[0]
+    return changed >= LARGE_MIN_ASSETS and changed > cfg.rails.large_change_ratio * total
+
+
+def view(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
     """For the signed-in page: what each change would do, in full."""
     return [
         {
@@ -361,6 +384,7 @@ def view(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "reason": r["reason"],
             "state": s.value,
             "items": r["items"],
+            "large": s is State.WAITING and _large(conn, cfg, r["instance"], r["items"] or 0),
             "job": r["live_job"] or r["dry_job"],
             "at": r["at"],
             "can_undo": s is State.DONE and r["save_id"] is not None,
@@ -389,6 +413,8 @@ def answer(conn: sqlite3.Connection, cfg: Config, cid: int, yes: bool) -> None:
         return
     if not _allowed(conn, r):
         raise AiRefused("ai_not_allowed")
+    if not _names_ok(conn, cfg, json.loads(r["body"])):
+        raise _no_name()
     if json.loads(r["body"])["op"] == "merge":
         _merge(conn, cfg, r)
     else:
@@ -440,8 +466,7 @@ def _merge(conn: sqlite3.Connection, cfg: Config, r: sqlite3.Row) -> None:
 
     body = json.loads(r["body"])
     # Hidden since it was asked for, or no longer a tag the app may name: no.
-    h = names.filters(conn, cfg)
-    if any(h.name(t) or indicates_minor(t) for t in (*body["tags"], body["into"])):
+    if not _names_ok(conn, cfg, body):
         raise _no_name()
     cut = len(cfg.siftar.parent_tag) + 1
     change = {"op": "merge", "tags": [t[cut:] for t in body["tags"]], "into": body["into"][cut:]}
@@ -554,9 +579,14 @@ def run_change_job(
     items = _Items(conn, cfg, instance, client, body)
 
     def still_allowed() -> None:
-        """Before every batch, so taking access away stops a run under way."""
+        """Before every batch, so taking access away, or hiding a tag the
+        change names, stops a run under way."""
         now = row(conn, cid)
-        if State(now["state"]) not in (State.COUNTING, State.WRITING) or not _allowed(conn, now):
+        if (
+            State(now["state"]) not in (State.COUNTING, State.WRITING)
+            or not _allowed(conn, now)
+            or not _names_ok(conn, cfg, body)
+        ):
             _set(conn, cid, state=State.STOPPED.value)
             raise RailTripped(PauseReason.OPERATOR)
 
@@ -663,11 +693,7 @@ def _finish(conn: sqlite3.Connection, cfg: Config, cid: int, live: bool, changed
         return
     _set(conn, cid, items=changed, expires_at=_iso(_now() + WAIT_FOR))
     r = row(conn, cid)
-    total = conn.execute(
-        "SELECT COUNT(*) FROM assets WHERE instance = ? AND seen_at >= ?",
-        (r["instance"], seen_since(conn, r["instance"])),
-    ).fetchone()[0]
-    large = changed >= LARGE_MIN_ASSETS and changed > cfg.rails.large_change_ratio * total
+    large = _large(conn, cfg, r["instance"], changed)
     alone = read(r["permissions"])[Permission(r["permission"])] is Setting.ALLOWED
     if alone and not large and _allowed(conn, r):
         _write(conn, r)
@@ -771,7 +797,7 @@ class _Run:
                     self.client.add_to_album(aid, asset_id)
                 else:
                     self.client.remove_from_album(aid, asset_id)
-                act = Action.ALBUM_MERGE_IN if add else Action.ALBUM_MERGE_OUT
+                act = Action.AI_ALBUM_ADD if add else Action.AI_ALBUM_REMOVE
                 self._record(batch, asset_id, act, aid, before=not add, after=add)
         self.count("album_adds" if add else "album_removes")
         return True

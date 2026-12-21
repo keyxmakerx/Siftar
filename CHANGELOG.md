@@ -73,6 +73,10 @@ first). The accuracy check and second opinions each need a small change to
   counts what would change first, and you approve it unless you allowed that
   kind of change. History can undo it. What an app changes never makes a rule
   send anything to the trash. Database version 22.
+- Settings > AI access works on many things at once: set all of an app's
+  permissions, answer all waiting requests or changes, and hide or stop hiding
+  many tags. [docs/ai.md](docs/ai.md) has examples of what to ask for, and how
+  to get real folders from albums.
 
 ### Changed
 

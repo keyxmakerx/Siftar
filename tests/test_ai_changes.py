@@ -138,6 +138,7 @@ def test_allowed_goes_on_alone_but_a_large_change_waits(sky, monkeypatch):
     ask_sun(sky, without=[], add=["Scene/Moon"])
     work(sky)
     assert last(sky)["state"] == "waiting" and last(sky)["items"] == 3
+    assert last(sky)["large"] is True  # and the page says so
 
 
 ALL_CHANGES = dict.fromkeys(ASK, "allowed")
@@ -531,3 +532,251 @@ def test_every_state_and_count_has_words_on_the_page():
 
     for k in re.findall(r'count\(\s*"([a-z_]+)"', src):
         assert f"{k}: " in app, k
+
+
+# -- what the first review found ---------------------------------------------------
+
+
+def _trash_rules(e, text):
+    raw = e.cfg.model_dump(mode="json")
+    raw["rules"]["allow_trash"] = True
+    cfg = type(e.cfg).model_validate(raw)
+    cfg.rules.file.write_text(text)
+    return cfg, e.factory(cfg, "main")
+
+
+def test_a_tag_an_app_took_off_keeps_the_item_out_of_the_trash(sky):
+    """In the dry run's count and in the real run."""
+    from siftar.rules.job import run_rules_job
+
+    _written(sky, add=[], remove=["Scene/Sky"])  # items 1 and 2, not item 0
+    cfg, client = _trash_rules(
+        sky, '[[rules]]\ntitle = "a"\nwhen = {any = ["Scene/Sky"]}\nthen = {trash = true}\n'
+    )
+    _, res = run_rules_job(sky.conn, cfg, "main", client)
+    assert res.report["to_trash"] == 1
+    run_rules_job(sky.conn, cfg, "main", client, live=True, confirm_trash=True, confirm_large=True)
+    assert [bool(client.asset(a).isTrashed) for a in sky.ids[:3]] == [True, False, False]
+
+
+def test_two_trash_rules_cannot_each_match_half(sky):
+    """The models' tags match one rule, the AI app's another: no trash."""
+    from siftar.rules.job import run_rules_job
+
+    _written(sky, remove=["Scene/Sky"])  # Sky off, Sun on
+    cfg, client = _trash_rules(
+        sky,
+        '[[rules]]\ntitle = "a"\nwhen = {any = ["Scene/Sky"], none = ["Scene/Sea"]}\n'
+        'then = {trash = true}\n[[rules]]\ntitle = "b"\nwhen = {any = ["Scene/Sun"]}\n'
+        "then = {trash = true}\n",
+    )
+    _, res = run_rules_job(sky.conn, cfg, "main", client)
+    assert res.report["to_trash"] == 0
+
+
+def test_a_cleared_item_gets_the_models_tag_back(sky):
+    a = sky.ids[1]
+    _written(sky)
+    _apply(sky, a, set(), safety_skip=True)
+    assert tags_on(sky, a) == set()
+    assert marks.of(sky.conn, "main", a) == (set(), set())  # no mark, not "keep off"
+    _apply(sky, a, {SKY, SUN})
+    assert tags_on(sky, a) == {SKY, SUN}
+    assert len(marks.effective(sky.conn, "main", a)[a]) == 2
+
+
+def test_what_an_app_took_off_stays_off_after_a_safety_stop(sky):
+    a = sky.ids[1]
+    _written(sky, add=[], remove=["Scene/Sky"])
+    _apply(sky, a, set(), safety_skip=True)
+    _apply(sky, a, {SKY})
+    assert tags_on(sky, a) == set()
+
+
+@pytest.mark.parametrize("which", ["Scene/Sun", "Scene/Sky", "Scene/Sea"])
+def test_a_name_hidden_after_the_request_stops_the_change(sky, which):
+    ask_sun(sky)
+    work(sky)
+    sky.post("/hidden", {"tag": which, "scope": "name"}, 200)
+    assert yes(sky, 409) == {"error": "name_not_available"}
+    work(sky)
+    assert all(SUN not in tags_on(sky, a) for a in sky.ids)
+
+
+def test_a_name_hidden_before_the_count_stops_it(sky):
+    ask_sun(sky)
+    sky.post("/hidden", {"tag": "Scene/Sun", "scope": "name"}, 200)
+    work(sky)
+    assert last(sky)["state"] == "stopped"
+
+
+@pytest.mark.parametrize("batches", [0, 1])
+def test_a_name_hidden_after_the_yes_stops_the_run(sky, monkeypatch, batches):
+    """Before the run starts, or between two of its batches."""
+    raw = sky.cfg.model_dump(mode="json")
+    raw["siftar"]["batch_size"] = 1
+    sky.cfg = type(sky.cfg).model_validate(raw)
+    ask_sun(sky)
+    work(sky)
+    yes(sky)
+
+    def hide():
+        sky.post("/hidden", {"tag": "Scene/Sun", "scope": "name"}, 200)
+
+    if not batches:
+        hide()
+    else:
+        real = changes._Run.item
+
+        def item(self, asset_id, batch):
+            real(self, asset_id, batch)
+            if self.live:
+                hide()
+
+        monkeypatch.setattr(changes._Run, "item", item)
+    work(sky)
+    assert sum(SUN in tags_on(sky, a) for a in sky.ids) == batches
+    assert last(sky)["state"] == "stopped"
+
+
+def test_an_album_hidden_after_the_request_stops_the_change(sky):
+    aid, client = album(sky, "Sunny days")
+    sky.call(sky.key, "change_album_items", **{"with": ["Scene/Sky"]}, album="Sunny days", do="add")
+    work(sky)
+    yes(sky)
+    sky.post("/hidden", {"tag": "Other/Sunny", "scope": "name"}, 200)
+    work(sky)
+    assert _members(client, aid) == set() and last(sky)["state"] == "stopped"
+
+
+def _put_in(e, title, **kw):
+    aid, client = album(e, title, **kw)
+    e.call(e.key, "change_album_items", **{"with": ["Scene/Sky"]}, album=title, do="add")
+    work(e)
+    yes(e)
+    work(e)
+    return aid, client
+
+
+def test_the_safety_check_takes_items_out_of_an_apps_album(sky):
+    mine, stopped = sky.ids[0], sky.ids[1]
+    aid, client = _put_in(sky, "Days", members=[mine])
+    rep = _apply(sky, stopped, set(), live=False, safety_skip=True)
+    assert rep["album_removes"] == 1 and stopped in _members(client, aid)
+    for a in (mine, stopped):
+        _apply(sky, a, set(), safety_skip=True)
+    # The one the operator put there stays, and so does the one not stopped.
+    assert _members(client, aid) == {mine, sky.ids[2]}
+    assert marks.albums_of(sky.conn, "main", stopped) == set()
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_undoing_that_puts_it_back_unless_it_is_held(sky, held):
+    a = sky.ids[1]
+    aid, client = _put_in(sky, "Days")
+    _apply(sky, a, set(), safety_skip=True)
+    job = sky.conn.execute("SELECT MAX(id) FROM jobs").fetchone()[0]
+    with tx(sky.conn):
+        sky.conn.execute("UPDATE jobs SET state = 'done' WHERE id = ?", (job,))
+        if held:
+            safety.hold(sky.conn, "main", a, "ocr")
+    r = sky.http.post(f"/api/jobs/{job}/undo", headers=_auth(), json={"live": True})
+    assert r.status_code == 201
+    work(sky)
+    assert (a in _members(client, aid)) is not held
+    assert marks.albums_of(sky.conn, "main", a) == (set() if held else {aid})
+
+
+def test_undoing_a_removal_does_not_make_a_rules_item_the_apps(sky):
+    a = sky.ids[1]
+    aid, client = album(sky, "Days", members=[a])
+    with tx(sky.conn):
+        record(sky.conn, sky.job, 1, Change("main", a, Action.ALBUM_ADD, aid))
+    args = {"with": ["Scene/Sky"], "album": "Days", "do": "remove"}
+    sky.call(sky.key, "change_album_items", **args)
+    work(sky)
+    yes(sky)
+    work(sky)
+    assert _members(client, aid) == set()
+    job = last(sky)["job"]
+    sky.http.post(f"/api/jobs/{job}/undo", headers=_auth(), json={"live": True})
+    work(sky)
+    assert _members(client, aid) == {a} and marks.albums_of(sky.conn, "main", a) == set()
+
+
+def test_a_merge_keeps_an_apps_items_the_apps_and_yours_yours(sky):
+    from siftar.rules.job import run_rules_job
+
+    mine, theirs = sky.ids[0], sky.ids[1]
+    _put_in(sky, "Old", members=[mine])
+    new, client = album(sky, "New")
+    sky.cfg.rules.file.write_text('[[albums]]\nmerge = ["Old"]\ninto = "New"\nallow = true\n')
+    _, res = run_rules_job(sky.conn, sky.cfg, "main", client)
+    assert res.report["merge_user_items"] == 1
+    run_rules_job(sky.conn, sky.cfg, "main", client, live=True, confirm_large=True)
+    assert _members(client, new) == set(sky.ids[:3])
+    for a in (mine, theirs):
+        _apply(sky, a, set(), safety_skip=True)
+    assert _members(client, new) == {mine, sky.ids[2]}
+    # Nor can an app take out what you put in the album before the merge.
+    assert marks.album_items(sky.conn, "main", new) == {sky.ids[2]}
+
+
+# -- several at once ---------------------------------------------------------------
+
+
+def test_several_changes_get_one_answer_and_only_those_shown(sky):
+    for name in ("Scene/One", "Scene/Two", "Scene/Three"):
+        ask_sun(sky, add=[name])
+    work(sky)
+    ids = {c["body"]["add"][0]: c["id"] for c in page(sky)}
+    sky.post("/hidden", {"tag": "Scene/Two"}, 200)  # this one can't be approved any more
+    two = [ids["Siftar/Scene/One"], ids["Siftar/Scene/Two"], ids["Siftar/Scene/One"]]
+    r = sky.post("/changes", {"ids": two, "yes": True}, 200)
+    assert (r["done"], r["left"]) == (1, 1)
+    work(sky)
+    states = {c["body"]["add"][0]: c["state"] for c in page(sky)}
+    assert states == {
+        "Siftar/Scene/One": "done",
+        "Siftar/Scene/Two": "waiting",
+        "Siftar/Scene/Three": "waiting",
+    }
+    r = sky.post("/changes", {"ids": list(ids.values()), "yes": False}, 200)
+    assert (r["done"], r["left"]) == (2, 1)
+    sky.post("/changes", {"ids": [], "yes": True}, 422)
+
+
+def test_several_requests_get_one_answer(sky):
+    _, key = sky.connect(dict.fromkeys(ALL, "ask"))
+    for tool in ("list_tags", "list_albums"):
+        assert sky.call(key, tool)["status"] != "ok"
+    ids = [r["id"] for r in sky.http.get("/api/ai", headers=_auth()).json()["requests"]]
+    assert len(ids) == 2
+    sky.post("/requests", {"ids": ids, "answer": "always"}, 401)  # needs the password
+    assert sky.post("/requests", {"ids": ids, "answer": "once"}, 200)["done"] == 2
+    assert sky.call(key, "list_tags")["status"] == "ok"
+
+
+def test_many_tags_are_hidden_at_once_or_none(sky):
+    r = sky.post("/hidden", {"tags": ["Scene/Sky", "Private", "scene/sky"]}, 200)
+    assert len(r["hidden"]) == 2
+    sky.post("/hidden", {"tags": ["Other", " / "]}, 409)  # one is no tag: none is hidden
+    sky.post("/hidden", {"tags": ["New", "Private"], "scope": "name"}, 401)
+    for bad in ({}, {"tag": "a", "tags": ["b"]}, {"tags": []}):
+        sky.post("/hidden", bad, 422)
+    r = sky.http.get("/api/ai", headers=_auth()).json()
+    ids = [x["id"] for x in r["hidden"]]
+    assert len(ids) == 2
+    sky.post("/hidden/show", {"ids": ids}, 401)
+    sky.post("/hidden/show", {"ids": [*ids, 999], "password": PW}, 404)
+    assert sky.post("/hidden/show", {"ids": ids, "password": PW}, 200)["hidden"] == []
+
+
+def test_all_permissions_at_once_need_the_password_only_for_more(sky):
+    c = sky.http.get("/api/ai", headers=_auth()).json()["connections"][0]
+    path = f"/connections/{c['id']}/permissions"
+    all_ = dict.fromkeys(c["permissions"], "allowed")
+    sky.post(path, {"permissions": all_}, 401)
+    sky.post(path, {"permissions": all_, "password": PW}, 200)
+    r = sky.post(path, {"permissions": dict.fromkeys(all_, "denied")}, 200)
+    assert set(r["connections"][0]["permissions"].values()) == {"denied"}

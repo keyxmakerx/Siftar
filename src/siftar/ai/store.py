@@ -18,7 +18,7 @@ import json
 import secrets
 import sqlite3
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -319,36 +319,40 @@ def answer(conn: sqlite3.Connection, rid: int, how: Answer) -> None:
 # -- hidden tags ---------------------------------------------------------------
 
 
-def hide(conn: sqlite3.Connection, tag: str, scope: Scope, *, may_show: bool) -> None:
-    """Hide a tag, or change how much of it is hidden. Going from items to name
-    only shows more, so it needs ``may_show`` (the password was checked)."""
-    tag = plain(tag, TAG_MAX + 1)
-    key = fold(tag)
-    if not key or len(tag) > TAG_MAX:
-        raise AiRefused("ai_tag")
+def hide(conn: sqlite3.Connection, tags: Iterable[str], scope: Scope, *, may_show: bool) -> None:
+    """Hide tags, or change how much of them is hidden: all of them, or none if
+    one is refused. Going from items to name only shows more, so it needs
+    ``may_show`` (the password was checked)."""
     with tx(conn):
-        old = conn.execute("SELECT scope FROM ai_hidden WHERE tag_key = ?", (key,)).fetchone()
-        if old is not None and old["scope"] == Scope.ITEMS.value and scope is Scope.NAME:
-            if not may_show:
-                raise AiRefused("password_needed")
-        if old is None and conn.execute("SELECT COUNT(*) FROM ai_hidden").fetchone()[0] >= (
-            MAX_HIDDEN
-        ):
-            raise AiRefused("ai_too_many")
-        conn.execute(
-            "INSERT INTO ai_hidden(tag, tag_key, scope, at) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(tag_key) DO UPDATE SET scope = excluded.scope",
-            (tag, key, scope.value, utcnow()),
-        )
+        for raw in tags:
+            _hide(conn, raw, scope, may_show)
         audit(conn, "ai.hide")
 
 
-def show(conn: sqlite3.Connection, hid: int) -> None:
-    """Stop hiding a tag. The route has checked the password."""
+def _hide(conn: sqlite3.Connection, raw: str, scope: Scope, may_show: bool) -> None:
+    tag = plain(raw, TAG_MAX + 1)
+    key = fold(tag)
+    if not key or len(tag) > TAG_MAX:
+        raise AiRefused("ai_tag")
+    old = conn.execute("SELECT scope FROM ai_hidden WHERE tag_key = ?", (key,)).fetchone()
+    if old is not None and old["scope"] == Scope.ITEMS.value and scope is Scope.NAME:
+        if not may_show:
+            raise AiRefused("password_needed")
+    if old is None and conn.execute("SELECT COUNT(*) FROM ai_hidden").fetchone()[0] >= (MAX_HIDDEN):
+        raise AiRefused("ai_too_many")
+    conn.execute(
+        "INSERT INTO ai_hidden(tag, tag_key, scope, at) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(tag_key) DO UPDATE SET scope = excluded.scope",
+        (tag, key, scope.value, utcnow()),
+    )
+
+
+def show(conn: sqlite3.Connection, ids: Iterable[int]) -> None:
+    """Stop hiding these tags, all or none. The route has checked the password."""
     with tx(conn):
-        cur = conn.execute("DELETE FROM ai_hidden WHERE id = ?", (hid,))
-        if cur.rowcount != 1:
-            raise KeyError("hidden")
+        for hid in ids:
+            if conn.execute("DELETE FROM ai_hidden WHERE id = ?", (hid,)).rowcount != 1:
+                raise KeyError("hidden")
         audit(conn, "ai.show")
 
 

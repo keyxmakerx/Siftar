@@ -33,9 +33,12 @@ class Action(enum.StrEnum):
     ALBUM_ADOPT = "album.adopt"  # one of the user's albums, now managed by Siftar
     # An item the user put in a Siftar album, moved by a merge. Kept apart from
     # album.add/remove so the rules never later take it out of its new album.
-    # An AI app's album changes are recorded the same way, for the same reason.
     ALBUM_MERGE_IN = "album.merge_in"
     ALBUM_MERGE_OUT = "album.merge_out"
+    # An item an AI app put in a Siftar album or took out. The rules leave these
+    # alone too; the child-safety check takes them out of the album again.
+    AI_ALBUM_ADD = "ai.album_add"
+    AI_ALBUM_REMOVE = "ai.album_remove"
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
     ASSET_TRASH = "asset.trash"
     ASSET_RESTORE = "asset.restore"
@@ -67,6 +70,8 @@ _INVERSE: dict[Action, Action] = {
     Action.DESCRIBE: Action.DESCRIBE,
     Action.ALBUM_MERGE_IN: Action.ALBUM_MERGE_OUT,
     Action.ALBUM_MERGE_OUT: Action.ALBUM_MERGE_IN,
+    Action.AI_ALBUM_ADD: Action.AI_ALBUM_REMOVE,
+    Action.AI_ALBUM_REMOVE: Action.AI_ALBUM_ADD,
     # Created tags and albums are left in place on undo; emptying them is enough,
     # and a later cleanup removes empty Siftar-owned objects.
 }

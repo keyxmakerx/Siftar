@@ -43,6 +43,8 @@ UNDOABLE = {
     Action.DESCRIBE,
     Action.ALBUM_MERGE_IN,
     Action.ALBUM_MERGE_OUT,
+    Action.AI_ALBUM_ADD,
+    Action.AI_ALBUM_REMOVE,
 }
 # Album-level changes (no asset): undone last, after the items.
 ALBUM_LEVEL = {Action.ALBUM_RENAME, Action.ALBUM_ADOPT}
@@ -60,10 +62,13 @@ _FAMILY = {
     Action.STACK_CREATE: "stack",
     Action.ALBUM_MERGE_IN: "album",
     Action.ALBUM_MERGE_OUT: "album",
+    Action.AI_ALBUM_ADD: "album",
+    Action.AI_ALBUM_REMOVE: "album",
     Action.DESCRIBE: "describe",
 }
 
 _TAG_ON = {Action.TAG_ADD, Action.AI_TAG_ADD}
+_ALBUM_IN = {Action.ALBUM_ADD, Action.ALBUM_MERGE_IN, Action.AI_ALBUM_ADD}
 
 UNDO_KINDS = {
     JobKind.TAG.value,
@@ -227,6 +232,8 @@ def run_undo(
                 Action.DESCRIBE: "blocks_removed",
                 Action.ALBUM_MERGE_IN: "album_adds",
                 Action.ALBUM_MERGE_OUT: "album_removes",
+                Action.AI_ALBUM_ADD: "album_adds",
+                Action.AI_ALBUM_REMOVE: "album_removes",
             }[c.action]
         )
 
@@ -285,20 +292,12 @@ def run_undo(
             last: dict[str, str] = {}
             for r in conn.execute(
                 "SELECT asset_id, action FROM ledger WHERE instance = ? AND target = ?"
-                " AND asset_id IS NOT NULL AND undone_by IS NULL AND action IN (?, ?, ?, ?)"
-                " ORDER BY id",
-                (
-                    e.instance,
-                    aid,
-                    Action.ALBUM_ADD.value,
-                    Action.ALBUM_REMOVE.value,
-                    Action.ALBUM_MERGE_IN.value,
-                    Action.ALBUM_MERGE_OUT.value,
-                ),
+                " AND asset_id IS NOT NULL AND undone_by IS NULL ORDER BY id",
+                (e.instance, aid),
             ):
-                last[r["asset_id"]] = r["action"]
-            adds = (Action.ALBUM_ADD.value, Action.ALBUM_MERGE_IN.value)
-            if any(a in adds for a in last.values()):
+                if _FAMILY.get(Action(r["action"])) == "album":
+                    last[r["asset_id"]] = r["action"]
+            if any(a in _ALBUM_IN for a in last.values()):
                 rep.add("adopt_in_use")
                 continue
             if not live:
@@ -341,6 +340,8 @@ def run_undo(
             elif kept_off and c.action in _TAG_ON:
                 # Held by the minor-safety filter: Siftar's tags stay off.
                 rep.add("tags_kept_off_for_safety")
+            elif kept_off and c.action is Action.AI_ALBUM_ADD:
+                rep.add("albums_kept_out_for_safety")  # likewise, an AI app's album place
             elif c.action is Action.DESCRIBE and c.before is None:
                 # Siftar removed a block; its text was never kept, so it can't come back.
                 rep.add("blocks_not_restorable")
@@ -403,17 +404,10 @@ def run_undo(
                         count(c)
                     else:
                         rep.add("already_right")
-                elif c.action in (
-                    Action.ALBUM_ADD,
-                    Action.ALBUM_REMOVE,
-                    Action.ALBUM_MERGE_IN,
-                    Action.ALBUM_MERGE_OUT,
-                ):
+                elif _FAMILY.get(c.action) == "album":
                     if albums is None:
                         albums = client.album_ids(asset_id)
-                    want_in = c.action in (Action.ALBUM_ADD, Action.ALBUM_MERGE_IN) and bool(
-                        c.after
-                    )
+                    want_in = c.action in _ALBUM_IN and bool(c.after)
                     if want_in != (target in albums):
                         if want_in:
                             client.add_to_album(target, asset_id)

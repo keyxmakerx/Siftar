@@ -56,6 +56,16 @@
       ...SETTINGS.map(([k, label]) => h("option", { value: k, selected: k === value }, label)));
   }
 
+  // "All: Allowed / Ask me / Denied", above a list of permissions.
+  function setAll(fn) {
+    return h("div.setall", { role: "group", "aria-label": "Set every permission" }, h("span.note", "Set all to"),
+      ...SETTINGS.map(([k, label]) => { const b = btn(label, { kind: "g", onclick: () => fn(k, b, label) }); return b; }));
+  }
+
+  // How an answer to several at once went.
+  const allLine = (r, word, more) => checkLine(r.left ? "warn" : "ok", `${num(r.done)} ${word}.`,
+    r.left ? `${num(r.left)} couldn't be: the app may no longer do it, or a name in it is hidden now.` : more);
+
   // --------------------------------------------------------------- the switch
 
   function switchCard(v) {
@@ -89,7 +99,16 @@
         ok: "Always allow",
       }, go);
     });
+    const ids = (a) => a.map((r) => r.id);
+    const uses = v.requests.filter((r) => r.kind === "use");
+    const every = (b, body, word) => act(b, slot, async () => { const r = await api("ai/requests", body); paint(r, "requests", allLine(r, word)); });
+    const allOnce = uses.length > 1 ? btn("Allow all for an hour", { onclick: () => every(allOnce, { ids: ids(uses), answer: "once" }, "allowed for an hour") }) : null;
+    const allAlways = btn("Always allow all", { kind: "g", onclick: () => act(allAlways, slot, () => withPassword({
+      title: "Always allow all of these?", body: `${v.requests.map((r) => `${r.connection}: ${permName(r.permission)}`).filter((x, i, a) => a.indexOf(x) === i).join(". ")}. You can change it back at any time.`, ok: "Always allow",
+    }, async (password) => { const r = await api("ai/requests", { ids: ids(v.requests), answer: "always", password }); paint(r, "requests", checkLine("ok", "Allowed from now on.")); })) });
+    const allDeny = btn("Deny all", { kind: "x", onclick: () => every(allDeny, { ids: ids(v.requests), answer: "deny" }, "denied") });
     return h("section.card", h("h2", "Waiting for your answer ", pill(num(v.requests.length), "warn")),
+      v.requests.length > 1 ? h("div.setall", allOnce, allAlways, allDeny) : null,
       ...v.requests.map((r) => {
         const once = r.kind === "use" ? btn("Allow for an hour", { onclick: () => send(once, r, "once", "Allowed for an hour.") }) : null;
         const always = btn("Always allow", { kind: once ? "g" : undefined, onclick: () => send(always, r, "always", "Allowed from now on.") });
@@ -135,12 +154,25 @@
           : checkLine("ok", "Approved.", "Siftar makes the change now. You can undo it in History.");
       paint(await api(`ai/changes/${c.id}`, { yes }), "changes", line);
     });
+    const every = (b, yes) => act(b, slot, async () => {
+      const large = wait.filter((c) => c.large).length;
+      const merges = wait.filter((c) => c.body.op === "merge").length;
+      if (yes && (large || merges)) {
+        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : ""].filter(Boolean).join(" and ");
+        if (!(await confirmDialog({ title: `Approve all ${num(wait.length)}?`, body: `This includes ${what}. Each one is in the list.`, ok: "Approve all" }))) return;
+      }
+      const r = await api("ai/changes", { ids: wait.map((c) => c.id), yes });
+      paint(r, "changes", yes ? allLine(r, "approved", "Siftar makes the changes now. Merges queue a dry run for you to write, on Jobs.") : allLine(r, "denied"));
+    });
+    const allYes = btn("Approve all", { onclick: () => every(allYes, true) });
+    const allNo = btn("Deny all", { kind: "x", onclick: () => every(allNo, false) });
     return h("section.card", h("h2", "Changes AI apps asked for ", wait.length ? pill(num(wait.length), "warn") : null),
+      wait.length > 1 ? h("div.setall", allYes, allNo) : null,
       ...wait.map((c) => {
         const yes = btn("Approve", { onclick: () => send(yes, c, true) });
         const no = btn("Deny", { kind: "x", onclick: () => send(no, c, false) });
         return h("div.wait.airq", h("span.dot.warn"),
-          h("div.t", h("b", `${sentence(c.body)}.`),
+          h("div.t", h("b", `${sentence(c.body)}.`, c.large ? [" ", pill("Large change", "warn")] : null),
             h("span", `${c.connection} asks, ${when(c.at)}. ${byItem(c.body) ? `${num(c.items)} ${c.items === 1 ? "item changes" : "items change"} on ${c.instance}.` : c.body.op === "merge" ? "For all your servers." : `On ${c.instance}.`}`),
             c.reason ? h("span.meta", "Reason, written by the AI: ", h("q", c.reason)) : null),
           h("div.acts", yes, no));
@@ -170,12 +202,19 @@
       if (RANK[to] <= RANK[from]) return save();
       return withPassword({ title: "Give this app more access?", body: `${c.name}: "${permName(p)}" becomes "${SETTINGS.find((s) => s[0] === to)[1]}".`, ok: "Save" }, save);
     });
+    const all = (to, el, label) => act(el, slot, async () => {
+      const permissions = Object.fromEntries(v.permissions.map((p) => [p, to]));
+      const save = async (password) => paint(await api(`ai/connections/${c.id}/permissions`, { permissions, password }), key, checkLine("ok", "Saved.", "It works from the app's next question on."));
+      if (v.permissions.every((p) => RANK[to] <= RANK[c.permissions[p]])) return save();
+      return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking. Large changes still ask you first.` : `${c.name}: every permission becomes "${label}".`, ok: "Save" }, save);
+    });
     const off = btn("Disconnect", { kind: "x", onclick: () => act(off, slot, async () => {
       const yes = await confirmDialog({ title: `Disconnect ${c.name}?`, body: "Its key stops working at once. To use the app again, add a new connection.", ok: "Disconnect", danger: true });
       if (yes) paint(await api(`ai/connections/${c.id}/disconnect`, {}), "new", checkLine("ok", "Disconnected."));
     }) });
     return h("section.card", h("div.head", h("h2", c.name), h("div.end", off)),
       h("p.note", `Server: ${c.instance}. ${c.last_used ? `Last used ${when(c.last_used)}.` : "Not used yet."}`),
+      setAll(all),
       h("div.perms", ...v.permissions.map((p) => {
         const id = `p-${c.id}-${p}`;
         return h("div.perm", h("label", { for: id }, h("b", permName(p)), h("span.note", PERMS[p] ? PERMS[p][1] : "")),
@@ -224,6 +263,7 @@
       }));
     } },
     h("div.g2", h("label.f", { for: "ai-name" }, "Name, for you to tell apps apart", name), h("label.f", { for: "ai-server" }, "Server it may see", server)),
+    setAll((to) => { for (const p of v.permissions) { chosen[p] = to; document.getElementById(`new-${p}`).value = to; } }),
     h("div.perms", ...v.permissions.map((p) => {
       const id = `new-${p}`;
       return h("div.perm", h("label", { for: id }, h("b", permName(p)), h("span.note", PERMS[p] ? PERMS[p][1] : "")),
@@ -236,23 +276,73 @@
 
   // ------------------------------------------------------------- hidden tags
 
+  const PICK_SHOWN = 200;
+
+  // Tick any number of Siftar's tags. Resolves to the ticked ones, or none.
+  function pickDialog(tags) {
+    return new Promise((resolve) => {
+      const d = h("dialog.wide", { "aria-labelledby": "ai-pick" });
+      const on = new Set();
+      const box = h("div.picklist");
+      const more = h("p.note", { role: "status" });
+      const find = h("input.in", { id: "ai-find", type: "search", autocomplete: "off", oninput: () => draw() });
+      const hits = () => { const q = find.value.trim().toLowerCase(); return tags.filter((t) => t.toLowerCase().includes(q)); };
+      const add = btn("Add", { onclick: () => done([...on]) });
+      const every = btn("Tick all shown", { kind: "g", onclick: () => { const a = hits(); const clear = a.every((t) => on.has(t)); a.forEach((t) => on[clear ? "delete" : "add"](t)); draw(); } });
+      const done = (got) => { d.close(); d.remove(); resolve(got); };
+      function count() {
+        const a = hits();
+        add.textContent = on.size ? `Add ${num(on.size)} ${on.size === 1 ? "tag" : "tags"}` : "Add";
+        add.disabled = !on.size;
+        every.textContent = a.length && a.every((t) => on.has(t)) ? "Untick these" : `Tick all ${num(a.length)}`;
+        every.disabled = !a.length;
+        more.textContent = !a.length ? "No tag matches." : a.length > PICK_SHOWN ? `The first ${num(PICK_SHOWN)} of ${num(a.length)} are listed. Type to find others.` : "";
+      }
+      function draw() {
+        box.replaceChildren(...hits().slice(0, PICK_SHOWN).map((t) => h("label", h("input", { type: "checkbox", checked: on.has(t), onchange: (e) => { on[e.target.checked ? "add" : "delete"](t); count(); } }), t)));
+        count();
+      }
+      d.append(h("h2", { id: "ai-pick" }, "Pick tags to hide"),
+        h("p.say", "These are Siftar's tags that aren't hidden yet. Type your own Immich tags in the box yourself: Siftar doesn't keep a list of them."),
+        h("label.f", { for: "ai-find" }, "Find", find), box, more,
+        h("div.end", every, btn("Cancel", { kind: "g", onclick: () => done([]) }), add));
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done([]); });
+      draw();
+      document.body.appendChild(d);
+      d.showModal();
+    });
+  }
+
   function hiddenCard(v) {
     const slot = slotFor("hidden");
-    const tag = h("input.in", { id: "ai-tag", type: "text", maxlength: "300", required: true, autocomplete: "off", spellcheck: "false" });
+    const tag = h("textarea.in", { id: "ai-tag", rows: "3", required: true, autocomplete: "off", spellcheck: "false" });
+    const lines = () => [...new Set(tag.value.split("\n").map((t) => t.trim()).filter(Boolean))];
     const scope = h("select.in", { id: "ai-scope" }, h("option", { value: "items" }, "The tag and every item that has it"), h("option", { value: "name" }, "Only the tag's name"));
     const b = h("button.btn", { type: "submit" }, "Hide");
     const save = async (body, line) => paint(await api("ai/hidden", body), "hidden", checkLine("ok", line, "It holds for every AI app, from now on."));
+    const pick = btn("Pick from a list", { kind: "g", onclick: () => act(pick, slot, async () => {
+      const all = await Promise.all(v.servers.map((s) => api(`ai/preview?instance=${encodeURIComponent(s)}`)));
+      const got = await pickDialog([...new Set(all.flatMap((p) => p.tags))].sort());
+      if (got.length) { tag.value = [...new Set([...lines(), ...got])].join("\n"); tag.focus(); }
+    }) });
     const form = h("form.ed", { onsubmit: (e) => {
       e.preventDefault();
-      act(b, slot, () => save({ tag: tag.value, scope: scope.value }, "Hidden."));
+      const tags = lines();
+      act(b, slot, () => save({ tags, scope: scope.value }, tags.length === 1 ? "Hidden." : `${num(tags.length)} tags hidden.`));
     } },
-    h("div.g2", h("label.f", { for: "ai-tag" }, "Tag, written as in Immich", tag), h("label.f", { for: "ai-scope" }, "Hide", scope)),
-    h("div.head", b));
+    h("div.g2", h("label.f", { for: "ai-tag" }, "Tags, one on each line, written as in Immich", tag), h("label.f", { for: "ai-scope" }, "Hide", scope)),
+    h("p.note", "To hide a whole group, enter only its first part, such as Scene."),
+    h("div.head", b, pick));
+    const ticked = new Set();
+    const showAll = btn("Stop hiding ticked tags", { kind: "g", disabled: true, onclick: () => act(showAll, slot, () => withPassword({
+      title: `Stop hiding ${num(ticked.size)} ${ticked.size === 1 ? "tag" : "tags"}?`, body: "AI apps that may see tag names can then see them.", ok: "Stop hiding",
+    }, async (password) => paint(await api("ai/hidden/show", { ids: [...ticked], password }), "hidden", checkLine("ok", "No longer hidden.")))) });
+    const tick = (x) => h("input", { type: "checkbox", "aria-label": `Tick ${x.tag}`, onchange: (e) => { ticked[e.target.checked ? "add" : "delete"](x.id); showAll.disabled = !ticked.size; } });
     const rows = v.hidden.map((x) => {
       const show = btn("Stop hiding", { kind: "g", onclick: () => act(show, slot, () => withPassword({
         title: `Stop hiding ${x.tag}?`, body: "AI apps that may see tag names can then see it.", ok: "Stop hiding",
       }, async (password) => paint(await api(`ai/hidden/${x.id}/show`, { password }), "hidden", checkLine("ok", "No longer hidden.")))) });
-      return h("tr", h("td", h("b", x.tag), x.matched === 0 ? h("div.note.warn", "No Immich tag had this name at the last count. Check the spelling.") : null),
+      return h("tr", v.hidden.length > 1 ? h("td.tick", tick(x)) : null, h("td", h("b", x.tag), x.matched === 0 ? h("div.note.warn", "No Immich tag had this name at the last count. Check the spelling.") : null),
         h("td", x.scope === "items" ? "Tag and its items" : "Name only"), h("td.r", show));
     });
     const out = h("div", { role: "status" });
@@ -267,7 +357,8 @@
     }) });
     return h("section.card", h("h2", "Tags hidden from every AI app"),
       h("p.say", "A hidden tag is never named to an AI app, and neither are the tags below it. Your own Immich tags can be hidden too, so that items with them are left out of counts. An album that a rule fills using a hidden tag is left out as well."),
-      rows.length ? h("div.scroll", h("table", h("thead", h("tr", h("th", "Tag"), h("th", "Hidden"), h("th.r", ""))), h("tbody", ...rows))) : h("p.note", "Nothing is hidden yet."),
+      rows.length ? h("div.scroll", h("table", h("thead", h("tr", rows.length > 1 ? h("th", "") : null, h("th", "Tag"), h("th", "Hidden"), h("th.r", ""))), h("tbody", ...rows))) : h("p.note", "Nothing is hidden yet."),
+      rows.length > 1 ? h("div.setall", showAll) : null,
       form, slot, h("div.head", look), out);
   }
 
