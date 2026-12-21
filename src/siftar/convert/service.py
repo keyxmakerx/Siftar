@@ -478,12 +478,28 @@ class Child:
             text = self.proc.stdout.read() if self.proc.stdout else ""
         except (OSError, ValueError):
             return {}
-        for line in reversed(text.splitlines()):
-            with contextlib.suppress(ValueError):
-                doc = json.loads(line)
-                if isinstance(doc, dict):
-                    return doc
-        return {}
+        return parse_output(text)
+
+
+def parse_output(text: str) -> dict[str, Any]:
+    """The child's answer: the CLI prints one indented JSON object (cli._out).
+
+    Takes the last complete JSON object in the text, so a stray line before it
+    (or a one-line object) still works.
+    """
+    dec = json.JSONDecoder()
+    found: dict[str, Any] = {}
+    i = 0
+    while (j := text.find("{", i)) != -1:
+        try:
+            doc, end = dec.raw_decode(text, j)
+        except ValueError:
+            i = j + 1
+            continue
+        if isinstance(doc, dict):
+            found = doc
+        i = end
+    return found
 
 
 def start_child(key: str, sources: Path, out: Path) -> Child:
@@ -586,7 +602,9 @@ class Converter:
                 return State.FAILED
         doc = child.output()
         manifest = out / f"{rec.name}@{rec.version}.toml"
-        if code == 0 and doc.get("converted") and manifest.is_file():
+        # Exit code 0 plus the manifest it writes last is success; the fetcher
+        # checks every file against that manifest when it imports.
+        if code == 0 and manifest.is_file():
             self._set(key, want_id, State.CONVERTED)
             safelog.emit(CONVERT_DONE, model=Ref(rec.name), ok=True)
             return State.CONVERTED

@@ -7,6 +7,7 @@ test_hydra.converted_folder). No torch, no network, no real model.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import signal
@@ -16,6 +17,7 @@ import pytest
 from test_hydra import converted_folder
 
 import siftar.convert as convpkg
+from siftar import cli
 from siftar.convert import service as cs
 from siftar.models import catalogue
 from siftar.models import store as ms
@@ -102,7 +104,11 @@ class FakeProc:
             converted_folder(self.out_root / "tiny-naflex-1.0.0")
         import io
 
-        self.stdout = io.StringIO(json.dumps(self.doc) + "\n")
+        # Exactly what the real child prints (indented, several lines).
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli._out(self.doc)
+        self.stdout = io.StringIO(buf.getvalue())
         return self.code
 
     def kill(self):
@@ -402,3 +408,15 @@ def test_shipped_hydra_recipe_is_offered_on_the_page():
     h = cards["hydra"]
     assert h["converts"] and h["styles"] == [] and h["bytes"] > h["source_bytes"]
     assert h["ram_bytes"] == cs.RAM_NEED
+
+
+def test_child_output_is_read_as_the_cli_prints_it(capsys):
+    # Beta 5 read only single-line JSON, so a finished conversion looked like a
+    # crash and its output was thrown away. The CLI prints indented JSON.
+    cli._out({"converted": "x@1.0.0", "labels": 3, "next": "y"})
+    text = capsys.readouterr().out
+    assert "\n  " in text  # several lines
+    assert cs.parse_output(text)["converted"] == "x@1.0.0"
+    assert cs.parse_output("noise {not json\n" + text)["labels"] == 3
+    assert cs.parse_output('{"a": 1}\n{"b": 2}') == {"b": 2}
+    assert cs.parse_output("") == {} and cs.parse_output("[1, 2]") == {}
