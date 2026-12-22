@@ -47,7 +47,13 @@ def _asset(i: int, kind: str) -> dict[str, Any]:
         "isTrashed": False,
         "isOffline": False,
         "visibility": "timeline",
-        "exifInfo": {"description": CANARY, "city": CANARY, "make": CANARY, "rating": None},
+        "exifInfo": {
+            "description": CANARY,
+            "city": CANARY,
+            "make": CANARY,
+            "rating": None,
+            "dateTimeOriginal": "2026-01-01T00:00:00.000Z",
+        },
         "tags": [dict(USER_TAG)],
         "stack": None,
     }
@@ -146,6 +152,20 @@ class MockImmich:
                 {"id": pid, "name": f"{CANARY} person", "birthDate": born, "isHidden": False}
             )
         return pid
+
+    def shot(self, asset_id: str, *, day: str | None = None, **exif: str | None) -> None:
+        """Where, when and with what an item was taken (tests)."""
+        a = self._by_id[asset_id]
+        a["exifInfo"].update(exif)
+        if day is not None:
+            a["localDateTime"] = f"{day}T23:30:00.000Z"
+
+    def unread(self, asset_id: str, yes: bool = True) -> None:
+        """Immich has stored the file but not read it yet: no details, no people."""
+        ex = self._by_id[asset_id]["exifInfo"]
+        for k in ("city", "make"):
+            ex[k] = None if yes else CANARY
+        ex["dateTimeOriginal"] = None if yes else "2026-01-01T00:00:00.000Z"
 
     def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
         """An album the user made (tests), named with the canary."""
@@ -667,6 +687,8 @@ class MockImmich:
             pool = [a for a in pool if any(p["id"] == person for p in a.get("_people", []))]
         people = bool(body.get("withPeople"))
         items = [self._fill(a, people=people) for a in pool[start : start + size]]
+        if not body.get("withExif"):
+            items = [{k: v for k, v in a.items() if k != "exifInfo"} for a in items]
         more = start + size < len(pool)
         page: dict[str, Any] = {"count": len(items), "items": items, "facets": []}
         if self.cursor_paging:

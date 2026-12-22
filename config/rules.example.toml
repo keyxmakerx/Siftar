@@ -1,9 +1,10 @@
 # Example rules. Copy to the path set in [rules] file (by default
 # /etc/siftar/rules/rules.toml), keep it outside the repository, and edit it.
 #
-# Rules look only at Siftar's own tags, written without the parent tag
-# ("Scene/Beach" means "Siftar/Scene/Beach"). They run in order; if two
-# rules set the same thing, the first one wins.
+# Every rule needs at least one of Siftar's own tags, written without the
+# parent tag ("Scene/Beach" means "Siftar/Scene/Beach"). It can also ask for
+# people, places, days, cameras and "in no album" (see docs/rules.md). Rules
+# run in order; if two rules set the same thing, the first one wins.
 #
 # Actions: album (a Siftar album, named with album_prefix in front),
 # archive, favorite, rating (0 to 5), and stack = true (groups items taken
@@ -28,6 +29,21 @@ then = { archive = true }
 title = "Mountains"
 when = { any = ["Scene/Mountains"] }
 then = { album = "Mountains", rating = 4 }
+
+# [[rules]]
+# title = "Summer in Lisbon"
+# when = { any = ["Scene/Beach"], places = ["Lisbon, Portugal"], taken_from = "2024-06-01", taken_to = "2024-08-31" }
+# then = { album = "Lisbon" }
+
+# [[rules]]
+# title = "Someone's beach photos"     # paste the person's address from Immich
+# when = { any = ["Scene/Beach"], people = ["https://photos.example.org/people/00000000-0000-4000-8000-000000000000"], server = "main" }
+# then = { album = "At the beach" }
+
+# [[rules]]
+# title = "Still to file"
+# when = { any = ["Scene/Mountains"], cameras = ["Canon EOS R5"], in_no_album = true }
+# then = { album = "To file" }
 
 # [[rules]]
 # title = "Blurry shots to the trash"

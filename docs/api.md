@@ -142,6 +142,11 @@ names that are wrong, never their values. A rules save that fails its checks
 answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 "needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
 
+A job paused with `rule_facts`, `rule_drop` or `rule_jump` has `rules`: the
+numbers of the rules it is about, counted from 1 as on the Rules page. The plan
+of a rules dry run has `rules` too: how many items each rule that asks for more
+than tags matches.
+
 ## AI access (Settings > AI access)
 
 What it is and how it is kept safe is in [ai.md](ai.md). All of these but

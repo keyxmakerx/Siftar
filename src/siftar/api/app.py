@@ -557,7 +557,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_rules_check(conn, request, body):  # noqa: ANN001, ANN202
         from ..rules import edit
 
-        res = edit.check(cfg, body)
+        res = edit.check(effective(cfg, conn), body)
         res.pop("_rules", None)
         return JSONResponse(res)
 
@@ -571,7 +571,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             return _err("invalid", 422)
         effective(cfg, conn).instance(instance)  # KeyError -> 404
         try:
-            save_id = edit.save(conn, cfg, body)
+            save_id = edit.save(conn, effective(cfg, conn), body)
         except edit.EditRefused as exc:
             if exc.problems:
                 return JSONResponse({"error": exc.code, "problems": exc.problems}, status_code=422)

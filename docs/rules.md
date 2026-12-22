@@ -13,7 +13,8 @@ then = { album = "Beach", favorite = true }
 ```
 
 `when` takes `all`, `any` and `none` (tag paths without the parent tag) and
-an optional `type` (`image` or `video`). `then` takes `album`, `archive`,
+an optional `type` (`image` or `video`), and can ask for [people, places, days,
+cameras and albums](#people-places-days-cameras-and-albums) too. `then` takes `album`, `archive`,
 `favorite`, `rating` (0 to 5), `stack` and `trash` (see below). Rules run
 in order. When two rules set the
 same field differently, the first wins and the conflict is counted.
@@ -38,6 +39,63 @@ A live tag run keeps each video tag's share (numbers only, in Siftar's own
 database). Videos tagged before this update have none yet, so a share rule
 matches them only after the next tag run; the rules dry run counts them
 (`videos_share_unknown`).
+
+## People, places, days, cameras and albums
+
+A rule can ask for more than tags. On the Rules page this is **More
+conditions**.
+
+```toml
+[[rules]]
+title = "Lisbon with the family"
+when = { any = ["Scene/Beach"], people = ["https://photos.example.org/people/00000000-0000-4000-8000-000000000000"], server = "main", places = ["Lisbon, Portugal"], taken_from = "2024-06-01", taken_to = "2024-06-30" }
+then = { album = "Lisbon" }
+```
+
+| In `when` | Matches |
+|---|---|
+| `people` with `server` | Items that show at least one of these people. Paste the address of the person's page in Immich, or its id. A person exists on one server only, so the rule needs that server's name and does nothing on the others. |
+| `places` | Items taken in one of these cities, states or countries, spelled as Immich shows them. `"Paris, France"` is only that Paris. |
+| `taken_from`, `taken_to` | Items taken from this day, until this day, or both (both days count). |
+| `cameras` | Items from one of these cameras: the make, the model, or both, as in `"Canon EOS R5"`. |
+| `in_no_album = true` | Items that are in none of your albums. |
+
+All of them must hold, beside the tags, and a rule still needs at least one
+Siftar tag. Upper and lower case don't matter in places and cameras. If a rule
+matches nothing, a name may be spelled differently in Immich: the dry run says
+how many items each of these rules matches.
+
+- **Your albums** are all the albums you can open in Immich, also those others
+  share with you. The albums Siftar made don't count, and neither does what
+  Siftar put in an album you let it use. When you file an item in an album of
+  your own, the rule stops matching, and the next run takes back what it did.
+- **The day** is the one Immich shows. When a file doesn't say when it was
+  taken, Immich uses the date of the file, and doesn't say that it guessed.
+- **People under 18.** The child-safety filter comes first. If a person's
+  birthday is in Immich, a rule about them never matches photos and videos
+  from when they were under 18. Neither does any other rule.
+- **Trash rules** can ask for days and cameras, but not for people, places or
+  albums. Those depend on what Immich recognises, which can change.
+
+Siftar asks Immich for this each time the rules run, for the whole library, and
+keeps none of it. The rules file holds the names of places and cameras and the
+ids of people you typed.
+
+**When Immich can't tell.** Rules take back what no longer matches, so Siftar
+never takes "not known" for a no:
+
+- An item that Immich hasn't read yet stays as it is. The dry run counts these
+  (`assets_not_told`).
+- When a person in a rule has no photos any more (deleted, merged into someone
+  else, or Immich is finding faces again), or Immich tells no people or details
+  at all, the job pauses with `rule_facts` and says which rule it is, by its
+  number on the Rules page. Correct the rule, or wait until Immich is done, and
+  start again.
+- When such a rule would match less than half of what it matched in its last
+  real run, and that was 20 items or more, the run pauses with `rule_drop`
+  before it writes anything. That can be right, for example after you filed many
+  photos yourself. The dry run warns about it. Continue if it is what you
+  expect.
 
 ## Editing rules on the web page
 
@@ -104,6 +162,15 @@ which sort just those, for real.
   also if you undid that, so it never takes anything back. The one exception is
   an item the child-safety filter stops: what rules did to it comes off. If a new
   item's tags change later, your next full run follows them.
+- **Later looks.** Immich often recognises faces and places a while after the
+  upload. So when a rule about people, places, days or cameras could still match
+  a new item, Siftar looks at it again after an hour, a day and three more days.
+  A later look only adds: it never changes or takes back what an earlier one
+  did, and counts toward the daily limit. An item whose sorting you undid is
+  left alone. Switching off cancels the looks that are waiting.
+- **"In none of my albums" can be too early.** If your phone adds photos to an
+  album a while after the upload, the rule sees them before that. Your next full
+  run takes them back out.
 - **Its own large-change check.** A small batch never reaches
   `large_change_ratio`. So Siftar compares how many of the last
   `same_tag_min_assets` (200) new items each rule matches with how much of the

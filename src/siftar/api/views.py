@@ -14,7 +14,7 @@ from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
 from ..rails import PAUSE_KV, KillSwitch
-from ..rules.job import HITS_KEY
+from ..rules.job import HITS_KEY, SAYS_KEY
 from ..tagging.job import GROUP_KEY, group_counts
 
 PAGE = 50
@@ -42,6 +42,7 @@ def _progress(r: sqlite3.Row) -> dict[str, Any] | None:
     return out
 
 
+ABOUT_RULES = ("rule_facts", "rule_drop", "rule_jump")
 AUTO_KINDS = (JobKind.TAG.value, JobKind.REORGANIZE.value)
 
 
@@ -72,7 +73,13 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "batch": r["batch"],
         # counts by tag group are in the plan, with the groups' names; counts by
         # rule are for rules on new uploads only
-        "counts": {k: n for k, n in counts.items() if not k.startswith((GROUP_KEY, HITS_KEY))},
+        "counts": {
+            k: n for k, n in counts.items() if not k.startswith((GROUP_KEY, HITS_KEY, SAYS_KEY))
+        },
+        # the rules a pause is about, by number
+        "rules": autorules.rule_numbers(params, "rules_at")
+        if r["state"] == "paused" and r["pause_reason"] in ABOUT_RULES
+        else [],
         "progress": _progress(r),
         # a live job: the dry run it was written from (None: from before, or not one)
         "from_job": r["from_job"],
@@ -302,6 +309,9 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             {"name": "favorites_kept", "state": "on", "value": c.get("trash_skipped_favorite", 0)},
             {"name": "destructive_cap", "state": "on", "threshold": cfg.rails.destructive_cap},
         ]
+    losing = autorules.rule_numbers(json.loads(r["params"] or "{}"), "rules_losing")
+    if losing:
+        checks.insert(0, {"name": "rule_drop", "state": "warn", "rules": losing})
     if r["kind"] in (JobKind.OCR.value, JobKind.CAPTION.value, JobKind.SPEECH.value):
         checks = [
             {
@@ -396,7 +406,22 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     )
     # Tags added by group, named as in the operator's mapping. No single tags.
     groups = group_counts(json.loads(r["params"] or "{}"), json.loads(r["counters"] or "{}"))
-    return {"job": j, "checks": checks, "can_write": writable, "groups": groups}
+    # How many items each rule that asks for more than tags matches, by number.
+    head = SAYS_KEY + "r"
+    says = {
+        int(k[len(head) :]) + 1: n
+        for k, n in json.loads(r["counters"] or "{}").items()
+        if k.startswith(head)
+    }
+    return {
+        "job": j,
+        "checks": checks,
+        "can_write": writable,
+        "groups": groups,
+        "rules": [{"rule": k, "items": n} for k, n in sorted(says.items())]
+        if done and r["mode"] == JobMode.DRY_RUN.value
+        else [],
+    }
 
 
 def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:

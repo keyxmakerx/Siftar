@@ -311,6 +311,10 @@ Hiding a tag also hides the tags below it, the tags merged with it, and albums
 that a rule fills using it. While something is hidden and Siftar can't read
 your rules file, it leaves out every album.
 
+The name of an album that a rule about people or places fills is never shown to
+an app, whatever you hide: it often says who or where. That stays so when you
+change, switch off or delete the rule.
+
 An app isn't told that something is hidden. **Show what AI apps can see** lists
 the names that are left.
 

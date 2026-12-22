@@ -19,6 +19,10 @@ Safety:
 * The rules job's large-change stop counts a share of the library, which a
   small batch never reaches. So ``Window`` compares how often each rule matched
   the last few new items with how often it matches in the library.
+* Immich finds out who is on a photo some time after the upload. When a rule
+  only waits for that, or for an item Immich hasn't read yet, the item is looked
+  at again after an hour, a day and three more days (``LATER``). Those looks go
+  through the same checks and only add things.
 
 State is one kv row for each server (``autorules:<server>``). Only ids, times,
 hashes and counts are kept.
@@ -44,13 +48,19 @@ from .instances import ensure_row
 from .jobs import JobKind, JobMode, JobResult, JobState, create_job
 from .leave import store as leave
 from .rails import KillSwitch, PauseReason, RailTripped
-from .rules.job import HITS_KEY, Scope, run_rules_job, run_version
+from .rules.job import HITS_KEY, Scope, note_rules, run_rules_job, run_version
 from .rules.model import Rules, automatic, load_rules
 from .safelog import Event, Level, Ref
 from .tagging.job import tag_rules_version
 
 KIND = JobKind.REORGANIZE
 QUEUE = "autorules_queue"
+
+# A queued item whose time has come (strftime: the way utcnow writes it).
+DUE = "(q.due_at IS NULL OR q.due_at <= strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))"
+
+# When an item is looked at again, counted from the look before.
+LATER = (_dt.timedelta(hours=1), _dt.timedelta(days=1), _dt.timedelta(days=3))
 
 AUTORULES_QUEUED = Event("autorules.batch_queued")
 AUTORULES_WAITING = Event("autorules.waiting", Level.WARNING)
@@ -149,6 +159,11 @@ def passed_dry_run(
         old = autotag._now() - autotag._ts(r["updated_at"]) > limit
         return None if old or leave.loosened_since(conn, instance, r["updated_at"]) else r
     return None
+
+
+def rule_numbers(params: dict[str, Any], key: str) -> list[int]:
+    """The rules a job noted (see rules.job.note_rules), as numbers."""
+    return [int(n) for n in str(params.get(key) or "").split()]
 
 
 def _undone(conn: sqlite3.Connection, job_id: int) -> bool:
@@ -277,12 +292,17 @@ def _catch_up(conn: sqlite3.Connection, instance: str, since: str) -> None:
 
 def switch_off(conn: sqlite3.Connection, instance: str) -> dict[str, Any]:
     """Switch off. A batch already running finishes; queued ones are stopped.
-    Items found so far keep waiting, for when it is switched on again."""
+    Items found so far keep waiting, for when it is switched on again; later
+    looks at items already sorted are dropped."""
     autotag._clear_done(conn, instance)  # what is tagged by now still counts as found
     st = load(conn, instance)
     with tx(conn):
         pending = autotag._auto_jobs(conn, instance, JobState.PENDING, kind=KIND)
         _release(conn, instance, [r["id"] for r in pending])
+        conn.execute(
+            "DELETE FROM autorules_queue WHERE instance = ? AND looks > 0 AND job_id IS NULL",
+            (instance,),
+        )
         if st["on"]:
             st["off_at"] = utcnow()
         st["on"] = False
@@ -319,10 +339,24 @@ def _clear_done(conn: sqlite3.Connection, instance: str) -> None:
             " WHERE instance = ? AND asset_id = ?",
             [(instance, a) for a in retry],
         )
-        conn.executemany(
-            "DELETE FROM autorules_queue WHERE instance = ? AND asset_id = ?",
-            [(instance, a) for a in done],
-        )
+        on = load(conn, instance)["on"]
+        for a in done:
+            row = conn.execute(
+                "SELECT looks, again FROM autorules_queue WHERE instance = ? AND asset_id = ?",
+                (instance, a),
+            ).fetchone()
+            if on and row["again"] and row["looks"] < len(LATER):
+                due = _dt.datetime.now(_dt.UTC) + LATER[row["looks"]]
+                conn.execute(
+                    "UPDATE autorules_queue SET job_id = NULL, first_job = NULL, again = 0,"
+                    " looks = looks + 1, due_at = ? WHERE instance = ? AND asset_id = ?",
+                    (due.isoformat(timespec="seconds"), instance, a),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM autorules_queue WHERE instance = ? AND asset_id = ?",
+                    (instance, a),
+                )
 
 
 def _set_waiting(conn: sqlite3.Connection, instance: str, why: Waiting | None) -> None:
@@ -399,10 +433,11 @@ def schedule(conn: sqlite3.Connection, cfg: Config, instance: str) -> int | None
             "SELECT q.asset_id FROM autorules_queue q LEFT JOIN assets a"
             " ON a.instance = q.instance AND a.asset_id = q.asset_id"
             " WHERE q.instance = ? AND q.job_id IS NULL"
+            " AND (q.due_at IS NULL OR q.due_at <= ?)"
             " AND (a.status IS NULL OR a.status != 'failed' OR a.next_retry IS NULL"
             "      OR a.next_retry <= ?)"
-            " ORDER BY q.found_at, q.asset_id LIMIT ?",
-            (instance, utcnow(), min(cfg.autotag.batch_size, left)),
+            " ORDER BY q.looks > 0, q.found_at, q.asset_id LIMIT ?",
+            (instance, utcnow(), utcnow(), min(cfg.autotag.batch_size, left)),
         )
     ]
     if not ids:
@@ -439,6 +474,8 @@ class Window:
         self.size = cfg.rails.same_tag_min_assets
         self.jump = cfg.rails.rule_jump_ratio
         self.confirmed = False
+        self.job_id: int | None = None  # the batch, to note which rules a pause is about
+        self.second: frozenset[str] = frozenset()  # items looked at before
 
     def observe(self, matched: dict[str, list[int]]) -> None:
         conn, inst = self.conn, self.instance
@@ -447,6 +484,13 @@ class Window:
                 "SELECT COALESCE(MAX(seq), 0) FROM autorules_window WHERE instance = ?", (inst,)
             ).fetchone()[0]
             for n, (asset_id, rules) in enumerate(sorted(matched.items()), start=1):
+                if asset_id in self.second:
+                    # Counted before: put right if it is still in the window.
+                    conn.execute(
+                        "UPDATE autorules_window SET rules = ? WHERE instance = ? AND asset_id = ?",
+                        (" ".join(str(i) for i in rules), inst, asset_id),
+                    )
+                    continue
                 # A batch that goes on after a pause is counted once.
                 conn.execute(
                     "INSERT INTO autorules_window(instance, asset_id, seq, rules)"
@@ -473,6 +517,8 @@ class Window:
             st["ok_rules"] = sorted(ok)
             _save(conn, inst, st)
         if high - ok:
+            if self.job_id is not None:
+                note_rules(conn, self.job_id, "rules_at", [int(i) for i in high - ok])
             raise RailTripped(PauseReason.RULE_JUMP)
 
 
@@ -498,13 +544,22 @@ def run_batch(
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
     """Sort this batch's items for real."""
-    items = {
-        r["asset_id"]: int(r["first_job"] or job_id)
-        for r in conn.execute(
-            "SELECT asset_id, first_job FROM autorules_queue WHERE job_id = ?", (job_id,)
-        )
-    }
+    rows = conn.execute(
+        "SELECT asset_id, first_job, looks FROM autorules_queue WHERE job_id = ?", (job_id,)
+    ).fetchall()
+    items = {r["asset_id"]: int(r["first_job"] or job_id) for r in rows}
+    second = frozenset(r["asset_id"] for r in rows if r["looks"] > 0)
+
+    def again(asset_id: str) -> None:
+        with tx(conn):
+            conn.execute(
+                "UPDATE autorules_queue SET again = 1 WHERE instance = ? AND asset_id = ?",
+                (instance, asset_id),
+            )
+
     window = Window(conn, cfg, instance)
+    window.job_id = job_id
+    window.second = second
     window.confirmed = confirm
     return run_rules_job(
         conn,
@@ -513,7 +568,7 @@ def run_batch(
         client,
         live=True,
         job_id=job_id,
-        scope=Scope(items, window.observe),
+        scope=Scope(items, window.observe, second, again),
         sleep=sleep,
         clock=clock,
     )
@@ -546,7 +601,8 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         sql = f"SELECT COUNT(*) FROM autorules_queue q {where}"  # noqa: S608
         return int(conn.execute(sql, (instance,)).fetchone()[0])
 
-    waiting = count("WHERE q.instance = ? AND q.job_id IS NULL")
+    waiting = count(f"WHERE q.instance = ? AND q.job_id IS NULL AND {DUE}")
+    later = count(f"WHERE q.instance = ? AND q.job_id IS NULL AND NOT {DUE}")
     in_batch = count(
         "JOIN jobs j ON j.id = q.job_id WHERE q.instance = ?"
         " AND j.state IN ('pending', 'running', 'paused')"
@@ -583,7 +639,10 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         "waiting_reason": st.get("waiting"),
         "batch": int(stuck["id"]) if stuck else None,
         "batch_reason": stuck["pause_reason"] if stuck else None,
+        "batch_rules": rule_numbers(_params(stuck), "rules_at") if stuck else [],
         "waiting": waiting + in_batch,
+        # items to look at again, once Immich may know who is on them
+        "later": later,
         "items_today": today,
         "limit_frees_at": autotag.limit_frees_at(conn, cfg, instance, KIND) if waiting else None,
         "approved_at": (st.get("approved") or {}).get("at"),

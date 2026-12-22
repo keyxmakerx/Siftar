@@ -92,6 +92,11 @@ def stored(conn: sqlite3.Connection, cfg: Config, instance: str) -> Own | None:
         if r["object_id"] not in leave_albums
         and not (r["kind"] == "tag" and any(_under(r["title"], t) for t in leave_tags))
     ]
+    told = {
+        r["album_id"]
+        for r in conn.execute("SELECT album_id FROM people_albums WHERE instance = ?", (instance,))
+    }
+    rows = [r for r in rows if r["object_id"] not in told]
     h = names.filters(conn, cfg)
     ok = names.album_filter(conn, cfg)
     tags = {r["title"]: r["object_id"] for r in rows if r["kind"] == "tag"}

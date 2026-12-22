@@ -72,10 +72,29 @@ CODES = frozenset(
         "album_link",  # not an Immich album link or id
         "album_twice",  # one old album going two places, or a name adopted twice
         "album_loop",  # names that go round in a loop
+        # Conditions on more than tags.
+        "person_link",  # not a person's Immich link or id
+        "person_server",  # people without a server Siftar knows
+        "place_name",
+        "camera_name",
+        "date_format",
+        "date_order",  # the first day is after the last
+        "trash_more",  # a trash rule on people, places or "in no album"
         "duplicates_choice",  # stack them, or an album: one of the two
     }
 )
-FIELDS = frozenset({"title", "all", "any", "none", "type", "share", "album", "rating", "then"})
+FIELDS = frozenset(
+    {"title", "all", "any", "none", "type", "share", "album", "rating", "then"}
+    | {"people", "places", "cameras", "taken"}
+)
+_MORE = {
+    "people": ("person_link", "people"),
+    "server": ("person_server", "people"),
+    "places": ("place_name", "places"),
+    "cameras": ("camera_name", "cameras"),
+    "taken_from": ("date_format", "taken"),
+    "taken_to": ("date_format", "taken"),
+}
 
 
 class EditRefused(Exception):  # noqa: N818 - reads better at the call site
@@ -124,6 +143,8 @@ def vocab(cfg: Config) -> dict[str, Any]:
 def _problem(e: dict[str, Any], raw: dict[str, Any]) -> tuple[str, str | None]:
     loc = [str(p) for p in e.get("loc", ())]
     kind = e.get("type", "")
+    if kind == "value_error" and not loc:
+        return "trash_more", "then"
     if kind == "extra_forbidden" or not loc:
         return "not_a_rule", None
     if loc[0] == "title":
@@ -132,7 +153,16 @@ def _problem(e: dict[str, Any], raw: dict[str, Any]) -> tuple[str, str | None]:
         return "not_a_rule", None
     if loc[0] == "when":
         if len(loc) == 1:
-            return ("needs_tags", "any") if kind == "value_error" else ("not_a_rule", None)
+            if kind != "value_error":
+                return "not_a_rule", None
+            w = raw.get("when") if isinstance(raw.get("when"), dict) else {}
+            if not (w.get("any") or w.get("all")):
+                return "needs_tags", "any"
+            if bool(w.get("people")) != bool(w.get("server")):
+                return "person_server", "people"
+            return "date_order", "taken"
+        if loc[1] in _MORE:
+            return _MORE[loc[1]]
         if loc[1] in ("all", "any", "none"):
             return "tag_format", loc[1]
         if loc[1] == "type":
@@ -191,6 +221,7 @@ def check(cfg: Config, body: dict[str, Any]) -> dict[str, Any]:
 
     v = vocab(cfg)
     groups = set(v["groups"])
+    servers = {i.name for i in cfg.instances}
     titles: dict[str, int] = {}
     old_trash = [r for r in (current.rules if current else []) if r.then.trash and r.enabled]
     for i, r in enumerate(parsed):
@@ -204,6 +235,8 @@ def check(cfg: Config, body: dict[str, Any]) -> dict[str, Any]:
             for field in ("all", "any", "none"):
                 if any(t.split("/", 1)[0] not in groups for t in getattr(r.when, field)):
                     problems.append({"rule": i, "code": "tag_group_unknown", "field": field})
+        if r.when.server is not None and r.when.server not in servers:
+            problems.append({"rule": i, "code": "person_server", "field": "people"})
         if (
             r.then.trash
             and r.enabled

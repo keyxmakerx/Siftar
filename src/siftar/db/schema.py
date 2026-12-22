@@ -794,4 +794,26 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id)
     ) WITHOUT ROWID
     """,
+    # 28: rules on more than tags (see rules/facts.py). An item in the queue is
+    # looked at again later (due_at) if a rule needs a person Immich may not have
+    # recognised yet: "again" is set by its batch, "looks" counts the later ones.
+    # rule_matches: how many items a rule matched in the last full real run, by a
+    # keyed hash of what it asks. people_albums: albums that a rule on people or
+    # places fills, whose names no AI app is given.
+    """
+    ALTER TABLE autorules_queue ADD COLUMN due_at TEXT;
+    ALTER TABLE autorules_queue ADD COLUMN looks INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE autorules_queue ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE rule_matches (
+        instance   TEXT NOT NULL,
+        rule       TEXT NOT NULL,
+        items      INTEGER NOT NULL,
+        PRIMARY KEY (instance, rule)
+    ) WITHOUT ROWID;
+    CREATE TABLE people_albums (
+        instance   TEXT NOT NULL,
+        album_id   TEXT NOT NULL,
+        PRIMARY KEY (instance, album_id)
+    ) WITHOUT ROWID
+    """,
 ]

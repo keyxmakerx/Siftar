@@ -15,6 +15,15 @@ notes on the GitHub releases page.
   run and a real run of your rules first, and waits for you when your rules or
   tags change. Trash rules, stacking, duplicates and album clean-ups still run
   only when you start them. History can undo it a day at a time.
+- **Rules on more than tags**: a rule can also ask who is on a photo, where and
+  when it was taken, with which camera, and whether it is in none of your
+  albums. It still needs one of Siftar's tags. Siftar asks Immich each time and
+  doesn't keep the answers. If Immich can't tell, or a rule suddenly loses most
+  of its items, the job pauses and says which rule. New uploads get a second
+  look after an hour, a day and three more days, because Immich finds faces
+  later. The API key needs `album.read` for "in none of my albums", nothing new
+  for the rest. AI apps never see the names of albums that rules about people or
+  places fill.
 - Rules now also take their changes back off an item that a model flagged for
   child safety, not only off items held for it.
 - **Models at once**, in Settings under Server load: let up to four models look

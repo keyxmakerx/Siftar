@@ -107,7 +107,14 @@ of a renamed album, so that you can see and undo it. None of these names are eve
 logged. The Leave alone list holds the ids of albums and people and the names of
 the tags you typed, with the ids of the items they cover. For the check for people
 under 18 it holds only the ids of the items that didn't pass: never a birthday, a
-name, an age or which person it was. Immich responses are parsed into models
+name, an age or which person it was. Rules can ask for people,
+places, days, cameras and your albums. Siftar reads those from Immich when the
+rules run, holds each item against the rules at once and keeps only which rules
+match, in memory, until the run ends. The database gets the number of items such
+a rule matched, under a keyed hash of the rule, and the ids of the Siftar albums
+that rules about people or places fill, so that AI apps never see their names.
+What you typed stays in your rules file (and its backups): logs, reports and
+errors name a rule by its number only. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 

@@ -317,6 +317,29 @@ class JobRunner:
         """Run a whole-job setup call with the same fault handling as a fetch."""
         return self._guard(fn)
 
+    def prepare(self, fn: Callable[[], None]) -> JobResult | None:
+        """Setup that takes a while, with the same fault handling. ``fn`` calls
+        ``between`` now and then, so that it can be stopped. Returns how the job
+        ended, or None if it can go on."""
+        try:
+            self.check()
+            self._guard(fn)
+        except RailTripped as trip:
+            return self._pause(trip.reason)
+        except _Stop as stop:
+            return self._fail(stop.fault)
+        except _StopAsked:
+            result = self._stopped()
+            with tx(self.conn):
+                kv_set(self.conn, _stop_key(self.job_id), None)
+            return result
+        return None
+
+    def between(self) -> None:
+        """Between two steps of ``prepare``: stop here if asked to."""
+        self.check()
+        self._beat()
+
     def pause(self, reason: PauseReason) -> JobResult:
         """Pause the job before it starts (a pre-flight check tripped)."""
         return self._pause(reason)
@@ -403,7 +426,7 @@ class JobRunner:
             self._wait_for_breaker()
             try:
                 result = fn()
-            except RailTripped:
+            except (RailTripped, _StopAsked):
                 raise
             except Exception as exc:  # noqa: BLE001
                 fault, code = classify(exc, asset_scoped=False)

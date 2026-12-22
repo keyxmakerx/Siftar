@@ -16,7 +16,8 @@ import unicodedata
 from collections.abc import Callable
 
 from ..config import Config
-from ..rules.model import load_rules
+from ..rules.facts import telling_titles
+from ..rules.model import Rules, load_rules
 from ..tagging import layer as tag_layer
 from ..tagging.safety import text_flagged
 from ..tagging.vocab import load_mapping
@@ -62,23 +63,30 @@ def tags(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[str]:
 def album_filter(conn: sqlite3.Connection, cfg: Config) -> Callable[[str], bool]:
     """Whether an album title may be named to an AI app.
 
-    Not if it gives a hidden tag away, or a rule fills the album from one. With
-    tags hidden and no readable rules file, there is no way to tell, so no
-    title may.
+    Not if it gives a hidden tag away, or a rule fills the album from one, or
+    from people or places, now or before: the title may name them. With a rules
+    file that can't be read there is no way to tell, so no title may.
     """
     h = filters(conn, cfg)
-    drop: set[str] = set()
-    if h.rows:
+    rules = Rules()
+    if h.rows or cfg.rules.file.exists():
         try:
             rules = load_rules(cfg.rules.file)
         except (OSError, ValueError):
             return lambda _: False
-        for r in rules.rules:  # switched-off rules too: they may have filled it
-            if r.then.album is None:
-                continue
-            if any(h.name(t) for t in (*r.when.all, *r.when.any)):
-                for title in (r.then.album, rules.resolve(r.then.album)):
-                    drop |= {title.casefold(), (rules.album_prefix + title).casefold()}
+    drop = telling_titles(rules) | {
+        r["value"].casefold()
+        for r in conn.execute(
+            "SELECT DISTINCT a.value FROM album_ids a JOIN people_albums p"
+            " ON p.instance = a.instance AND p.album_id = a.album_id"
+        )
+    }
+    for r in rules.rules if h.rows else ():  # switched-off rules too: they may have filled it
+        if r.then.album is None:
+            continue
+        if any(h.name(t) for t in (*r.when.all, *r.when.any)):
+            drop |= {t.casefold() for t in (r.then.album, rules.resolve(r.then.album))}
+    drop |= {(rules.album_prefix + t).casefold() for t in drop}
     return lambda t: t.casefold() not in drop and not h.in_title(t) and not text_flagged(t)
 
 
