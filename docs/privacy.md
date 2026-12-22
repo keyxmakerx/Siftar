@@ -34,8 +34,8 @@ output discarded.
 ## Pictures in the accuracy check
 
 The marking screen is the only place where Siftar shows a picture. The
-accuracy check uses it, and so does yes or no in Your own tags; the same rules
-hold for both.
+accuracy check uses it, and so do yes or no and looking at a pile in Your own
+tags; the same rules hold for all three.
 
 - The worker fetches the previews of a check's sample from Immich, makes them
   smaller, drops their metadata and puts them in a RAM disk (`tmpfs`) under
@@ -59,6 +59,25 @@ Your answers, with the item id and the tag, stay in the local database.
 by themselves. Answers about your own tags are kept apart from those, with the
 item id and the tag's number. **Forget these answers** or removing the tag
 deletes them.
+
+## Piles of photos without tags
+
+**What am I missing?** in Your own tags compares photos by the numbers (the
+embedding) that your own Immich server's machine-learning service gives for
+each. They go nowhere else.
+
+- The child-safety check and the Leave alone list come first. A photo that
+  isn't clear is never sent for this and is in no pile and no pile's size. The
+  job's report has one number for all that were kept back, without the reasons.
+- The database holds which item ids are in which pile, your answers about them,
+  and the embeddings. All of it goes 30 days after the search, or at once with
+  **Forget these piles**, except the embeddings while one of your own tags on
+  that server needs them. A photo that left Immich goes too. If you marked a
+  pile as not useful, its ids stay until you forget the piles.
+- When you name a pile, its item ids go with the new tag, and are deleted when
+  you remove that tag.
+- A pile has a number, nothing else. Its name exists once you type one, and is
+  kept like the name of any of your own tags. AI apps can't see piles.
 
 ## What logs, metrics and reports may hold
 
@@ -99,8 +118,9 @@ Their messages go to `/dev/null`; only exit codes are logged.
 
 ## What the database holds
 
-Ids, scores, plans, the ledger, history and your answers in accuracy checks and about your own tags. No table has a column for a file
-name, path, caption or description. With AI access on, it also keeps the
+Ids, scores, plans, the ledger, history, your answers in accuracy checks and
+about your own tags, and which items are in a pile of photos without tags. No
+table has a column for a file name, path, caption or description. With AI access on, it also keeps the
 names you gave your connections (their keys and sign-in tokens only as a hash), the tags you hid,
 the changes AI apps asked for with their reasons, and a list of their last calls.
 If you let an app use your own tags and albums, the database holds the names of

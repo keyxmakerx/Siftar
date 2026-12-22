@@ -17,9 +17,10 @@ APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
 AI_JS = (WEB_DIR / "ai.js").read_text()
 LEAVE_JS = (WEB_DIR / "leave.js").read_text()
+PILES_JS = (WEB_DIR / "piles.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
 MOTION = (WEB_DIR / "motion.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + MAP + MOTION
+JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + PILES_JS + MAP + MOTION
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
@@ -102,7 +103,28 @@ def test_every_reason_the_steps_cannot_start_has_plain_words():
         assert f"\n    {code}: " in errors, code
 
 
+def test_every_reason_about_piles_has_plain_words():
+    from siftar.learned import answers, ask, find, piles
+
+    learned = Path(find.__file__).parent
+    src = (learned / "find.py").read_text()
+    search = set(re.findall(r'(?:code=|if found else )"([a-z_]+)"', src))
+    assert search >= {"no_safety_model", "no_piles"}
+    none = PILES_JS[PILES_JS.index("const FOUND_NONE = {") : PILES_JS.index("const LOOK_ENDED")]
+    for code in search:
+        assert f"\n    {code}: " in none, code
+    look = PILES_JS[PILES_JS.index("const LOOK_ENDED = {") :]
+    codes = set(re.findall(r'self\.code = "([a-z_]+)"', Path(ask.__file__).read_text()))
+    for code in codes | {"failed", "pictures_no_folder", "pictures_not_ram"}:
+        assert f"\n    {code}: " in look, code
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    src = Path(piles.__file__).read_text() + Path(answers.__file__).read_text()
+    for code in set(re.findall(r'AnswersRefused\("([a-z_]+)"\)', src)) - {"invalid"}:
+        assert f"\n    {code}: " in errors, code
+
+
 def test_only_the_marking_screen_shows_a_picture():
+    assert 'h("img"' not in PILES_JS
     assert 'h("img"' not in APP_JS
     assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS
 
@@ -164,7 +186,7 @@ def test_tag_places_dont_move_or_overlap():
 
 def test_every_progress_bar_has_a_name():
     # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
-    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS):
+    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS, PILES_JS):
         for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
             assert call[-1] in '`"', call
 
@@ -172,7 +194,7 @@ def test_every_progress_bar_has_a_name():
 def test_message_slots_are_marked():
     # The quiet refresh keeps a button and the slot for its messages together.
     # It knows a slot by its class.
-    for js in (APP_JS, ACCURACY_JS):
+    for js in (APP_JS, ACCURACY_JS, PILES_JS):
         for name in set(re.findall(r"\bact\([\w.]+(?:\([^)]*\))?, (\w+),", js)):
             made = re.findall(rf"const {name} = h\(\"([\w.]+)\"", js)
             assert made and all(m.endswith(".slot") or m == "span" for m in made), name

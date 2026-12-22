@@ -81,7 +81,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
 | `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
 | `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. Only this route and the one under `/api/teach` return one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
-| `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, under the same rules |
+| `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, and for looking at a pile (`"kind": "pile"`, with its number and counts), under the same rules |
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -130,6 +130,11 @@ the API itself, and always start as dry runs.
 | `POST /api/check/forget` | Delete all answers and checks |
 | `POST /api/learned/{id}/ask` | Get the pictures one of your own tags is least sure about. 409 `teach_open`, `learned_busy`, `no_such_version`, `clip_changed`, `pictures_no_folder` or `pictures_not_ram` |
 | `POST /api/teach/items/{id}/answer`, `POST /api/teach/rounds/{id}/back`, `.../pictures`, `.../end` | As for `/api/check` |
+| `POST /api/piles` `{"instance": "main", "most": 0\|2}` | Search for piles of look-alike photos with at most that many tags. `GET /api/learned` lists them under `piles`, as numbers. 409 `piles_busy`, `ml_missing` or `mapping_missing` |
+| `POST /api/piles/{id}/look` | Get a few pictures of a pile; answer them under `/api/teach`. 409 `teach_open`, `piles_old`, `pictures_no_folder` or `pictures_not_ram` |
+| `POST /api/piles/{id}/name` `{"name": "...", "phrase": "..."}` | Make the pile one of your own tags and start learning it. 409 `piles_old`, `check_working`, `ml_missing`, `pile_too_few` or as for a new tag |
+| `POST /api/piles/{id}/hide` | Leave the pile out of later searches |
+| `POST /api/piles/forget` `{"instance": "main"}` | Delete the piles, the answers about them, and the embeddings if none of your own tags needs them. 409 `piles_busy` or `check_working` |
 | `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |

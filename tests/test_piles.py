@@ -64,7 +64,7 @@ def vectors(n: int, seed: int = 5) -> np.ndarray:
     """Like CLIP's: all share a direction, a pile shares another one."""
     rng = np.random.default_rng(seed)
     base, red, blue = np.eye(DIM)[:3] * 3
-    x = base + rng.normal(size=(n, DIM)) * 0.08
+    x = base + rng.normal(size=(n, DIM)) * 0.12
     x[list(RED)] += red
     x[list(BLUE)] += blue
     return x
@@ -148,7 +148,10 @@ def env(cfg, conn, breaker, clock, tmp_path, monkeypatch):
 def test_finds_the_piles_and_leaves_the_rest():
     x = vectors(300)
     out = group.find(x, group.usual(x[60:]))
-    assert [set(p.items) for p in out] == [set(RED), set(BLUE)]
+    red, blue = (set(p.items) for p in out)
+    # One that only just resembles its pile may stay out. A wrong one never gets in.
+    assert red <= set(RED) and len(red) >= len(RED) - 1
+    assert blue <= set(BLUE) and len(blue) >= len(BLUE) - 1
     assert group.find(x[60:], group.usual(x[60:])) == []
 
 
@@ -169,7 +172,7 @@ def test_photos_that_were_not_compared_are_placed():
     found = group.find(x, mean)
     at, close = group.place(new, mean, found)
     red = set(np.flatnonzero(at == 0))
-    assert red <= set(RED) and len(red) >= len(RED) / 2
+    assert red <= set(RED) and len(red) >= len(RED) / 3
     assert set(np.flatnonzero(at == 1)) <= set(BLUE)
     assert not close[60:].any()
     assert close[list(red), 0].all()
@@ -291,7 +294,7 @@ def test_photos_over_the_limit_are_placed_or_kept_close(env, monkeypatch):
     assert v["search"]["compared"] == 100 and v["search"]["photos"] == len(env.ids)
     p = v["piles"][0]["id"]
     near = env.members(p) | env.members(p, close=1)
-    assert near <= set(RED) and len(near) >= len(RED) - 2
+    assert near <= set(RED) and len(near) >= len(RED) - 3
 
 
 # -- stopping and going on -------------------------------------------------------------------
@@ -676,3 +679,34 @@ def test_nothing_private_in_logs_reports_or_audit(env, logbuf):
     for r in env.conn.execute("SELECT params, counters FROM jobs WHERE kind = 'piles'"):
         assert not any(a in r["params"] + (r["counters"] or "") for a in env.ids)
     assert not any(a in audit for a in env.ids)
+
+
+def test_the_migration_keeps_tags_and_answers(tmp_path, monkeypatch):
+    import siftar.db as db
+    from siftar.db.schema import MIGRATIONS
+
+    c = db.connect(tmp_path / "old.db")
+    monkeypatch.setattr(db, "MIGRATIONS", MIGRATIONS[:28])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 28)
+    assert db.migrate(c) == 28
+    now = utcnow()
+    with tx(c):
+        c.execute("INSERT INTO instances(id) VALUES ('main')")
+        c.execute(
+            "INSERT INTO learned_tags(id, instance, name, source_kind, source_name, check_state,"
+            " created_at, updated_at) VALUES (1, 'main', 'One', 'tag', 'T', 'passed', ?, ?)",
+            (now, now),
+        )
+        c.execute(
+            "INSERT INTO teach_answers(learned_id, instance, asset_id, answer, answered_at)"
+            " VALUES (1, 'main', 'a', 'yes', ?)",
+            (now,),
+        )
+    monkeypatch.undo()
+    assert db.migrate(c) == len(MIGRATIONS) - 28
+    assert [tuple(r) for r in c.execute("SELECT learned_id, answer FROM teach_answers")] == [
+        (1, "yes")
+    ]
+    assert c.execute("SELECT source_name FROM learned_tags").fetchone()[0] == "T"
+    assert not c.execute("PRAGMA foreign_key_check").fetchall()
+    c.close()

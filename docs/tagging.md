@@ -314,6 +314,43 @@ That teaches it more than the same number of examples picked at random.
 It needs the memory folder of the accuracy check; see
 [install.md](install.md#accuracy-check).
 
+### What am I missing?
+
+**Find untagged photos** in Your own tags looks for piles of photos that look
+alike and that no tag covers yet. Look at a few of a pile, give it a name, and
+it becomes one of your own tags.
+
+- **Which photos.** Those that every active model in your mapping has looked at
+  and that would get no tag from it, or at most two if you choose that. The card
+  says how many still wait for a model. Videos aren't searched.
+- **How it finds piles.** Your Immich server's machine-learning service reads
+  each photo once, with the model Immich uses for smart search. Siftar compares
+  the results and groups photos that are close to each other. Near copies count
+  as one photo, so a burst isn't a pile. A pile has at least 20 different
+  photos, and a search shows 12 piles at most. Most photos end up in no pile.
+- **Large libraries.** Up to 50,000 photos are compared with each other; above
+  that Siftar takes 50,000 at random and then sorts the rest into the piles it
+  found. Comparing 50,000 took about 4 minutes on 4 processor cores and 2 GB of
+  memory. Reading the photos first takes longer, and depends on your Immich
+  server.
+- **Look at a few** shows 12 photos of a pile one at a time, from the most
+  typical to the least, with the question whether each belongs with the others.
+- **Name it** makes the tag and starts learning it. The photos of the pile are
+  its examples, without those you said no to or weren't sure about. Your answers
+  count as answers about the new tag. As with every tag of your own, nothing is
+  written until you switch it on and approve a dry run.
+- **What the figures mean.** Siftar picked these examples, so the figures say how
+  well it finds photos like the pile, not how well the name fits. Use **Answer
+  yes or no** to check that.
+- **Not useful** leaves a pile's photos out of later searches, until you press
+  **Forget these piles**.
+- **Out of date.** When your models, your mapping, Immich's picture model or the
+  Leave alone list change, the piles are no longer shown. Search again.
+
+The search is a job that only reads. You can stop it and continue it later, and
+it can run next to models that look at your photos (Models at once). Looking at
+a pile needs the memory folder of the accuracy check, like yes or no.
+
 ## Styles: the right models for each picture
 
 With style sorting, each photo or video is first put in a style: **photo**,
