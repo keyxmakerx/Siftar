@@ -51,7 +51,7 @@ Images are published to the GitHub Container Registry for each release:
 
 Siftar has its own web page, laid out like Immich's, in light and dark. It
 shows counts, states and job numbers, never file names or which item got which
-tag. Only the accuracy check shows pictures: one at a time, from memory, so you
+tag. Only one screen shows pictures, one at a time and from memory, so you
 can say whether a tag fits. From it you set and change your rules, start dry runs, write for real, copy
 albums to another server, switch to newer model versions, undo jobs and pause
 everything.

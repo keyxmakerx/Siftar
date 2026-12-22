@@ -40,6 +40,7 @@ shift_ratio = 0.3                       # pause if a re-plan changes >30% of tag
 destructive_cap = 200                   # trash and moved originals per run
 album_cap = 100                         # album merge moves and adoptions per run
 large_change_ratio = 0.25               # second confirmation above this share
+rule_jump_ratio = 0.5                   # rules on new uploads: pause if a rule matches this much more than usual
 
 [breaker]
 consecutive_failures = 5

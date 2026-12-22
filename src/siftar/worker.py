@@ -3,9 +3,10 @@
 The API never runs a job itself. It writes a ``pending`` row; the worker
 claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
-since its dry run is not run: it pauses with ``rules_changed``. So does a job
-that did a part already, if what it goes by changed since (carry_on.py), and a
-batch of tag new uploads whose model versions changed since it was queued.
+since its dry run is not run: it pauses with ``rules_changed``. So does a
+batch of tag new uploads whose model versions changed since it was queued, a
+batch of rules on new uploads whose tag setup did, and any other job that did
+a part already, if what it goes by changed since (carry_on.py).
 Jobs run one at a time, except that several models may look at photos at the
 same time, each in a thread of its own, if the operator allows it (see Pool).
 When idle, the worker also tends model updates and tag new uploads; between
@@ -250,6 +251,7 @@ def _run_claimed(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
+        sorting = live and kind is JobKind.REORGANIZE and bool(params.get("auto"))
         if kind in DESCRIBE_KINDS and describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
@@ -259,16 +261,22 @@ def _run_claimed(
         if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and changed(conn, cfg, kind, row):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
-        if not carry_on.may_start(conn, cfg, row):
-            # The rest would not match the part it did before.
-            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
-            return job_id
         if auto:
             from .autotag import batch_stale
 
             if batch_stale(conn, cfg, row):
                 set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
                 return job_id
+        if sorting:
+            from . import autorules
+
+            if autorules.batch_stale(conn, cfg, row):
+                set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+                return job_id
+        if not carry_on.may_start(conn, cfg, row):
+            # The rest would not match the part it did before.
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+            return job_id
         if kind is JobKind.TAG_MAP:
             # Reads the database only: needs no key and no Immich.
             from .tagging.tagmap import run_count_job
@@ -286,6 +294,18 @@ def _run_claimed(
                 from .autotag import run_batch
 
                 run_batch(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    job_id,
+                    confirm=bool(params.get("confirm")),
+                    **kw,
+                )
+            elif sorting:
+                from . import autorules
+
+                autorules.run_batch(
                     conn,
                     cfg,
                     instance,
@@ -510,7 +530,8 @@ def tend_servers(
 def tend_autotag(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
-    """Tag new uploads: check switched-on servers that are due, queue batches."""
+    """Tag new uploads: check switched-on servers that are due, queue batches,
+    and (if switched on) sort what they tagged with the rules."""
     from .autotag import AUTOTAG_FAILED, tend
 
     try:
@@ -641,12 +662,14 @@ def tend_leave(
 
 
 def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
-    """Accuracy check: delete pictures nobody needs any more, close rounds
-    whose job ended badly."""
+    """Accuracy check, and yes or no about own tags: delete pictures nobody
+    needs any more, close rounds whose job ended badly."""
     from .check.store import tidy
+    from .learned.answers import tidy as tidy_answers
 
     try:
         tidy(conn, cfg, between_jobs=True)
+        tidy_answers(conn, cfg, between_jobs=True)
     except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 

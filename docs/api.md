@@ -70,17 +70,18 @@ passes or `siftar auth unlock` is run on the server.
 
 | Path | What |
 |---|---|
-| `GET /api/status` | Paused or not, write caps, instances (each with its tag new uploads state and counts), job counts by state, what waits for you, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
+| `GET /api/status` | Paused or not, write caps, instances (each with the state and counts of tag new uploads and of rules on new uploads), job counts by state, what waits for you, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
 | `GET /api/jobs?page=N` | Jobs, newest first, with their counts, 50 a page (`more` says if there are older ones). Page 0 also holds every unfinished job, however old. `progress` has the items looked at (`done`), how many in all when known (`total`), when it last moved (`at`) and `waiting` while Immich doesn't answer. `from_job` on a real run is its dry run, and `written_as` on a dry run is its real run |
 | `GET /api/steps?instance=main` | "Tag your library" for one server: `next` (`blocked`, `start`, `running`, `paused`, `review`, `writing` or `done`), why it is `blocked`, items `found`, how many items each mapped model has `seen` of its `total` (`safety_only`: it isn't mapped, but checks for child safety), active models that are `not_mapped` and do nothing, the newest tag `preview` and whether it is `current`, and the `run` under way |
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A job's counts, its safety checks, whether it can be written and, for a tag run, tags added per group (`groups`, as `[name, count]`, named as in your tag mapping) |
-| `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
+| `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Batches of tag new uploads, and of rules on new uploads, come as one entry per server and day (`auto`, `day`, `jobs`, and `of`: `tag` or `reorganize`) |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use, styles each is for (and `every_style`), the starter catalogue with each entry's state, and items per style (counts only) |
 | `GET /api/mapping` | Changes to the tag mapping saved on top of the file (merged tags, cutoffs, agreement), its version, trash rules waiting for an OK, and recent saves |
 | `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
 | `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
-| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. The only route that returns one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. Only this route and the one under `/api/teach` return one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, under the same rules |
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -111,7 +112,9 @@ the API itself, and always start as dry runs.
 | `POST /api/effort` `{"level": "full"\|"half"\|"quarter"}` | Set how much of the time model jobs keep the server busy. `GET /api/status` has it as `effort` |
 | `POST /api/models-at-once` `{"models": 1}` | Set how many models may look at photos at the same time, 1 to 4. `GET /api/status` has it as `models_at_once`, and `models_lowered_at` if the worker went back to one by itself |
 | `POST /api/autotag/{server}` `{"on": true}` | Switch tag new uploads on (or approve again after a change), or off. 409 `dry_run_required`, `needs_backfill`, `no_models` or `mapping_missing` when it can't go on yet |
-| `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |
+| `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each. `items_sorted_by_rules` counts items whose albums or details your rules set since; those stay |
+| `POST /api/autorules/{server}` `{"on": true}` | Switch rules on new uploads on (or approve again after a change), or off. 409 `tagging_off`, `rules_missing`, `no_rules`, `dry_run_required` or `needs_real_run` when it can't go on yet |
+| `POST /api/autorules/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | The same for that day's rules batches |
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
 | `POST /api/tag-map/apart` `{"tags": ["...", "..."], "apart": true}` | Stop suggesting that two tags look the same; `false` suggests them again. 404 if the pair was never suggested |
@@ -125,6 +128,9 @@ the API itself, and always start as dry runs.
 | `POST /api/check/cutoffs` `{"instance": "main", "cutoffs": [{"model": "...", "label": "...", "at": 0.7}]}` | Save cutoffs the page suggests right now, then queue a tag dry run. 409 `suggestion_changed` for any other |
 | `POST /api/check/cutoffs/back` `{"instance": "main"}` | Put back the cutoffs from before, then queue a dry run. 409 `changed_since` if the mapping was changed since |
 | `POST /api/check/forget` | Delete all answers and checks |
+| `POST /api/learned/{id}/ask` | Get the pictures one of your own tags is least sure about. 409 `teach_open`, `learned_busy`, `no_such_version`, `clip_changed`, `pictures_no_folder` or `pictures_not_ram` |
+| `POST /api/teach/items/{id}/answer`, `POST /api/teach/rounds/{id}/back`, `.../pictures`, `.../end` | As for `/api/check` |
+| `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |
@@ -180,7 +186,7 @@ Nothing here returns an address, URL or token. Channels are `email`,
 
 Event codes in messages and the webhook body: `job_paused`,
 `transfer_paused`, `transfer_check_failed`, `server_down`, `model_ready`,
-`model_held`, `autotag_waiting`, `disk_full`.
+`model_held`, `autotag_waiting`, `autorules_waiting`, `disk_full`.
 
 ## Account (Settings > Security)
 

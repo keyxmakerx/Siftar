@@ -31,6 +31,11 @@ what Siftar did before stays. A stack or duplicate group with one of them in it
 is left out whole. For an item the child-safety filter holds, rules only take
 back what they did.
 
+Rules can also run by themselves on new uploads (see autorules.py): a live run
+over just those items, with a ``Scope``. It only does albums and details, and
+passes over an item that an earlier rules run has touched, so it never takes
+anything back, unless the child-safety filter stops the item.
+
 A live run needs a recent dry run of the same rules, and pauses before any
 write if more than ``large_change_ratio`` of assets would change.
 """
@@ -40,6 +45,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -56,6 +63,7 @@ from ..jobs import (
     JobResult,
     JobRunner,
     RunnerLimits,
+    begun,
     create_job,
     job_row,
     recent_dry_run,
@@ -66,18 +74,26 @@ from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimi
 from ..tagging import layer as tag_layer
 from ..tagging import registry, safety
 from ..tagging import shares as tag_shares
+from ..tagging.job import tag_rules_version
+from ..tagging.scores import safety_flagged
 from . import albums as album_steps
 from . import merged
 from .model import (
     FIELDS,
     Rules,
+    automatic,
     desired,
     has_share,
     has_trash,
     load_rules,
+    matching,
     stack_rules,
     wants_trash,
 )
+
+# A dry run counts how many items each rule matches, as "rule_hits.r3" (the
+# rule's place in the file), and the items it looked at, as "rule_hits.all".
+HITS_KEY = "rule_hits."
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
@@ -90,6 +106,17 @@ class ConfirmRequired(SiftarError):
     """Rules that trash need the instance's name typed before a live run."""
 
     code = ErrorCode.CONFIRM_REQUIRED
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Run on these items only, by itself (rules on new uploads)."""
+
+    # item -> the first job that tried it (this one, unless it failed before)
+    items: Mapping[str, int]
+    # Told which rules match each item, before anything is written. Raises
+    # RailTripped to pause.
+    observe: Callable[[dict[str, list[int]]], None]
 
 
 def rules_version(path: Path) -> str:
@@ -191,6 +218,7 @@ def run_rules_job(
     job_id: int | None = None,
     confirm_large: bool = False,
     confirm_trash: bool = False,
+    scope: Scope | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
@@ -203,6 +231,9 @@ def run_rules_job(
     layer = tag_layer.load(conn)  # once: what runs is what the version stands for
     version = run_version(conn, path, layer)
     parent = cfg.siftar.parent_tag
+    whole_file = merged.follow(rules, layer)
+    if scope is not None:
+        rules = automatic(rules)
     trashing = has_trash(rules)
     waiting = merged.held(conn, rules, layer)
     unsettled = merged.unsettled(conn, instance, rules, layer)
@@ -236,6 +267,9 @@ def run_rules_job(
                     "UPDATE jobs SET params = ? WHERE id = ?",
                     (json.dumps(params, sort_keys=True), job_id),
                 )
+
+    if scope is None:
+        _note_tags(conn, cfg, instance, job_id, layer)
 
     kwargs = {}
     if sleep is not None:
@@ -275,17 +309,24 @@ def run_rules_job(
         trashing = has_trash(rules)
     rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
+    by_itself = automatic(rules)
 
-    reason = leave_guard.begin(conn, instance, client, runner, shown=live)
+    reason = leave_guard.begin(
+        conn, instance, client, runner, whole=scope is None, shown=live and scope is None
+    )
     if reason is not None:
         return job_id, runner.pause(reason)
 
     def alone(asset_id: str) -> bool:
         return safety.left_alone(conn, instance, asset_id)
 
+    flagged: dict[str, bool] = {}  # no model looks at photos while rules run
+
     def stopped(asset_id: str) -> bool:
-        """Held by the child-safety filter: rules only take back what they did."""
-        return safety.held(conn, instance, asset_id)
+        """Stopped by the child-safety filter: rules only take back what they did."""
+        if asset_id not in flagged:
+            flagged[asset_id] = safety_flagged(conn, instance, asset_id)
+        return flagged[asset_id] or safety.held(conn, instance, asset_id)
 
     def siftar_tags(asset_id: str, *, with_ai: bool = False) -> set[str]:
         """The tags rules see. ``with_ai``: with what AI apps put on or took off."""
@@ -334,6 +375,29 @@ def run_rules_job(
             )
             and not trashed_before(asset_id)
         )
+
+    def not_new(asset_id: str) -> bool:
+        """An earlier rules run touched it, or one that was undone."""
+        assert scope is not None
+        row = conn.execute(
+            "SELECT 1 FROM ledger l JOIN jobs j ON j.id = l.job_id"
+            " WHERE l.instance = ? AND l.asset_id = ? AND j.kind = ?"
+            " AND (l.job_id < ? OR l.undone_by IS NOT NULL) LIMIT 1",
+            (instance, asset_id, JobKind.REORGANIZE.value, scope.items[asset_id]),
+        ).fetchone()
+        return row is not None
+
+    def passed_over(asset_id: str, asset_type: str) -> str | None:
+        """On new uploads: why this item is left for your own rules run."""
+        if scope is None or stopped(asset_id):
+            return None
+        if not_new(asset_id):
+            return "assets_sorted_before"
+        if wants_trash(
+            whole_file, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+        ):
+            return "assets_left_for_trash_rule"
+        return None
 
     stacking = stack_rules(rules)
 
@@ -416,6 +480,14 @@ def run_rules_job(
         return n
 
     def all_assets() -> list[tuple[str, str]]:
+        if scope is not None:
+            marks = ",".join("?" * len(scope.items))
+            rows = conn.execute(
+                "SELECT asset_id, type FROM assets WHERE instance = ?"  # noqa: S608
+                f" AND type IN ('image', 'video') AND asset_id IN ({marks}) ORDER BY asset_id",
+                (instance, *sorted(scope.items)),
+            )
+            return [(r["asset_id"], r["type"]) for r in rows]
         rows = conn.execute(
             "SELECT asset_id, type FROM assets WHERE instance = ? AND type IN ('image', 'video')"
             " ORDER BY asset_id",
@@ -456,7 +528,7 @@ def run_rules_job(
             rep.add("dup_left_alone", len(dup_groups) - len(whole))
             dup_groups = whole
     in_dups = {a for g in dup_groups for a in g}
-    if rules.album_rules("merge"):
+    if scope is None and rules.album_rules("merge"):
         runner.guard(
             lambda: steps.plan_merges(
                 inventoried, {a for a in inventoried if alone(a) or stopped(a)}
@@ -481,7 +553,7 @@ def run_rules_job(
                             "DELETE FROM album_ids WHERE instance = ? AND value = ?",
                             (instance, title),
                         )
-            everyone = all_assets()
+            everyone = all_assets() if scope is None else []
             changed = sum(1 for a, t in everyone if changes(a, t))
             if (
                 not confirm_large
@@ -491,7 +563,19 @@ def run_rules_job(
                 raise RailTripped(PauseReason.CONFIRM_LARGE)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
-    if rules.album_rules("adopt") or rules.album_rules("rename"):
+    if scope is not None:
+        # The whole batch is planned before the first write.
+        try:
+            scope.observe(
+                {
+                    a: matching(rules, siftar_tags(a), t, shares_of(a, t))
+                    for a, t in all_assets()
+                    if not alone(a) and not stopped(a) and passed_over(a, t) is None
+                }
+            )
+        except RailTripped as trip:
+            return job_id, runner.pause(trip.reason)
+    elif rules.album_rules("adopt") or rules.album_rules("rename"):
         try:
             runner.guard(steps.adopt_and_rename)
         except RailTripped as trip:
@@ -501,6 +585,11 @@ def run_rules_job(
     size = cfg.siftar.batch_size
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        if scope is not None:
+            some = [x for x in all_assets() if x[0] > (cursor or "")][:size]
+            kinds.clear()
+            kinds.update(some)
+            return [a for a, _ in some], (some[-1][0] if len(some) == size else None)
         rows = conn.execute(
             "SELECT asset_id, type FROM assets WHERE instance = ? AND type IN ('image', 'video')"
             " AND asset_id > ? ORDER BY asset_id LIMIT ?",
@@ -602,10 +691,16 @@ def run_rules_job(
         rep.add("items_stacked", len(order))
 
     def work(asset_id: str, batch: int) -> None:
+        if scope is not None:
+            leave_guard.look(client, asset_id)
         if alone(asset_id):
             rep.add("assets_left_alone")
             return
         kind = kinds.get(asset_id, "image")
+        why = passed_over(asset_id, kind)
+        if why is not None:
+            rep.add(why)
+            return
         if sharing and kind == "video" and siftar_tags(asset_id) and not shares_of(asset_id, kind):
             # Tagged before shares were kept: share rules skip it until a tag run.
             rep.add("videos_share_unknown")
@@ -614,6 +709,10 @@ def run_rules_job(
         if to_trash(asset_id, kinds.get(asset_id, "image")):
             trash(asset_id, batch)
             return
+        if not live and not stopped(asset_id):
+            rep.add(HITS_KEY + "all")
+            for i in matching(by_itself, siftar_tags(asset_id), kind, shares_of(asset_id, kind)):
+                rep.add(f"{HITS_KEY}r{i}")
         st = _State(client, asset_id)
         moved_from: set[str] = set()
         if steps.moves(asset_id):
@@ -661,7 +760,9 @@ def run_rules_job(
 
         if titles:
             client.may_change(asset_id)  # before an album is made for it
-        budget.acquire()
+        budget.acquire()  # may wait a while, so look once more
+        if safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id):
+            titles, fields = set(), {}
         want = {album_id(t, batch) for t in titles}
         for aid in sorted(want - have):
             if aid in st.albums():
@@ -736,6 +837,8 @@ def run_rules_job(
             rep.add("fields_restored")
 
     def remaining(cursor: str | None) -> int:
+        if scope is not None:
+            return sum(1 for a, _ in all_assets() if a > (cursor or ""))
         return int(
             conn.execute(
                 "SELECT COUNT(*) FROM assets WHERE instance = ? AND type IN ('image', 'video')"
@@ -745,6 +848,25 @@ def run_rules_job(
         )
 
     return job_id, runner.run(fetch, work, remaining=remaining)
+
+
+def _note_tags(
+    conn: sqlite3.Connection, cfg: Config, instance: str, job_id: int, layer: tag_layer.Layer
+) -> None:
+    """Which tag setup a full run started with, dry or real, so rules on new
+    uploads can tell whether it changed since. A run that goes on with what
+    it began keeps its note; one written from the page has its dry run's
+    until here."""
+    row = job_row(conn, job_id)
+    params = json.loads(row["params"] or "{}")
+    if begun(row):
+        return
+    params["tags"] = tag_rules_version(conn, cfg.tagging.mapping, instance, layer)
+    with tx(conn):
+        conn.execute(
+            "UPDATE jobs SET params = ? WHERE id = ?",
+            (json.dumps(params, sort_keys=True), job_id),
+        )
 
 
 def _drop_hold(conn: sqlite3.Connection, instance: str, asset_id: str, field: str) -> None:

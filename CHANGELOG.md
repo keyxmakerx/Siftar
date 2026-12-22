@@ -16,6 +16,22 @@ notes on the GitHub releases page.
   and asks for a new dry run, because the two halves wouldn't match. The same
   now goes for a dry run that was paused or cut off by a restart. Jobs stopped
   before this version can't be continued.
+- **Answer yes or no** in Your own tags: Siftar shows you 30 pictures one of
+  your own tags is least sure about, and your answers become examples the next
+  time it learns. They change nothing before that, and they don't count towards
+  the figures on the Accuracy page. The pictures follow the same rules as there:
+  in memory only, and never one the child-safety filter stopped or one on your
+  Leave alone list.
+- A tag of your own that is switched on now shows a newer version next to the
+  one in use, with a button to switch. Before, you had to switch it off first.
+- **Sort new uploads with your rules**, on the Rules page and Overview: once
+  Tag new uploads has tagged a batch, your rules put those items in the right
+  albums and set archive, favourite and rating. Off by default. It needs a dry
+  run and a real run of your rules first, and waits for you when your rules or
+  tags change. Trash rules, stacking, duplicates and album clean-ups still run
+  only when you start them. History can undo it a day at a time.
+- Rules now also take their changes back off an item that a model flagged for
+  child safety, not only off items held for it.
 - **Models at once**, in Settings under Server load: let up to four models look
   at your photos at the same time, on a server with memory to spare. It stays
   one at a time unless you change it. Jobs that write to Immich still run one

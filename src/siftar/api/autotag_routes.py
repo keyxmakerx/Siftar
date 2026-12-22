@@ -1,8 +1,10 @@
-"""API routes for tag new uploads: switch a server on or off, undo a day.
+"""API routes for tag new uploads, and for rules on new uploads: switch a
+server on or off, undo a day.
 
 Switching on (and approving again after the models or mapping changed) is
 refused with 409 and a code from ``autotag.Refused`` until a matching tag dry
-run has finished. The server's state comes with ``/api/status``.
+run has finished (for rules: ``autorules.Refused``, a rules dry run and a real
+run). The server's state comes with ``/api/status``.
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .. import autotag
+from .. import autorules, autotag
 from ..config import Config
 from ..db import tx, utcnow
+from ..jobs import JobKind
 
 
 class _Body(BaseModel):
@@ -67,10 +70,33 @@ def routes(
         return JSONResponse(autotag.view(conn, c, name))
 
     def post_undo_day(conn, request, body):  # noqa: ANN001, ANN202
+        return undo_day(conn, request, body, JobKind.TAG)
+
+    def post_rules_switch(conn, request, body):  # noqa: ANN001, ANN202
+        sb = SwitchBody.model_validate(body)
+        c, name = instance(conn, request)
+        if sb.on:
+            try:
+                autorules.switch_on(conn, c, name)
+            except autorules.CannotSwitchOn as exc:
+                return JSONResponse({"error": exc.reason.value}, status_code=409)
+        else:
+            autorules.switch_off(conn, name)
+        with tx(conn):
+            audit(conn, "autorules.on" if sb.on else "autorules.off")
+        return JSONResponse(autorules.view(conn, c, name))
+
+    def post_rules_undo_day(conn, request, body):  # noqa: ANN001, ANN202
+        return undo_day(conn, request, body, JobKind.REORGANIZE)
+
+    def undo_day(conn, request, body, kind):  # noqa: ANN001, ANN202
         ub = UndoDayBody.model_validate(body)
         _, name = instance(conn, request)
+        batches = autotag.day_batches(conn, name, ub.day, kind)
+        # Tags only: items the rules sorted since. Their albums stay.
+        sorted_too = autotag.sorted_since(conn, name, batches) if kind is JobKind.TAG else 0
         try:
-            jobs = autotag.undo_day(conn, name, ub.day, live=ub.live)
+            jobs = autotag.undo_day(conn, name, ub.day, live=ub.live, kind=kind)
         except autotag.NothingToUndo:
             return JSONResponse({"error": "nothing_to_undo"}, status_code=409)
         except autotag.CannotSwitchOn as exc:
@@ -79,10 +105,19 @@ def routes(
             for j in jobs:
                 audit(conn, "undo.live" if ub.live else "undo.dry_run", j)
         return JSONResponse(
-            {"jobs": jobs, "mode": "live" if ub.live else "dry_run"}, status_code=201
+            {
+                "jobs": jobs,
+                "mode": "live" if ub.live else "dry_run",
+                "items_sorted_by_rules": sorted_too,
+            },
+            status_code=201,
         )
 
     return [
         Route("/api/autotag/{instance}", endpoint(post_switch), methods=["POST"]),
         Route("/api/autotag/{instance}/undo-day", endpoint(post_undo_day), methods=["POST"]),
+        Route("/api/autorules/{instance}", endpoint(post_rules_switch), methods=["POST"]),
+        Route(
+            "/api/autorules/{instance}/undo-day", endpoint(post_rules_undo_day), methods=["POST"]
+        ),
     ]

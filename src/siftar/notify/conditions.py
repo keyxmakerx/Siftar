@@ -13,7 +13,7 @@ import datetime as _dt
 import json
 import sqlite3
 
-from .. import autotag
+from .. import autorules, autotag
 from ..config import Config
 from ..db import kv_get
 from ..rails import PauseReason
@@ -48,8 +48,8 @@ def collect(conn: sqlite3.Connection, cfg: Config, now: _dt.datetime) -> dict[st
     ).fetchall():
         if r["pause_reason"] in NOT_FOR_YOU:
             continue
-        if r["kind"] == "tag" and json.loads(r["params"] or "{}").get("auto"):
-            continue  # told as autotag_waiting
+        if r["kind"] in ("tag", "reorganize") and json.loads(r["params"] or "{}").get("auto"):
+            continue  # told as autotag_waiting or autorules_waiting
         code = Code.TRANSFER_PAUSED if r["kind"] == "transfer" else Code.JOB_PAUSED
         out[f"job:{r['id']}"] = code
 
@@ -81,6 +81,9 @@ def collect(conn: sqlite3.Connection, cfg: Config, now: _dt.datetime) -> dict[st
         st = autotag.load(conn, name)
         if st.get("on") and st.get("waiting"):
             out[f"autotag:{name}:{st['waiting']}"] = Code.AUTOTAG_WAITING
+        ar = autorules.load(conn, name)
+        if ar["on"] and st.get("on") and ar.get("waiting"):
+            out[f"autorules:{name}:{ar['waiting']}"] = Code.AUTORULES_WAITING
 
     raw = kv_get(conn, DISK_KV)
     if raw:

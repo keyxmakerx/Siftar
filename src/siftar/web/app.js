@@ -168,12 +168,18 @@
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
     autotag_identity_changed: "Tag new uploads waits: the Immich server looks different",
+    rule_jump: "One rule matches far more new items than it does in your library",
+    autorules_rules_changed: "Sorting new uploads waits: the rules or tags changed",
+    autorules_batch_paused: "Sorting new uploads waits: a batch was stopped by a safety check",
+    autorules_batch_failed: "Sorting new uploads waits: a batch hit a problem",
     ai_requests: "An AI app asks for your OK",
   };
   const reasonName = (r) => REASONS[r] || words(r);
 
   const COUNTS = {
     assets_read: "Items read",
+    assets_sorted_before: "Passed over: your rules handled them before",
+    assets_left_for_trash_rule: "Left for your own run: a trash rule matches",
     assets_with_text: "Items with text",
     videos_listened: "Videos listened to",
     videos_silent: "Videos too quiet for speech",
@@ -210,6 +216,8 @@
     assets_sorted: "Items sorted by style",
     examples_used: "Examples learned from",
     others_used: "Other items compared",
+    answers_used: "Of your yes and no answers, learned from",
+    near_copies_passed_over: "Near copies of a picture, not asked about twice",
     seeded_by_words: "Versions started from your words",
     examples_not_checked_yet: "Examples the library check hasn't seen yet",
     embeddings_fetched: "Items read by Immich's picture model",
@@ -516,6 +524,7 @@
     learned_name_taken: "You already have one of your own tags with that name on this server.",
     learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
     learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
+    teach_open: "You're still answering for one of your own tags. Finish that or end it first.",
     learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
@@ -761,7 +770,7 @@
       else if (quiet !== null) line = [null, quiet < 5 ? "Moving: last step just now." : `Moving: last step ${span(quiet)} ago.`];
       if (line) parts.push(h(line[0] ? "p.note.warn" : "p.note", line[1]));
       const load = EFFORT.find(([k]) => k === S.status?.effort);
-      if (load && load[0] !== "full" && (LOOKS.includes(j.kind) || j.auto)) {
+      if (load && load[0] !== "full" && (LOOKS.includes(j.kind) || (j.auto && j.kind === "tag"))) {
         parts.push(h("p.note", `Rests between items, so it works ${load[1].toLowerCase()} of the time. `, h("a", { href: "#/settings" }, "Change server load")));
       }
     }
@@ -1013,7 +1022,7 @@
     document.documentElement.classList.toggle("halted", Boolean(st.paused));
 
     for (const a of sideEl.querySelectorAll("a[data-p]")) {
-      const on = a.dataset.p === page() || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
+      const on = a.dataset.p === page() || (page() === "teach" && a.dataset.p === "learned") || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
       a.classList.toggle("cur", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
@@ -1725,7 +1734,7 @@
   function tabName() {
     const [id] = routeArgs();
     if (page() === "plan" && /^\d+$/.test(id || "")) return `Job #${id} · Siftar`;
-    const nav = NAV.find((x) => x[0] === (page() === "dry-runs" ? "jobs" : page()));
+    const nav = NAV.find((x) => x[0] === ({ "dry-runs": "jobs", teach: "learned" }[page()] || page()));
     return nav ? `${nav[1]} · Siftar` : "Siftar";
   }
   function paintTitle() {
@@ -1743,7 +1752,7 @@
       // Don't pull the page out from under someone using it.
       if (document.querySelector("dialog[open]")) return;
       // The marking screen moves on by itself, picture by picture.
-      if (p === "accuracy" && routeArgs()[0] === "mark") return;
+      if (p === "teach" || (p === "accuracy" && routeArgs()[0] === "mark")) return;
       // Settings is mostly forms and changes only when you change it. The
       // tag map refreshes itself.
       if (p === "settings" || p === "tag-map") return;
@@ -1810,9 +1819,13 @@
 
   // --------------------------------------------------------- job card parts
 
+  // The jobs that start by themselves on new uploads.
+  const autoName = (kind) => (kind === "reorganize" ? "Sort new uploads" : "Tag new uploads");
+
   function jobTitle(j) {
-    if (j.auto) return `Tag new uploads #${j.id}`;
+    if (j.auto) return `${autoName(j.kind)} #${j.id}`;
     if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
+    if (j.asks) return `Get pictures for your own tag #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1831,6 +1844,7 @@
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
+  const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Answer yes or no in Your own tags." : LOOK_ONLY[j.kind]);
   const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
 
   // Nothing for a finished dry run to write.
@@ -1869,7 +1883,7 @@
   }
 
   function continueButton(j, run) {
-    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds"].includes(j.reason)
+    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_jump"].includes(j.reason)
       || (j.auto && j.reason === "same_tag");
     const killed = j.reason === "kill_switch" && S.status?.paused;
     return run(needsOk ? "Confirm and continue" : "Continue", {
@@ -1973,7 +1987,7 @@
   // What happens next, in one line, for a finished job.
   function nextLine(j) {
     if (j.state !== "done") return null;
-    if (looksOnly(j)) return h("p.note", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write.");
+    if (looksOnly(j)) return h("p.note", lookOnly(j) || "This job only looks. There is nothing to write.");
     if (j.mode !== "dry_run") return null;
     if (j.kind === "ai_change") return h("p.note", "You answer it in ", h("a", { href: "#/settings/ai" }, "Settings > AI access"), ".");
     if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
@@ -2033,7 +2047,8 @@
       case "route": return `${items(c.assets_sorted || 0)} sorted by style`;
       case "judge": return `${one(c.pictures_judged || 0, "picture")} looked at`;
       case "check": return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
-      case "learn": return `learned from ${one(c.examples_used || 0, "example")}`;
+      case "learn": if (j.asks) return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
+        return `learned from ${one(c.examples_used || 0, "example")}`;
       case "tag_map": return `${items(c.assets_ok || 0)} counted`;
       case "undo": return undoParts(c);
       default: return changesOf(j) || "nothing to change";
@@ -2055,7 +2070,7 @@
     const at = new Date(j.updated_at);
     return h("a.jr", { href: `#/plan/${j.id}`, "data-k": `row-${j.id}` },
       h("span.ic", icon(KIND_ICON[j.kind] || "list")),
-      h("span.t", h("b", j.auto ? "Tag new uploads" : jobTitle(j).replace(/ #\d+$/, "")),
+      h("span.t", h("b", j.auto ? autoName(j.kind) : jobTitle(j).replace(/ #\d+$/, "")),
         h("span", j.state === "done" ? `${cap(outcome(j))}.` : j.reason ? `${reasonName(j.reason)}.` : "Ended early.")),
       h("span.meta", state, h("span.n", from ? `#${from}, #${j.id}` : `#${j.id}`)),
       h("time.n", { datetime: j.updated_at }, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })),
@@ -2424,11 +2439,11 @@
     if (!lately.length) add(recent, [h("p.note", "Nothing written yet. When Siftar changes something in Immich, it shows here, and you can undo it.")]);
     for (const b of lately) {
       const what = Object.entries(b.changes).filter(([a]) => !a.endsWith(".create")).map(([a, n]) => actionWords(a, n)).join(", ");
-      add(recent, [h("div.chg", { "data-k": `chg-${b.auto ? `${b.kind}-${b.instance}-${b.day}` : b.job}` },
+      add(recent, [h("div.chg", { "data-k": `chg-${b.auto ? `${b.kind}-${b.of}-${b.instance}-${b.day}` : b.job}` },
         h("span.ic", icon(KIND_ICON[b.kind] || "list")),
-        h("div.t", h("b", b.auto ? "Tag new uploads" : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
+        h("div.t", h("b", b.auto ? `${b.kind === "undo" ? "Undo: " : ""}${autoName(b.of)}` : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
         h("span.when", when(b.at)),
-        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
+        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${b.auto ? autoName(b.of) : kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
     }
 
     const t = st.totals || {};
@@ -2443,7 +2458,8 @@
         h("span", nb(t.undoable_jobs), t.undoable_jobs === 1 ? "run you can undo" : "runs you can undo")));
 
     const here = st.instances.find((i) => i.id === inst);
-    out.push(h("div.g-main", recent, h("div.rows", lib, here && here.autotag ? autotagCard(here) : null)));
+    out.push(h("div.g-main", recent, h("div.rows", lib, here && here.autotag ? autotagCard(here) : null,
+      here && here.autorules && (here.autotag.on || here.autorules.on) ? autorulesCard(here) : null)));
 
     // One line while all is well; it opens by itself when something isn't.
     const backend = (models.models || []).map((m) => m.backend).find(Boolean);
@@ -2586,6 +2602,125 @@
     // What the switch and the buttons act on, and what their questions quote.
     const now = [at.on, at.state, at.waiting_reason, at.can_switch_on, at.dry_run, at.poll_minutes, at.batch_size, at.daily_cap];
     return h("section.card.at", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, ...parts, slot);
+  }
+
+  // ------------------------------------------------ sort new uploads
+  // Rules that run by themselves on what Tag new uploads has just tagged.
+
+  const AR_REFUSED = {
+    tagging_off: "Switch on Tag new uploads first (on Overview). Your rules sort what it tags.",
+    rules_missing: "Siftar can't read your rules file yet. Add a rule and save it on the Rules page.",
+    no_rules: "None of your rules can run on new uploads by themselves. That takes a rule that is on and sets an album, archive, favourite or rating.",
+    dry_run_required: "First do a dry run of your rules as they are now.",
+    needs_real_run: "Review your dry run and write it for real first.",
+  };
+
+  const AR_WAITING = {
+    rules_changed: "Your rules or tags changed, or you undid their real run. New items wait until you approve again.",
+    batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
+    batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
+  };
+
+  // What stays with the rules you start yourself, in words.
+  function onlyByHand(r) {
+    const parts = [];
+    if (r.trash) parts.push(one(r.trash, "trash rule"));
+    if (r.stack) parts.push(`the stacking in ${one(r.stack, "rule")}`);
+    if (r.albums) parts.push(one(r.albums, "album clean-up"));
+    if (r.duplicates) parts.push("duplicates");
+    return parts.length ? `Left for the runs you start yourself: ${parts.join(", ")}.` : null;
+  }
+
+  async function autorulesOn(inst, ar, again) {
+    const yes = await confirmDialog({
+      title: again ? `Start sorting new uploads on ${inst} again?` : `Sort new uploads on ${inst}?`,
+      body: [
+        `After each batch of Tag new uploads, ${one(ar.runs.rules, "rule")} of yours ${ar.runs.rules === 1 ? "sorts" : "sort"} just those items for real: albums, archive, favourite and rating, as in dry run #${ar.dry_run}.`,
+        onlyByHand(ar.runs),
+        "It only looks at new items and never takes anything back. Every safety check stays on, and you can undo a day from History.",
+      ].filter(Boolean),
+      ok: again ? "Approve and go on" : "Switch on",
+    });
+    if (!yes) return false;
+    await api(`autorules/${inst}`, { on: true });
+    return true;
+  }
+
+  function autorulesCard(i) {
+    const ar = i.autorules;
+    const slot = h("div.slot");
+    const [label, kind] = { working: ["Sorting", "p"], tagging_off: ["Waiting for Tag new uploads", "warn"] }[ar.state] || AT_STATE[ar.state] || [words(ar.state), null];
+    const toggle = switchBox(`ar-${i.id}`, ar.on, h("b", "Sort new uploads with your rules"), (want) => act(toggle.querySelector("input"), slot, async () => {
+      try {
+        if (want) {
+          if (!(await autorulesOn(i.id, ar, false))) { render(false); return; }
+        } else {
+          await api(`autorules/${i.id}`, { on: false });
+        }
+      } finally {
+        await refresh();
+      }
+    }), !ar.on && !ar.can_switch_on);
+    const parts = [h("div.head", toggle, pill(label, kind))];
+    const hand = onlyByHand(ar.runs);
+    parts.push(h("p.say", `${ar.on
+      ? `${one(ar.runs.rules, "rule")} ${ar.runs.rules === 1 ? "runs" : "run"} on each batch of new items once it is tagged.`
+      : "Off. When it's on, your rules sort new photos and videos as soon as they are tagged: albums, archive, favourite and rating."}${hand ? ` ${hand}` : ""}`));
+    if (ar.on || ar.waiting) {
+      parts.push(h("div.counts.n",
+        h("span", "Looked at today", nb(ar.items_today)),
+        h("span", "Waiting", nb(ar.waiting))));
+    }
+    const dryRun = () => {
+      const b = btn("Start dry run", { icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const r = await api("jobs", { kind: "rules", instance: i.id });
+        location.hash = `#/plan/${r.job}`;
+      }));
+      return b;
+    };
+    // The button for what is missing, if it's something to press.
+    const next = () => (ar.refused === "dry_run_required" ? dryRun()
+      : ar.refused === "needs_real_run" ? linkBtn("Review", `#/plan/${ar.dry_run}`)
+        : ["rules_missing", "no_rules"].includes(ar.refused) && page() !== "rules" ? linkBtn("Open Rules", "#/rules") : null);
+    if (ar.state === "daily_cap") {
+      parts.push(checkLine("warn", `${num(ar.waiting)} waiting (daily limit)`, "The rest are sorted when the limit has room again."));
+    }
+    if (ar.on && ar.waiting_reason) {
+      const acts = h("div.act");
+      let why = AR_WAITING[ar.waiting_reason] || words(ar.waiting_reason);
+      if (ar.waiting_reason === "rules_changed") {
+        if (ar.can_switch_on) {
+          const b = btn("Approve…", { icon: "check" });
+          b.addEventListener("click", () => act(b, slot, async () => {
+            if (await autorulesOn(i.id, ar, true)) await refresh();
+          }));
+          acts.appendChild(b);
+        } else {
+          why = `${why} ${AR_REFUSED[ar.refused] || ""}`;
+          add(acts, [next()]);
+        }
+      } else if (ar.waiting_reason === "batch_failed" && ar.can_switch_on) {
+        const b = btn("Try again", { icon: "play" });
+        b.addEventListener("click", () => act(b, slot, async () => {
+          await api(`autorules/${i.id}`, { on: true });
+          await refresh();
+        }));
+        acts.appendChild(b);
+      } else if (ar.waiting_reason === "batch_failed") {
+        why = `${why} ${AR_REFUSED[ar.refused] || ""}`;
+        add(acts, [next()]);
+      } else if (ar.batch) {
+        why = ar.batch_reason ? `${reasonName(ar.batch_reason)}. ${why}` : why;
+        acts.appendChild(linkBtn("Open batch", "#/jobs", "o"));
+      }
+      parts.push(h("div.wait", h("span.dot.warn"), h("div.t", h("b", "Waiting for you"), h("span", why)), acts));
+    }
+    if (!ar.on && !ar.can_switch_on && ar.refused) {
+      parts.push(h("div.wait", h("span.dot.warn"), h("div.t", h("b", "Not ready to switch on"), h("span", AR_REFUSED[ar.refused] || words(ar.refused))), h("div.act", next())));
+    }
+    const now = [ar.on, ar.state, ar.waiting_reason, ar.can_switch_on, ar.refused, ar.dry_run, ...Object.values(ar.runs)];
+    return h("section.card.at", { "data-k": `sorting-${i.id}`, "data-v": now.join(" ") }, ...parts, slot);
   }
 
   function backendName(b) {
@@ -2821,7 +2956,7 @@
     const out = [headBar(title, ...actions)];
     const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
     if (changes) { /* the result card below says it */ }
-    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
+    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", lookOnly(j) || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
       out.push(h("p.say", c.originals_restored && !c.copies_trashed
@@ -3080,16 +3215,18 @@
     return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   }
 
-  // Undo a day of tag new uploads: a dry run of every batch first (newest
+  // Undo a day of tag new uploads, or of sorting them: a dry run of every batch first (newest
   // first), then one confirm with the summed counts, then the real undo.
   async function undoDay(b, slot) {
+    const sorting = b.of === "reorganize";
+    const path = `${sorting ? "autorules" : "autotag"}/${b.instance}/undo-day`;
     const ok = await confirmDialog({
-      title: `Undo tag new uploads on ${b.instance}, ${dayName(b.day)}?`,
+      title: `Undo ${autoName(b.of).toLowerCase()} on ${b.instance}, ${dayName(b.day)}?`,
       body: [`First Siftar works out what undoing these ${num(b.jobs.length)} batches would change, as a dry run. You then confirm it.`],
       ok: "Start undo dry run",
     });
     if (!ok) return false;
-    const r = await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: false });
+    const r = await api(path, { day: b.day, live: false });
     slot.replaceChildren(h("p.note", "Working out the undo…"));
     let runs = [];
     for (let tries = 0; tries < 600; tries++) {
@@ -3106,12 +3243,15 @@
     for (const j of runs) for (const [k, v] of Object.entries(j.counts || {})) if (typeof v === "number") c[k] = (c[k] || 0) + v;
     const yes = await confirmDialog({
       title: `Undo ${num(b.jobs.length)} batches for real?`,
-      body: [`Siftar ${undoParts(c)} on ${b.instance}, newest batch first. Anything you changed yourself since is left alone${c.undo_conflicts ? ` (${num(c.undo_conflicts)} changes)` : ""}.`],
+      body: [
+        `Siftar ${undoParts(c)} on ${b.instance}, newest batch first. Anything you changed yourself since is left alone${c.undo_conflicts ? ` (${num(c.undo_conflicts)} changes)` : ""}.`,
+        r.items_sorted_by_rules ? `Your rules have sorted ${items(r.items_sorted_by_rules)} of these since. Their albums, archive, favourite and rating stay as they are. To take those back too, undo Sort new uploads for that day as well.` : null,
+      ].filter(Boolean),
       ok: "Undo for real",
       danger: true,
     });
     if (!yes) return false;
-    await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: true });
+    await api(path, { day: b.day, live: true });
     return true;
   }
 
@@ -3159,7 +3299,7 @@
           }
           add(tbody, [h("tr",
             h("td", when(b.at)),
-            h("td", `${b.kind === "undo" ? "Undo of tag new uploads" : "Tag new uploads"} on ${b.instance}, ${dayName(b.day)}: ${num(b.jobs.length)} ${b.jobs.length === 1 ? "batch" : "batches"}`),
+            h("td", `${b.kind === "undo" ? `Undo of ${autoName(b.of).toLowerCase()}` : autoName(b.of)} on ${b.instance}, ${dayName(b.day)}: ${num(b.jobs.length)} ${b.jobs.length === 1 ? "batch" : "batches"}`),
             h("td.n", changes),
             h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
           continue;
@@ -3707,6 +3847,8 @@
         : "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."));
       kids.push(h("div.rules-g", listSlot, editor()));
       paintList();
+      const here = (S.status.instances || []).find((i) => i.id === instanceId());
+      if (here && here.autorules) kids.push(autorulesCard(here));
       kids.push(albumsCard());
       if (RE.rules.some((x) => x.then.trash)) {
         kids.push(h("p.note", allowTrash
@@ -3961,6 +4103,95 @@
     ];
   }
 
+  // Why the last round of yes or no ended without its pictures.
+  const ASK_ENDED = {
+    stopped: "The last time, getting the pictures was stopped.",
+    failed: "The last time, Siftar couldn't get the pictures. Its job says more: look in Jobs.",
+    models_changed: "The last round was ended because a model was switched. Your answers still count.",
+    no_safety_model: "This needs an active model with the child-safety labels, so that nothing unsafe is ever shown here. Switch one on in Models and score your pictures with it, then try again.",
+    nothing_to_ask: "There is nothing left to ask about: every picture that may be shown was answered, or isn't scored yet.",
+    pictures_no_folder: "Siftar found no memory folder for the pictures. The Accuracy page says what to add.",
+    pictures_not_ram: "The folder for the pictures is on a disk, not in memory. The Accuracy page says what to add.",
+  };
+  const WAITS = "The next real tag run then needs a new dry run. Tag new uploads and Sort new uploads stop until you approve it.";
+
+  // Yes or no about the pictures a tag is least sure of, and learning from it.
+  function teachPart(t, data, running, learnNow, slot) {
+    const a = t.teach;
+    const o = a.open;
+    const fresh = a.new_yes + a.new_no;
+    const out = [h("h3.second", "Answer yes or no")];
+    if (o) {
+      const say = o.state === "ready"
+        ? (o.list_unread ? "No picture is shown until Siftar has read your Leave alone list. That takes a moment after you change it." : `${num(o.answered)} of ${num(o.total)} answered.`)
+        : o.job_state === "paused" ? "This is waiting: its job is paused. Look in Jobs to see why."
+          : o.job_state === "pending" ? "Waiting for Siftar's worker to start." : "Getting the pictures ready.";
+      const stop = btn(o.state === "ready" ? "End this round" : "Stop", { kind: "g" });
+      stop.addEventListener("click", () => act(stop, slot, async () => {
+        await api(o.state === "ready" ? `teach/rounds/${o.id}/end` : `jobs/${o.job}/stop`, {});
+        render(true);
+      }));
+      out.push(h("p.say", say), h("div.gate",
+        o.state === "ready" ? (o.list_unread ? null : h("a.btn", { href: `#/teach/${o.id}` }, o.answered ? "Carry on" : "Start answering"))
+          : h("a.btn.o", { href: `#/plan/${o.job}` }, `Job #${o.job}`), stop));
+    } else {
+      const ask = btn(`Get ${num(data.ask)} pictures to answer`, { kind: "o", icon: "target", disabled: running || Boolean(data.pictures) });
+      ask.addEventListener("click", () => act(ask, slot, async () => { await api(`learned/${t.id}/ask`, {}); render(true); }));
+      out.push(h("p.say", "Siftar shows you the pictures it is least sure about. Your answers become examples for the next version."));
+      if (data.pictures) out.push(checkLine("warn", "One thing to add first", ASK_ENDED[data.pictures]));
+      else if (ASK_ENDED[a.last_code]) out.push(h("p.note", ASK_ENDED[a.last_code]));
+      out.push(h("div.gate", ask));
+    }
+    if (fresh) {
+      const learn = btn("Learn from them", { icon: "spark", kind: o ? "o" : undefined, disabled: running || Boolean(o && o.state !== "ready") });
+      learn.addEventListener("click", () => learnNow(learn));
+      out.push(h("div.wait.airq", h("div.t", h("b", `${num(fresh)} new ${fresh === 1 ? "answer" : "answers"}: ${num(a.new_yes)} yes, ${num(a.new_no)} no`),
+        h("span", `Learning makes a new version. Nothing changes until you switch it on. ${WAITS}`)), learn));
+    }
+    if (a.answers && !(o && o.state !== "ready")) {
+      const forget = btn("Forget these answers…", { kind: "g", icon: "trash", disabled: running });
+      forget.addEventListener("click", () => act(forget, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Forget your answers about ${t.name}?`, danger: true, ok: "Forget them",
+          body: `Siftar deletes ${num(a.answers)} ${a.answers === 1 ? "answer" : "answers"}. Versions that learned from them stay as they are. This can't be undone.`,
+        });
+        if (yes) { await api(`learned/${t.id}/forget`, {}); render(true); }
+      }));
+      out.push(h("div.gate", forget));
+    }
+    return out;
+  }
+
+  // How a version does at its own strictness, on items it didn't learn from.
+  function versionFigures(t, v) {
+    const s = v.curve.steps.find((x) => Math.abs(x.at - v.threshold) < 1e-9) || v.curve.steps[0];
+    const others = Math.max(0, t.library_items - v.examples);
+    const wrong = (s.wrong / Math.max(v.others, 1)) * Math.max(others, v.others);
+    return { found: s.found, of: s.found + s.missed, right: s.found ? s.found / (s.found + wrong) : 0 };
+  }
+
+  // A newer version than the one that is on: how they compare, and the switch.
+  function newerVersion(t, now, next, slot) {
+    const row = (v, label) => {
+      const f = versionFigures(t, v);
+      return h("tr", h("td", h("b", `Version ${v.version}`), h("div.note", label)),
+        h("td.n", `${num(f.found)} of ${num(f.of)}`), h("td.n", `${Math.round(100 * f.right)}%`));
+    };
+    const go = btn(`Switch to version ${next.version}…`, { icon: "play", disabled: !next.current_clip });
+    go.addEventListener("click", () => act(go, slot, async () => {
+      const yes = await confirmDialog({
+        title: `Switch ${t.name} to version ${next.version}?`, ok: `Switch to version ${next.version}`,
+        body: [WAITS, "You can switch back in History and undo."],
+      });
+      if (yes) { await api(`learned/${t.id}/switch`, { version: next.version }); render(true); }
+    }));
+    return [h("h3.second", `There is a newer version: ${next.version}`),
+      h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Version"), h("th", "Examples found"), h("th", "Right when it says yes"))),
+        h("tbody", row(now, "In use"), row(next, "New")))),
+      h("div.wait.airq", h("div.t", h("span", WAITS)), go)];
+  }
+
   function learnedCard(t, data) {
     const slot = h("div.slot");
     const on = t.active_version !== null;
@@ -4004,7 +4235,8 @@
 
     const acts = [];
     const learn = btn(latest ? "Learn again" : "Learn", { icon: "spark", disabled: running || !ml || t.check.state !== "passed" });
-    learn.addEventListener("click", () => act(learn, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); }));
+    const learnNow = (b) => act(b, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); });
+    learn.addEventListener("click", () => learnNow(learn));
     acts.push(learn);
     const wordsBtn = btn(t.phrase ? "Change words…" : "Add words…", { kind: "g", disabled: running });
     wordsBtn.addEventListener("click", () => act(wordsBtn, slot, async () => { if (await learnedWordsDialog(t, data)) render(true); }));
@@ -4058,12 +4290,16 @@
     const parts = [h("h2", t.name, state), h("div.act", ...acts), ...lines];
     const wide = h("div.wide");
     if (shown && !running) {
-      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
+      if (on && latest.version > shown.version) add(wide, newerVersion(t, shown, latest, slot));
+      const said = shown.curve.answers;
+      const yn = said ? ` That includes your ${num(said.yes)} yes and ${num(said.no)} no answers. They aren't in the counts below, because they were picked for being hard.` : "";
+      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.${yn}`)]);
       if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
       if (shown.words_changed) add(wide, [checkLine("warn", "Your words changed since this version", "Learn again to use the new words. It makes a new version; this one stays as it is.")]);
       add(wide, learnedVersion(t, shown, slot));
       if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
+    if (shown) add(wide, teachPart(t, data, running || !ml || t.check.state !== "passed", learnNow, slot));
     add(wide, [slot]);
     parts.push(wide);
     return h("section.card.job.lt", ...parts);
