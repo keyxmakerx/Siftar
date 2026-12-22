@@ -2003,7 +2003,8 @@
       : j.state === "paused" ? pill("Stopped")
         : j.mode === "live" ? pill("Written", "p")
           : looksOnly(j) || j.kind === "undo" ? null
-            : j.replaced ? pill("Replaced") : pill("Dry run only");
+            : j.written_as ? pill(`Real run is #${j.written_as.id}`)
+              : j.replaced ? pill("Replaced") : pill("Dry run only");
     const at = new Date(j.updated_at);
     return h("a.jr", { href: `#/plan/${j.id}`, "data-k": `row-${j.id}` },
       h("span.ic", icon(KIND_ICON[j.kind] || "list")),
@@ -3335,14 +3336,16 @@
       if (row) (row.querySelector(`[data-way="${way}"]:not(:disabled)`) || row.querySelector(".pick")).focus();
     }
 
-    // One rule in a few words: "Scene/Beach, not Style/Screenshot".
+    // One rule in a few words: "Beach, not Screenshot, videos only".
     const short = (t) => t.split("/").pop();
     function gist(x) {
       const w = x.when;
       const t = x.then;
       const iff = [w.all && w.all.length ? w.all.map(short).join(" and ") : "", w.any && w.any.length ? w.any.map(short).join(" or ") : "", w.none && w.none.length ? `not ${w.none.map(short).join(" or ")}` : ""].filter(Boolean).join(", ");
-      const does = [t.album ? `album ${t.album}` : "", t.archive === true ? "archive" : t.archive === false ? "unarchive" : "", t.favorite === true ? "favourite" : t.favorite === false ? "not favourite" : "", t.rating !== undefined && t.rating !== null ? one(t.rating, "star") : "", t.stack ? "stack" : "", t.trash ? "to the trash" : ""].filter(Boolean).join(", ");
-      return h("span.gist", iff || "No tags yet", icon("next"), does || "nothing yet");
+      const kind = [w.type === "video" ? "videos only" : w.type === "image" ? "photos only" : "",
+        w.share && w.type !== "image" ? `${w.type === "video" ? "" : "on videos "}in ${shareWords(w.share)}` : ""].filter(Boolean).join(", ");
+      const does = [t.album ? `album ${t.album}` : "", t.archive === true ? "archive" : t.archive === false ? "unarchive" : "", t.favorite === true ? "favourite" : t.favorite === false ? "not favourite" : "", t.rating !== undefined && t.rating !== null ? one(t.rating, "star") : "", t.stack ? "stack" : "", t.trash ? (allowTrash ? "to the trash" : "to the trash (turned off)") : ""].filter(Boolean).join(", ");
+      return h("span.gist", iff || "No tags yet", kind ? `, ${kind}` : "", icon("next"), does || "nothing yet");
     }
 
     function ruleList() {

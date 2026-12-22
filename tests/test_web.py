@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from siftar.api.app import WEB_DIR
+from siftar.rules.model import Then, When
 
 APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
@@ -243,6 +244,15 @@ def test_parts_that_keep_their_buttons_say_what_those_act_on():
     assert keyed["yes"] == {"job", "steps", "uploads"}
     # These hold only links, and without data-v the refresh keeps no button.
     assert keyed["no"] == {"wait", "chg", "row", "day"}
+
+
+def test_the_rules_list_leaves_out_no_part_of_a_rule():
+    """A rule for videos only mustn't read as if it were for everything."""
+    gist = APP_JS.split("function gist(")[1].split("function ruleList(")[0]
+    for part, model in (("w", When), ("t", Then)):
+        for field in model.model_fields:
+            assert re.search(rf"\b{part}\.{field}\b", gist), field
+    assert "allowTrash" in gist
 
 
 def test_every_fold_on_a_refreshed_page_stays_as_you_left_it():

@@ -24,6 +24,7 @@ from siftar.tagging import safety, scores
 from siftar.tagging.job import (
     GROUP_KEY,
     DryRunRequired,
+    _groups,
     check_mapping,
     group_counts,
     run_tag_job,
@@ -293,6 +294,54 @@ def test_tags_are_counted_by_group_without_names(env):
     jid, _ = env.run(True)
     assert groups(jid) == []
     assert group_counts({}, {"tags_added": 4}) == []
+
+
+@pytest.mark.parametrize("updated", [False, True])
+def test_a_paused_run_counts_all_its_groups_or_none(updated, cfg, conn, breaker, clock, tmp_path):
+    """A run from a version that didn't count groups can go on after an update.
+    Counts for the rest alone would look like the whole, so it gets none."""
+    e = Env(_cfg(cfg, max_writes_per_run=6), conn, breaker, clock, tmp_path, MockImmich())
+    for i in range(10):
+        e.score(i, {"sky": 0.9})
+    e.run(False)
+    jid, res = e.run(True)
+    assert res.state is JobState.PAUSED
+
+    def saved() -> tuple[dict, dict]:
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone()
+        assert row["batch"] > 0
+        return json.loads(row["params"]), json.loads(row["counters"])
+
+    params, counts = saved()
+    assert group_counts(params, counts) == [["Scene", 4]]
+    if updated:
+        del params["groups"]
+        counts = {k: n for k, n in counts.items() if not k.startswith(GROUP_KEY)}
+        with tx(conn):
+            conn.execute(
+                "UPDATE jobs SET params = ?, counters = ? WHERE id = ?",
+                (json.dumps(params), json.dumps(counts), jid),
+            )
+    _, res = e.run(True, job_id=jid)
+    assert res.state is JobState.DONE and res.report["tags_added"] > 4
+    assert group_counts(*saved()) == ([] if updated else [["Scene", res.report["tags_added"]]])
+
+
+def test_a_group_new_in_the_mapping_goes_last(env):
+    """So the numbers a paused run used already keep their names."""
+    import tomllib
+
+    def names() -> list[str]:
+        row = env.conn.execute("SELECT params FROM jobs WHERE id = ?", (jid,)).fetchone()
+        return json.loads(row["params"])["groups"]
+
+    jid, _ = env.run(False)
+    before = names()
+    more = MAPPING + '[[labels]]\nmodel = "example-tagger"\nlabel = "boat"\ntag = "Aaa/Boat"\n'
+    group = _groups(env.conn, jid, Mapping.model_validate(tomllib.loads(more)), "Siftar")
+    assert names() == [*before, "Aaa"]
+    assert group("Siftar/Aaa/Boat") == f"{GROUP_KEY}{len(before)}"
+    assert group("Siftar/Scene/Sky") == f"{GROUP_KEY}{before.index('Scene')}"
 
 
 def test_live_needs_a_dry_run(env):

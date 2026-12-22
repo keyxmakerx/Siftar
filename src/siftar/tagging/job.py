@@ -624,22 +624,36 @@ def run_tag_job(
 
 def _groups(
     conn: sqlite3.Connection, job_id: int, mapping: Mapping, parent: str
-) -> Callable[[str], str | None]:
+) -> Callable[[str], str | None] | None:
     """How a run counts the tags it adds by group (the first part of a tag's
     path), for the page. A count is called only "group 3": the names are the
-    operator's, so they stay in the job's own settings (see ``group_counts``)."""
+    operator's, so they stay in the job's own settings (see ``group_counts``).
+
+    None for a run that added tags before Siftar counted groups: the rest
+    alone would look like the whole."""
     from ..learned import LEARNED_FAMILY
 
-    row = conn.execute("SELECT batch, params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    row = conn.execute(
+        "SELECT batch, counters, params FROM jobs WHERE id = ?", (job_id,)
+    ).fetchone()
     params = json.loads(row["params"] or "{}")
-    if row["batch"] == 0 or not isinstance(params.get("groups"), list):
-        params["groups"] = sorted({*mapping.families, LEARNED_FAMILY})
+    names = params.get("groups")
+    if not isinstance(names, list):
+        # In its first batch a run starts its counts again (see JobRunner).
+        if row["batch"] > 0 and json.loads(row["counters"] or "{}").get("tags_added"):
+            return None
+        names = []
+    # The mapping can get a new group while the run is paused. It goes last,
+    # so the numbers in use keep their names.
+    new = sorted({*mapping.families, LEARNED_FAMILY} - set(names))
+    if new:
+        params["groups"] = names = [*names, *new]
         with tx(conn):
             conn.execute(
                 "UPDATE jobs SET params = ? WHERE id = ?",
                 (json.dumps(params, sort_keys=True), job_id),
             )
-    keys = {name: f"{GROUP_KEY}{n}" for n, name in enumerate(params["groups"])}
+    keys = {name: f"{GROUP_KEY}{n}" for n, name in enumerate(names)}
     return lambda path: keys.get(family_of(path, parent))
 
 
