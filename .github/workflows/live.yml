@@ -51,8 +51,21 @@ jobs:
           python -m pip install --require-hashes -r requirements/cpu.lock
           python -m pip install --no-deps -e .
           python -m pip install pytest onnx
+      - name: Download Immich's images
+        # A registry's rate limit or hiccup must not hold up a release, so only
+        # the download is tried again. Nothing after this step is.
+        run: |
+          for wait in 15 45 120 240 0; do
+            if docker compose pull --quiet; then exit 0; fi
+            if [ "$wait" -gt 0 ]; then
+              echo "::warning::Couldn't download the images. Trying again in $wait seconds."
+              sleep "$wait"
+            fi
+          done
+          echo "::error::Couldn't download the images after 5 tries. The tests didn't run."
+          exit 1
       - name: Start a throwaway Immich
-        run: docker compose up -d --wait --wait-timeout 300
+        run: docker compose up -d --wait --wait-timeout 300 --pull never
       - name: Write, then undo, against it
         env:
           SIFTAR_LIVE_IMMICH: http://127.0.0.1:2283
