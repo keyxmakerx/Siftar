@@ -168,6 +168,8 @@
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
     autotag_identity_changed: "Tag new uploads waits: the Immich server looks different",
+    rule_facts: "Immich can't tell what a rule asks for",
+    rule_drop: "A rule lost more than half of the items it matched last time",
     rule_jump: "One rule matches far more new items than it does in your library",
     autorules_rules_changed: "Sorting new uploads waits: the rules or tags changed",
     autorules_batch_paused: "Sorting new uploads waits: a batch was stopped by a safety check",
@@ -175,9 +177,13 @@
     ai_requests: "An AI app asks for your OK",
   };
   const reasonName = (r) => REASONS[r] || words(r);
+  const ruleList = (l) => `${l.length === 1 ? "rule" : "rules"} ${l.length > 1 ? `${l.slice(0, -1).join(", ")} and ` : ""}${l[l.length - 1]}`;
+  // A job's reason, with the numbers of the rules it is about.
+  const reasonOf = (j) => `${reasonName(j.reason)}${j.rules && j.rules.length ? ` (${ruleList(j.rules)})` : ""}`;
 
   const COUNTS = {
     assets_read: "Items read",
+    assets_not_told: "Left as they were: Immich didn't tell enough about them yet",
     assets_sorted_before: "Passed over: your rules handled them before",
     assets_left_for_trash_rule: "Left for your own run: a trash rule matches",
     assets_with_text: "Items with text",
@@ -1883,7 +1889,7 @@
   }
 
   function continueButton(j, run) {
-    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_jump"].includes(j.reason)
+    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_drop", "rule_jump"].includes(j.reason)
       || (j.auto && j.reason === "same_tag");
     const killed = j.reason === "kill_switch" && S.status?.paused;
     return run(needsOk ? "Confirm and continue" : "Continue", {
@@ -1893,7 +1899,7 @@
         const yes = await confirmDialog({
           title: "Continue this job?",
           body: j.reason === "judge_holds" ? holdsBody(j)
-            : [`${reasonName(j.reason)}. Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
+            : [`${reasonOf(j)}. ${j.reason === "rule_drop" ? "That can be right, for example after you sorted photos into your own albums. It can also mean that Immich is recognising faces again: then stop here and run the rules when it is done. " : ""}Continuing writes the rest of ${jobTitle(j)} on ${j.instance}.`],
           ok: "Continue",
         });
         if (!yes) return;
@@ -2071,7 +2077,7 @@
     return h("a.jr", { href: `#/plan/${j.id}`, "data-k": `row-${j.id}` },
       h("span.ic", icon(KIND_ICON[j.kind] || "list")),
       h("span.t", h("b", j.auto ? autoName(j.kind) : jobTitle(j).replace(/ #\d+$/, "")),
-        h("span", j.state === "done" ? `${cap(outcome(j))}.` : j.reason ? `${reasonName(j.reason)}.` : "Ended early.")),
+        h("span", j.state === "done" ? `${cap(outcome(j))}.` : j.reason ? `${reasonOf(j)}.` : "Ended early.")),
       h("span.meta", state, h("span.n", from ? `#${from}, #${j.id}` : `#${j.id}`)),
       h("time.n", { datetime: j.updated_at }, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })),
       icon("next"));
@@ -2128,7 +2134,7 @@
     const desc = [
       j.source ? `from ${j.source} to ${j.instance}` : j.instance,
       moment,
-    ].join(", ") + (j.state === "paused" || (j.state === "failed" && j.reason) ? `. ${reasonName(j.reason)}.` : "");
+    ].join(", ") + (j.state === "paused" || (j.state === "failed" && j.reason) ? `. ${reasonOf(j)}.` : "");
     const keys = keysFor(j);
     const pills = [looksOnly(j) ? pill("Reads only") : modePill(j.mode), j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason)];
     return h("section.card.job", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
@@ -2683,6 +2689,9 @@
     const next = () => (ar.refused === "dry_run_required" ? dryRun()
       : ar.refused === "needs_real_run" ? linkBtn("Review", `#/plan/${ar.dry_run}`)
         : ["rules_missing", "no_rules"].includes(ar.refused) && page() !== "rules" ? linkBtn("Open Rules", "#/rules") : null);
+    if (ar.on && ar.later) {
+      parts.push(h("p.note", `${items(ar.later)} will be looked at again later, when Immich may know who is on them.`));
+    }
     if (ar.state === "daily_cap") {
       parts.push(checkLine("warn", `${num(ar.waiting)} waiting (daily limit)`, "The rest are sorted when the limit has room again."));
     }
@@ -2711,7 +2720,7 @@
         why = `${why} ${AR_REFUSED[ar.refused] || ""}`;
         add(acts, [next()]);
       } else if (ar.batch) {
-        why = ar.batch_reason ? `${reasonName(ar.batch_reason)}. ${why}` : why;
+        why = ar.batch_reason ? `${reasonOf({ reason: ar.batch_reason, rules: ar.batch_rules })}. ${why}` : why;
         acts.appendChild(linkBtn("Open batch", "#/jobs", "o"));
       }
       parts.push(h("div.wait", h("span.dot.warn"), h("div.t", h("b", "Waiting for you"), h("span", why)), acts));
@@ -2967,12 +2976,15 @@
         ? `If you undo job #${j.target}, Siftar moves ${num(c.copies_trashed)} copies it made to the trash on ${j.instance}. Immich keeps them there for a while, so they can still be restored. Items that were already there are left alone.`
         : `If you undo job #${j.target}, Siftar ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`));
     }
-    else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonName(j.reason)}.`));
+    else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonOf(j)}.`));
     else if (j.state === "failed") out.push(h("p.say", j.can_continue ? "You stopped this job. Continue goes on from where it was." : j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
     else if (j.state === "done") out.push(h("p.say", isUndo ? `Done. Job #${j.target} is undone, except anything you changed yourself since.` : j.kind === "judge" ? "Done. Start a dry run of Tag photos to see what its answers change." : "Done. You can undo it from History."));
     if (j.no_continue) out.push(h("p.note", ERRORS[j.no_continue]));
     if (j.state === "paused" || j.can_continue) { const pb = progressBlock(j); if (pb) out.push(pb); }
     if (help) out.push(h("p.note.warn", help));
+    if (j.state === "paused" && j.reason === "rule_facts") {
+      out.push(h("p.note.warn", "Nothing was changed for lack of an answer. If the rule names a person, Immich shows no photos of them: they may have been removed or merged into someone else, or Immich is recognising faces again. Put the person right on the Rules page, or wait until Immich is done, then continue."));
+    }
     const pl = pairLine(j);
     if (pl) out.push(pl);
     if (why) out.push(h("p.note", `Write for real is off: ${why}`));
@@ -3025,9 +3037,14 @@
       const look = Boolean(tripped || warned);
       out.push(h("details.card.checks", { "data-fold": look ? "checks-look" : "checks", open: look },
         h("summary", icon(look ? "alert" : "shield"),
-          h("b", tripped ? "A safety check stopped this" : warned ? "Nothing stopped this, but some items failed" : lines.length === 1 ? "The safety check passed" : `All ${num(lines.length)} safety checks passed`),
+          h("b", tripped ? "A safety check stopped this" : warned ? (p.checks.some((x) => x.name === "rule_drop") ? "Look at this before you write it" : "Nothing stopped this, but some items failed") : lines.length === 1 ? "The safety check passed" : `All ${num(lines.length)} safety checks passed`),
           h("span", lines.map((x) => x.querySelector("b").textContent).join(", "))),
         h("div.g2", ...lines)));
+    }
+    if (p.rules && p.rules.length) {
+      out.push(h("section.card.line", h("h2", "Rules with more conditions"),
+        h("dl.cts", ...p.rules.map((x) => h("div", h("dt", `Rule ${x.rule}`), h("dd.n", x.items ? items(x.items) : "nothing")))),
+        p.rules.some((x) => !x.items) ? h("p.note", "A rule that matches nothing may have a place or camera spelled differently from Immich. Open a photo in Immich to see how it writes it.") : null));
     }
     const known = Object.keys(c).filter((k) => typeof c[k] === "number");
     const keys = known.filter((k) => c[k] > 0).sort();
@@ -3145,6 +3162,8 @@
 
   function checkFor(x) {
     switch (x.name) {
+      case "rule_drop":
+        return checkLine("warn", "A rule lost most of its items", `${cap(ruleList(x.rules))} ${x.rules.length === 1 ? "matches" : "match"} less than half of the items of the last real run. The real run stops and asks you first.`);
       case "same_tag":
         return checkLine(x.state, "Runaway-tag check", x.state === "tripped"
           ? `One tag would go on more than ${Math.round(x.threshold * 100)}% of items, so this stopped.`
@@ -3363,6 +3382,13 @@
     type: "Pick photos, videos, or both.",
     album_name: "Album names use letters, numbers and simple punctuation, up to 64 characters.",
     rating_range: "Ratings go from 0 to 5.",
+    person_link: "Open the person in Immich and paste the address of their page here.",
+    person_server: "People belong to one of your Immich servers. Remove them and add them again with that server chosen.",
+    place_name: "A place has up to 100 characters.",
+    camera_name: "A camera has up to 100 characters.",
+    date_format: "Pick a day, or leave it empty.",
+    date_order: "The first day comes after the last one.",
+    trash_more: "A rule that moves items to the trash can't ask for people, places or \u201cin none of my albums\u201d. Those can change by themselves.",
     share_range: "Choose how much of the video the tags must show in.",
     needs_action: "Pick at least one thing for the rule to do.",
     trash_alone: "Moving to the trash goes in a rule of its own, with nothing else to do.",
@@ -3399,13 +3425,15 @@
     });
   }
 
-  const blankRule = (n) => ({ title: n > 1 ? `New rule ${n}` : "New rule", enabled: true, when: { any: [], all: [], none: [] }, then: {} });
+  const blankRule = (n) => ({ title: n > 1 ? `New rule ${n}` : "New rule", enabled: true, when: { any: [], all: [], none: [], people: [], places: [], cameras: [] }, then: {} });
 
   function copyRules(list) {
     return list.map((r) => ({
       title: r.title,
       enabled: r.enabled !== false,
-      when: { any: [...(r.when.any || [])], all: [...(r.when.all || [])], none: [...(r.when.none || [])], ...(r.when.type ? { type: r.when.type } : {}), ...(r.when.share ? { share: r.when.share } : {}) },
+      when: { any: [...(r.when.any || [])], all: [...(r.when.all || [])], none: [...(r.when.none || [])], ...(r.when.type ? { type: r.when.type } : {}), ...(r.when.share ? { share: r.when.share } : {}),
+        people: [...(r.when.people || [])], places: [...(r.when.places || [])], cameras: [...(r.when.cameras || [])],
+        ...Object.fromEntries(["server", "taken_from", "taken_to", "in_no_album"].filter((k) => r.when[k]).map((k) => [k, r.when[k]])) },
       then: { ...r.then },
     }));
   }
@@ -3414,7 +3442,9 @@
   function payload(list) {
     return list.map((r) => {
       const when = {};
-      for (const k of ["any", "all", "none"]) if (r.when[k].length) when[k] = r.when[k];
+      for (const k of ["any", "all", "none", "people", "places", "cameras"]) if (r.when[k].length) when[k] = r.when[k];
+      for (const k of ["taken_from", "taken_to", "in_no_album"]) if (r.when[k]) when[k] = r.when[k];
+      if (when.people) when.server = r.when.server;
       if (r.when.type) when.type = r.when.type;
       if (r.when.share && r.when.type !== "image") when.share = r.when.share;
       const then = {};
@@ -3572,11 +3602,16 @@
       const iff = [w.all && w.all.length ? w.all.map(short).join(" and ") : "", w.any && w.any.length ? w.any.map(short).join(" or ") : "", w.none && w.none.length ? `not ${w.none.map(short).join(" or ")}` : ""].filter(Boolean).join(", ");
       const kind = [w.type === "video" ? "videos only" : w.type === "image" ? "photos only" : "",
         w.share && w.type !== "image" ? `${w.type === "video" ? "" : "on videos "}in ${shareWords(w.share)}` : ""].filter(Boolean).join(", ");
+      const from = w.taken_from ? `from ${dayName(w.taken_from)}` : "";
+      const to = w.taken_to ? `until ${dayName(w.taken_to)}` : "";
+      const more = [w.people && w.people.length ? `${w.people.length === 1 ? "one person" : `any of ${num(w.people.length)} people`} on ${w.server}` : "",
+        w.places && w.places.length ? `in ${w.places.join(" or ")}` : "", w.cameras && w.cameras.length ? `with ${w.cameras.join(" or ")}` : "",
+        `${from} ${to}`.trim(), w.in_no_album ? "in none of your albums" : ""].filter(Boolean).join(", ");
       const does = [t.album ? `album ${t.album}` : "", t.archive === true ? "archive" : t.archive === false ? "unarchive" : "", t.favorite === true ? "favourite" : t.favorite === false ? "not favourite" : "", t.rating !== undefined && t.rating !== null ? one(t.rating, "star") : "", t.stack ? "stack" : "", t.trash ? (allowTrash ? "to the trash" : "to the trash (turned off)") : ""].filter(Boolean).join(", ");
-      return h("span.gist", iff || "No tags yet", kind ? `, ${kind}` : "", icon("next"), does || "nothing yet");
+      return h("span.gist", iff || "No tags yet", kind ? `, ${kind}` : "", more ? `, ${more}` : "", icon("next"), does || "nothing yet");
     }
 
-    function ruleList() {
+    function rulesCard() {
       const ol = h("ol.rl", { "aria-label": "Your rules, in order" });
       let dragFrom = null;
       RE.rules.forEach((x, i) => {
@@ -3584,7 +3619,7 @@
         const bad = RE.problems.some((p) => p.rule === i);
         const li = h(`li${i === RE.sel ? ".cur" : ""}${x.enabled ? "" : ".off"}`, { draggable: "true", "data-at": i },
           h("span.h", { title: "Drag to reorder" }, icon("drag")),
-          h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; paint(); body.querySelector(`.rl li[data-at="${i}"] .pick`)?.focus(); } },
+          h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; RE.more = undefined; paint(); body.querySelector(`.rl li[data-at="${i}"] .pick`)?.focus(); } },
             h("span.nr.n", `${i + 1}`), h("span.two", h("b", x.title || "Untitled"), gist(x)),
             bad ? h("span.pill.err", { title: "Needs fixing" }, icon("alert"), h("span.vh", "Needs fixing")) : null,
             x.enabled ? null : h("span.pill", "Off")),
@@ -3613,32 +3648,77 @@
         h("p.note", "When two rules set the same thing, the higher one wins. Drag a rule, or use the arrows, to change the order."));
     }
 
-    function chipField(rule, key, label, hint) {
+    const tagEntry = {
+      list: listId, placeholder: "Add a tag, like Scene/Beach",
+      check: (v) => (!TAG_RE.test(v) ? "tag_format" : vocab.present && !vocab.groups.includes(v.split("/")[0]) ? "tag_group_unknown" : null),
+    };
+
+    // A list of short entries. opt.read turns what was typed into the entry,
+    // opt.check says what is wrong with it, opt.show how it looks in the list.
+    function chipField(rule, key, label, hint, opt = tagEntry) {
       const id = `re-${key}`;
       const errId = `${id}-err`;
-      const input = h("input.in", { id, type: "text", list: listId, autocomplete: "off", spellcheck: "false", placeholder: "Add a tag, like Scene/Beach", "aria-describedby": errId });
+      const input = h("input.in", { id, type: "text", list: opt.list, maxlength: opt.max, disabled: opt.off, autocomplete: "off", spellcheck: "false", placeholder: opt.placeholder, "aria-describedby": errId });
       const err = h("p.note.err", { id: errId, role: "status" });
-      const addTag = () => {
-        const v = input.value.trim();
-        if (!v) return;
-        if (!TAG_RE.test(v)) { err.textContent = PROBLEMS.tag_format; return; }
-        if (vocab.present && !vocab.groups.includes(v.split("/")[0])) { err.textContent = PROBLEMS.tag_group_unknown; return; }
+      const addOne = () => {
+        const typed = input.value.trim();
+        if (!typed) return;
+        const v = opt.read ? opt.read(typed) : typed;
+        const wrong = opt.check ? opt.check(v) : null;
+        if (wrong) { err.textContent = PROBLEMS[wrong]; return; }
         if (!rule.when[key].includes(v)) rule.when[key].push(v);
+        if (opt.added) opt.added();
         touch();
         paint();
         document.getElementById(id)?.focus();
       };
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
-      const chips = h("div.tags", ...rule.when[key].map((t, j) => h("span.tag.x", t,
-        h("button", { type: "button", "aria-label": `Remove ${t}`, onclick: () => { rule.when[key].splice(j, 1); touch(); paint(); document.getElementById(id)?.focus(); } }, icon("x")))));
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addOne(); } });
+      const chips = h("div.tags", ...rule.when[key].map((t, j) => h("span.tag.x", opt.show ? opt.show(t, j) : t,
+        h("button", { type: "button", "aria-label": `Remove ${opt.name ? opt.name(j) : t}`, onclick: () => { rule.when[key].splice(j, 1); touch(); paint(); document.getElementById(id)?.focus(); } }, icon("x")))));
       const probs = RE.problems.filter((p) => p.rule === RE.sel && p.field === key);
       return h("div.blk",
         h("label.f", { for: id }, label),
         rule.when[key].length ? chips : null,
-        h("div.row", input, btn("Add", { kind: "g", onclick: addTag })),
+        h("div.row", input, btn("Add", { kind: "g", disabled: opt.off, onclick: addOne })),
         hint ? h("p.note", hint) : null,
         err,
         ...probs.map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code))));
+    }
+
+    // What Immich knows about an item: people, places, days, cameras, albums.
+    function moreFields(rule, fieldProbs) {
+      const w = rule.when;
+      const set = [w.people.length ? "people" : "", w.places.length ? "places" : "", w.taken_from || w.taken_to ? "days" : "", w.cameras.length ? "cameras" : "", w.in_no_album ? "albums" : ""].filter(Boolean);
+      const bad = RE.problems.some((p) => p.rule === RE.sel && ["people", "places", "cameras", "taken"].includes(p.field));
+      const home = w.people.length ? w.server : instanceId();
+      const url = (S.status.instances.find((i) => i.id === home)?.url || "").replace(/\/+$/, "");
+      const away = w.people.length > 0 && home !== instanceId();
+      const name = (j) => `person ${j + 1}`;
+      const day = (key, label) => h("label.f", { for: `re-${key}` }, label,
+        h("input.in", { id: `re-${key}`, type: "date", value: w[key] || "", onchange: (e) => { if (e.target.value) w[key] = e.target.value; else delete w[key]; touch(); paintList(); } }));
+      const short100 = (code) => (v) => (v.length > 100 ? code : null);
+      return h("details.fold", { "data-fold": "rule-more", open: RE.more ?? (set.length > 0 || bad), ontoggle: (e) => { if (e.target.isConnected) RE.more = e.target.open; } },
+        h("summary", `More conditions${set.length ? `: ${set.join(", ")}` : ""}`),
+        h("div.stack",
+          h("p.note", "All of these must hold too. Siftar asks Immich for them each time the rules run, and doesn't keep the answers."),
+          chipField(rule, "people", "And it shows one of these people", away
+            ? `These people are on ${home}. Choose that server above to add more.`
+            : `Open the person in Immich and copy the address of their page. The rule then works only on ${home}. It never matches photos of someone who was under 18 at the time, if Immich has their birthday.`, {
+            placeholder: "Address of the person in Immich", off: away || !home, max: 2000,
+            read: (v) => { const m = v.toLowerCase().match(/(?:^|\/people\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?=$|[/?#])/); return m ? m[1] : ""; },
+            check: (v) => (v ? null : "person_link"),
+            added: () => { w.server = home; },
+            name,
+            show: (t, j) => (url ? h("a", { href: `${url}/people/${t}`, target: "_blank", rel: "noreferrer" }, cap(name(j))) : cap(name(j))),
+          }),
+          chipField(rule, "places", "And it was taken in one of these places", "A city, state or country, spelled as Immich shows it. Add the country if a name is used twice: Paris, France.",
+            { placeholder: "Add a place, like Lisbon", check: short100("place_name") }),
+          h("div.g2", day("taken_from", "Taken from this day"), day("taken_to", "Until this day")),
+          ...fieldProbs("taken"),
+          chipField(rule, "cameras", "And with one of these cameras", "The make, the model or both, spelled as Immich shows it.",
+            { placeholder: "Add a camera, like Canon EOS R5", check: short100("camera_name") }),
+          switchBox("re-noalbum", !!w.in_no_album, "Only if it is in none of my albums", (v) => { if (v) w.in_no_album = true; else delete w.in_no_album; touch(); paint(); }),
+          h("p.note", "Albums others share with you count as yours. Siftar's own don't. If your phone adds photos to albums a while after the upload, a rule on new uploads can be too early.")));
     }
 
     function selectField(id, label, value, options, onchange, disabled) {
@@ -3719,12 +3799,13 @@
         rule.when.type === "image" || !rule.when.share ? null
           : h("p.note", "Photos ignore this. Videos tagged before this update match only after the next tag run, which works out how much of each video a tag shows in."),
         ...fieldProbs("share"),
+        moreFields(rule, fieldProbs),
         thenBlk,
         ...probs.filter((p) => !p.field).map((p) => h("p.note.err", { role: "alert" }, problemWords(p.code))),
         lastDry ? h("div.card.mini", h("b", "Last dry run: "), lastDry.state === "done"
           ? `${num(lastDry.counts.assets_changed || 0)} items would change, ${num(lastDry.counts.assets_unchanged || 0)} stay as they are.`
           : "not finished yet.", " ", h("a", { href: `#/plan/${lastDry.id}` }, "Open")) : null,
-        h("p.note", "Rules look only at Siftar's own tags. They never use file names."));
+        h("p.note", "A rule always needs at least one of Siftar's own tags. Rules never use file names."));
     }
 
     function savesCard() {
@@ -3834,7 +3915,7 @@
 
     const listSlot = h("div");
     function paintList() {
-      listSlot.replaceChildren(ruleList());
+      listSlot.replaceChildren(rulesCard());
     }
 
     function paint() {
@@ -3844,7 +3925,7 @@
       if (!vocab.present) kids.push(h("p.note", "There is no tag mapping file yet, so there are no tags to suggest."));
       kids.push(h("p.say", RE.dirty
         ? "You have changes that aren't saved yet. Save runs a dry run straight after, so you see what would change first."
-        : "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."));
+        : "Rules say what to do with items that have certain Siftar tags, and people, places or dates if you like: adding them to an album or archiving them."));
       kids.push(h("div.rules-g", listSlot, editor()));
       paintList();
       const here = (S.status.instances || []).find((i) => i.id === instanceId());

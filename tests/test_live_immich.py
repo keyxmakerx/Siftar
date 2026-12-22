@@ -105,6 +105,19 @@ def picture(rgb: tuple[int, int, int], n: int) -> bytes:
     return buf.getvalue()
 
 
+def photo(rgb: tuple[int, int, int]) -> bytes:
+    """A flat colour as a camera would save it: made-up camera, a day, a place."""
+    im = Image.new("RGB", (480, 480), rgb)
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110] = "Acme", "Shot One"
+    exif.get_ifd(0x8769)[0x9003] = "2019:05:04 12:00:00"
+    # The middle of a big city, so that every place name list has it.
+    exif.get_ifd(0x8825).update({1: "N", 2: (38.0, 43.0, 20.0), 3: "W", 4: (9.0, 8.0, 21.0)})
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95, exif=exif)
+    return buf.getvalue()
+
+
 @dataclass
 class Account:
     """One Immich user, seen through Immich's own API with a full session."""
@@ -635,6 +648,91 @@ def test_new_uploads_are_tagged_and_sorted_by_themselves(live):
     s("autorules", "off", "main")
     s("autotag", "off", "main")
     s.undo("rules", full, *where)
+    main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
+    s.undo("tag", tag_job, *where)
+    settles_at(main, before)
+
+
+def test_rules_on_more_than_tags(live):
+    """People, places, days, cameras and albums, as Immich really tells them."""
+    main, backup, s = live.main, live.backup, live.siftar
+    where = ("--instance", "main")
+    before = main.snapshot()
+    shot = main.upload(photo(COLOURS["Sky"]), 300, dt.datetime.now(dt.UTC), "image/jpg")
+    main.ids["New"] = [shot]
+    wait_for(
+        lambda: main.http.get(f"/assets/{shot}/thumbnail", params={"size": "preview"}).is_success,
+        "previews",
+    )
+
+    def place() -> str | None:
+        info = main.call("GET", f"/assets/{shot}")["exifInfo"]
+        if not info.get("city"):  # Immich may still be loading its list of places
+            main.call("POST", "/assets/jobs", json={"assetIds": [shot], "name": "refresh-metadata"})
+            time.sleep(3)
+        return info.get("city")
+
+    wait_for(place, "the place")
+    info = main.call("GET", f"/assets/{shot}")["exifInfo"]
+    grass, sunset = main.ids["Grass"][1], main.ids["Sunset"]
+    who = main.call("POST", "/people", json={"name": "Adult", "birthDate": "1980-06-01"})["id"]
+    box = {"imageWidth": 64, "imageHeight": 64, "x": 8, "y": 8, "width": 16, "height": 16}
+    main.call("POST", "/faces", json={"assetId": grass, "personId": who, **box})
+    # Someone else's album, which they share with this user.
+    guest = [{"userId": main.user_id, "role": "editor"}]
+    shared = backup.call("POST", "/albums", json={"albumName": "Theirs", "albumUsers": guest})["id"]
+    main.call("PUT", f"/albums/{shared}/assets", json={"ids": sunset[:1]})
+
+    # The key needs no more than the install guide says.
+    key = main.api_key(documented_permissions(["Rules: people, places"]))
+    breaker = CircuitBreaker("main", BreakerConfig(consecutive_failures=5, cooldown_s=300))
+    with ImmichClient(URL, key, breaker) as c:
+        told = {d.id: d for page in c.iter_details(people=True, page_size=5) for d in page}
+        assert set(told) == set(main.snapshot())
+        assert {i for i, d in told.items() if who in d.people} == {grass}
+        assert told[shot] == c.details(shot) and told[grass] == c.details(grass)
+        assert told[shot].day == "2019-05-04" and told[shot].places
+        assert all(d.day for d in told.values())
+        assert shared in c.album_ids() and shared in c.album_ids(sunset[0])
+
+    tag_job, _ = tag_everything(live)
+    tagged = main.snapshot()
+    city = json.dumps(f"{info['city']}, {info['country']}".upper(), ensure_ascii=False)
+    (s.home / "rules/rules.toml").write_text(f"""
+[[rules]]
+title = "Person"
+when = {{ any = ["Scene/Grass", "Scene/Sky"], people = ["{who}"], server = "main" }}
+then = {{ album = "Them" }}
+[[rules]]
+title = "Place"
+when = {{ all = ["Scene/Sky"], places = [{city}] }}
+then = {{ archive = true }}
+[[rules]]
+title = "Camera and day"
+when = {{ all = ["Scene/Sky"], cameras = ["acme shot one"], taken_to = "2019-12-31" }}
+then = {{ rating = 4 }}
+[[rules]]
+title = "Not filed yet"
+when = {{ any = ["Scene/Sunset", "Scene/Grass"], in_no_album = true }}
+then = {{ album = "To file" }}
+""")
+    s("rules", "plan", *where)
+    assert main.snapshot() == tagged
+    done = s("rules", "apply", *where, "--confirm-large")["job"]
+    want = {i: dict(v) for i, v in tagged.items()}
+    want[grass]["albums"] = sorted([*want[grass]["albums"], "Siftar: Them"])
+    want[shot] |= {"visibility": "archive", "rating": 4}
+    for i in sunset[1:]:
+        want[i]["albums"] = ["Siftar: To file"]
+    settles_at(main, want)
+    # The archived photo is still told about, and Siftar's own album isn't in the way.
+    assert "assets_changed" not in s("rules", "plan", *where)["counts"]
+
+    s.undo("rules", done, *where)
+    settles_at(main, tagged)
+    main.call("DELETE", f"/people/{who}")
+    assert s("rules", "plan", *where, code=2)["state"] == "paused"
+    backup.call("DELETE", f"/albums/{shared}")
     main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
     s.undo("tag", tag_job, *where)
     settles_at(main, before)

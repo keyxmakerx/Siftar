@@ -503,3 +503,33 @@ def test_nothing_about_items_in_the_log(env, logbuf):
     env.go_on(job)
     env.work()
     assert not any(i in logbuf.getvalue() for i in env.ids)
+
+
+def test_a_rule_on_places_asks_immich_again(env):
+    """Stopped while Immich is asked, and again half way: each item once."""
+    for a in env.ids[:8]:
+        env.immich.shot(a, city="Porto")
+    env.rules.write_text(RULES.replace("] }\nthen", '], places = ["Porto"] }\nthen'))
+    tags = env.dry()
+    env.work()
+    env.write(tags)
+    env.work()
+    dry = env.dry("rules")
+    assert env.work(stop_after=6) == "failed" and env.go_on(dry) == 200
+    assert env.work() == "done"
+    plan = env.http.get(f"/api/jobs/{dry}/plan", headers=AUTH).json()
+    assert plan["rules"] == [{"rule": 1, "items": 8}]
+
+    live = env.write(dry)
+    with tx(env.conn):
+        ask_stop(env.conn, live)
+    # Nothing was written yet, so there is nothing to go on from.
+    assert env.work() == "failed" and env.go_on(live) == "stopped_no_place"
+    live = env.write(dry)
+    assert env.work(stop_after=6) == "failed"
+    # The run isn't over, so nothing says yet what the rule matched last time.
+    assert env.conn.execute("SELECT COUNT(*) FROM rule_matches").fetchone()[0] == 0
+    assert env.go_on(live) == 200
+    assert env.work() == "done"
+    assert env.counts(live)["album_adds"] == 8
+    assert env.conn.execute("SELECT items FROM rule_matches").fetchone()["items"] == 8

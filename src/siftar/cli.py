@@ -421,7 +421,21 @@ def cmd_rules(cfg: Config, args: argparse.Namespace) -> int:
 
     sc = args.rules_command
     if sc == "check":
-        _out(check_rules(load_rules(args.file or cfg.rules.file)))
+        try:
+            found = load_rules(args.file or cfg.rules.file)
+        except ValidationError as exc:
+            # Where it is wrong, without a key that isn't Siftar's: it may be a name.
+            _out(
+                {
+                    "invalid": [
+                        ".".join(str(p) for p in e["loc"][: -1 if odd else None])
+                        for e in exc.errors()
+                        for odd in [e["type"] == "extra_forbidden"]
+                    ]
+                }
+            )
+            return 2
+        _out(check_rules(found))
         return 0
     conn = _open(cfg)
     inst = cfg.instance(args.instance)

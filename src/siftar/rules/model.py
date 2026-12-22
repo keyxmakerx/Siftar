@@ -20,6 +20,17 @@ then = { album = "Beach videos" }
 ``share`` (videos only) asks that the tags show in at least that share of
 the video's frames: 0.5 is "in at least half of the video".
 
+```toml
+[[rules]]
+title = "Beach with friends"
+when = { any = ["Scene/Beach"], people = ["<id or link>"], server = "main" }
+then = { album = "Beach with friends" }
+```
+
+Next to tags, ``when`` can ask for ``people``, ``places``, ``cameras``, the days
+``taken_from`` and ``taken_to``, and ``in_no_album``. Immich answers those (see
+facts.py). A rule always needs a tag as well.
+
 Tag paths are relative to the parent tag. Rules are applied in order; when
 two rules set the same field, the first one wins. ``enabled = false`` keeps a
 rule in the file but switches it off.
@@ -27,9 +38,10 @@ rule in the file but switches it off.
 
 from __future__ import annotations
 
+import datetime as _dt
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -51,6 +63,49 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _ref(page: str) -> Callable[[object], object]:
+    """Reads an id, or the link of its page in Immich (only the id is kept)."""
+    link = re.compile(rf"/{page}/({_UUID.pattern})(?:[/?#]|$)")
+
+    def read(v: object) -> object:
+        if not isinstance(v, str):
+            return v
+        v = v.strip()
+        if _UUID.fullmatch(v):
+            return v.lower()
+        m = link.search(v)
+        return m.group(1).lower() if m else v
+
+    return read
+
+
+_ID = StringConstraints(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+PersonRef = Annotated[str, BeforeValidator(_ref("people")), _ID]
+
+
+def _day(v: object) -> object:
+    """A day as text, also from a TOML date."""
+    if type(v) is _dt.date:
+        return v.isoformat()
+    if isinstance(v, str):
+        if len(v) != 10:
+            raise ValueError("not a day")
+        _dt.date.fromisoformat(v)
+    return v
+
+
+Day = Annotated[str, BeforeValidator(_day), StringConstraints(pattern=r"^\d{4}-\d\d-\d\d$")]
+Name = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$"
+    ),
+]
+
+
 class When(_Strict):
     all: list[TagPath] = Field(default_factory=list)
     any: list[TagPath] = Field(default_factory=list)
@@ -60,17 +115,56 @@ class When(_Strict):
     # video's frames (0.5 = "in at least half of the video"). Each "all" tag
     # must, and at least one "any" tag. Pictures ignore it.
     share: float | None = Field(None, gt=0, le=1)
+    # What Immich knows about the item (see facts.py). Each kind that is set must
+    # hold; in a list, one is enough. ``server``: whose people they are, because
+    # every server has its own. On another server the rule matches nothing.
+    people: list[PersonRef] = Field(default_factory=list, max_length=50)
+    server: str | None = Field(None, min_length=1, max_length=64)
+    places: list[Name] = Field(default_factory=list, max_length=50)
+    cameras: list[Name] = Field(default_factory=list, max_length=50)
+    taken_from: Day | None = None
+    taken_to: Day | None = None
+    # In none of your albums. Those Siftar made don't count.
+    in_no_album: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _not_empty(self) -> When:
         if not (self.all or self.any):
             raise ValueError("a rule needs 'all' or 'any' tags")
+        if bool(self.people) != (self.server is not None):
+            raise ValueError("people need their server")
+        if self.taken_from and self.taken_to and self.taken_from > self.taken_to:
+            raise ValueError("days the wrong way round")
         return self
+
+    @property
+    def more(self) -> bool:
+        """Whether it asks for anything that Immich has to answer."""
+        return self.days or self.moving
+
+    @property
+    def days(self) -> bool:
+        return bool(self.taken_from or self.taken_to)
+
+    @property
+    def moving(self) -> bool:
+        """Whether it asks for something that can change by itself: a person, a
+        place, a camera or the albums of an item."""
+        return bool(self.people or self.places or self.cameras or self.in_no_album)
+
+    def tags_only(self) -> dict[str, object]:
+        """As it was written before these existed, if it uses none of them."""
+        out = self.model_dump()
+        for k in _MORE:
+            if not out[k]:
+                del out[k]
+        return out
 
     def matches(
         self, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
     ) -> bool:
-        """``shares``: this video's tag shares (see tagging/shares). A video
+        """The tags, type and share only: see ``matching`` for the rest.
+        ``shares``: this video's tag shares (see tagging/shares). A video
         with no share for a tag (tagged before shares were kept) doesn't meet
         a share condition."""
         if self.type is not None and asset_type != self.type:
@@ -92,6 +186,9 @@ class When(_Strict):
         if self.any and not any(ok(t) for t in self.any):
             return False
         return not any(t in tags for t in self.none)
+
+
+_MORE = ("people", "server", "places", "cameras", "taken_from", "taken_to", "in_no_album")
 
 
 class Then(_Strict):
@@ -123,26 +220,15 @@ class Rule(_Strict):
     when: When
     then: Then
 
-
-_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-
-
-def _album_ref(v: object) -> object:
-    """An album id, or the album's link in Immich (only the id is kept)."""
-    if not isinstance(v, str):
-        return v
-    v = v.strip()
-    if _UUID.fullmatch(v):
-        return v.lower()
-    m = re.search(r"/albums/(" + _UUID.pattern + r")(?:[/?#]|$)", v)
-    return m.group(1).lower() if m else v
+    @model_validator(mode="after")
+    def _trash_plain(self) -> Rule:
+        w = self.when
+        if self.then.trash and (w.people or w.places or w.in_no_album):
+            raise ValueError("a trash rule can't ask for these")
+        return self
 
 
-AlbumRef = Annotated[
-    str,
-    BeforeValidator(_album_ref),
-    StringConstraints(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"),
-]
+AlbumRef = Annotated[str, BeforeValidator(_ref("albums")), _ID]
 
 
 class AlbumRule(_Strict):
@@ -310,14 +396,35 @@ def automatic(rules: Rules) -> Rules:
     return rules.model_copy(update={"rules": out, "duplicates": None})
 
 
-def matching(
+# What Immich says about one item: for a rule (its place in the list), whether
+# all it asks beyond tags holds. None: Immich didn't tell.
+Says = Callable[[int], bool | None]
+
+
+def tagged(
     rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
 ) -> list[int]:
-    """The rules that match, by their place in the list."""
+    """The rules whose tags match, whatever else they ask for."""
     return [
         i
         for i, r in enumerate(rules.rules)
         if r.enabled and r.when.matches(tags, asset_type, shares)
+    ]
+
+
+def matching(
+    rules: Rules,
+    tags: set[str],
+    asset_type: str,
+    shares: Mapping[str, float] | None = None,
+    says: Says | None = None,
+) -> list[int]:
+    """The rules that match, by their place in the list. A rule that asks for
+    more than tags needs a yes from ``says``."""
+    return [
+        i
+        for i in tagged(rules, tags, asset_type, shares)
+        if not rules.rules[i].when.more or (says is not None and says(i) is True)
     ]
 
 
@@ -332,29 +439,31 @@ def wants_trash(
     shares: Mapping[str, float] | None = None,
     *,
     with_ai: set[str] | None = None,
+    says: Says | None = None,
 ) -> bool:
     """Whether a trash rule matches. ``with_ai``: the tags with what AI apps
     changed counted in. The same rule must match on those as well, so an AI
     app's change can only keep an item out of the trash."""
     return any(
-        r.enabled
-        and r.then.trash
-        and r.when.matches(tags, asset_type, shares)
-        and (with_ai is None or r.when.matches(with_ai, asset_type, shares))
-        for r in rules.rules
+        rules.rules[i].then.trash
+        and (with_ai is None or rules.rules[i].when.matches(with_ai, asset_type, shares))
+        for i in matching(rules, tags, asset_type, shares, says)
     )
 
 
 def desired(
-    rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
+    rules: Rules,
+    tags: set[str],
+    asset_type: str,
+    shares: Mapping[str, float] | None = None,
+    says: Says | None = None,
 ) -> tuple[set[str], dict[str, object], int]:
     """What the rules want for one asset: (album titles, field -> value, conflicts)."""
     albums: set[str] = set()
     fields: dict[str, object] = {}
     conflicts = 0
-    for r in rules.rules:
-        if not r.enabled or not r.when.matches(tags, asset_type, shares):
-            continue
+    for i in matching(rules, tags, asset_type, shares, says):
+        r = rules.rules[i]
         if r.then.album is not None:
             albums.add(r.then.album)
         for f, v in (

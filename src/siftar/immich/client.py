@@ -22,6 +22,7 @@ import base64
 import enum
 import hashlib
 import re
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -136,6 +137,64 @@ def _seen(a: _AssetPeople) -> Seen:
         people=frozenset(p.id for p in a.people or ()),
         tags=frozenset(t.id for t in a.tags),
         under_18=minor,
+    )
+
+
+class _ExifMore(_Lenient):
+    city: str | None = None
+    state: str | None = None
+    country: str | None = None
+    make: str | None = None
+    model: str | None = None
+    # Immich fills this in for every item it has read, from the file's own date
+    # if there is no other. Empty: it hasn't read the item yet.
+    dateTimeOriginal: str | None = None  # noqa: N815
+
+
+class _AssetMore(_Lenient):
+    id: str
+    people: list[_StackRef] | None = None  # only the ids are read
+    localDateTime: str | None = None  # noqa: N815
+    exifInfo: _ExifMore | None = None  # noqa: N815
+
+
+def fold(text: str) -> str:
+    """A place or camera name, the way two of them are compared."""
+    words = " ".join(unicodedata.normalize("NFC", text).split())
+    return re.sub(r"\s*,\s*", ", ", words).casefold()
+
+
+@dataclass(frozen=True, repr=False)
+class Details:
+    """What a rule can ask about one item beyond its tags. Lives only until the
+    rules have been held against it (see rules/facts.py): never stored, logged
+    or shown. None: Immich didn't tell, or hasn't read the item yet."""
+
+    id: str
+    people: frozenset[str] | None  # ids
+    places: frozenset[str] | None  # city, state, country and "city, country" forms
+    cameras: frozenset[str] | None  # make, model and both
+    day: str | None  # the day it was taken, where it was taken
+
+
+def _details(a: _AssetMore) -> Details:
+    ex = a.exifInfo
+    if ex is None or not ex.dateTimeOriginal:
+        return Details(a.id, None, None, None, None)
+    parts = [p for p in (ex.city, ex.state, ex.country) if p]
+    places = {
+        fold(", ".join(p for k, p in enumerate(parts) if pick >> k & 1))
+        for pick in range(1, 1 << len(parts))
+    }
+    cameras = {fold(c) for c in (ex.make, ex.model) if c}
+    if ex.make and ex.model:
+        cameras.add(fold(f"{ex.make} {ex.model}"))
+    return Details(
+        id=a.id,
+        people=None if a.people is None else frozenset(p.id for p in a.people),
+        places=frozenset(places),
+        cameras=frozenset(cameras),
+        day=a.localDateTime[:10] if a.localDateTime else None,
     )
 
 
@@ -302,6 +361,14 @@ class _PeoplePage(_SearchPage):
 
 class _PeopleResponse(_Lenient):
     assets: _PeoplePage
+
+
+class _MorePage(_SearchPage):
+    items: list[_AssetMore]  # type: ignore[assignment]
+
+
+class _MoreResponse(_Lenient):
+    assets: _MorePage
 
 
 class _Version(_Lenient):
@@ -705,6 +772,21 @@ class ImmichClient:
         while True:
             page, token = self._search(page_size, token, more, _PeopleResponse)
             yield [_seen(a) for a in page]
+            if token is None:
+                return
+
+    def details(self, asset_id: str) -> Details:
+        """People, place, camera and day of one item, for rules that ask."""
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        return _details(self._parse(_AssetMore, body, asset_scoped=True))
+
+    def iter_details(self, *, people: bool, page_size: int = 250) -> Iterator[list[Details]]:
+        """The same for the whole library, a page at a time."""
+        token = None
+        more = {"withExif": True, "withPeople": people}
+        while True:
+            page, token = self._search(page_size, token, more, _MoreResponse)
+            yield [_details(a) for a in page]
             if token is None:
                 return
 

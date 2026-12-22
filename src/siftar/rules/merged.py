@@ -53,7 +53,7 @@ def fingerprint(rule: Rule, layer: Layer) -> str | None:
     parts = sorted((old, into) for old, into in layer.merges.items() if into in tags)
     if not parts:
         return None
-    body = json.dumps([rule.when.model_dump(), parts], sort_keys=True)
+    body = json.dumps([rule.when.tags_only(), parts], sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()
 
 
@@ -86,9 +86,12 @@ def unsettled(conn: sqlite3.Connection, instance: str, rules: Rules, layer: Laye
 
 
 def without(rules: Rules, indexes: Collection[int]) -> Rules:
-    return rules.model_copy(
-        update={"rules": [r for i, r in enumerate(rules.rules) if i not in indexes]}
-    )
+    """Switched off, not taken out: every other rule keeps its place."""
+    out = [
+        r.model_copy(update={"enabled": r.enabled and i not in indexes})
+        for i, r in enumerate(rules.rules)
+    ]
+    return rules.model_copy(update={"rules": out})
 
 
 def confirm(conn: sqlite3.Connection, fingerprint: str) -> None:

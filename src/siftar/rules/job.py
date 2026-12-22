@@ -26,6 +26,9 @@ what Siftar did before:
   an item once: if you take its stack apart, it stays apart. Undo takes
   Siftar's stacks apart, unless you changed them.
 
+Rules can also ask for people, places, days, cameras and "in no album". Immich
+answers those before anything is planned (see facts.py).
+
 Items on the leave-alone list are passed over: nothing is done to them, and
 what Siftar did before stays. A stack or duplicate group with one of them in it
 is left out whole. For an item the child-safety filter holds, rules only take
@@ -34,7 +37,9 @@ back what they did.
 Rules can also run by themselves on new uploads (see autorules.py): a live run
 over just those items, with a ``Scope``. It only does albums and details, and
 passes over an item that an earlier rules run has touched, so it never takes
-anything back, unless the child-safety filter stops the item.
+anything back, unless the child-safety filter stops the item. An item that is
+looked at again, because Immich may know more about it by now, only gets
+something added.
 
 A live run needs a recent dry run of the same rules, and pauses before any
 write if more than ``large_change_ratio`` of assets would change.
@@ -45,7 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +67,7 @@ from ..jobs import (
     JobMode,
     JobResult,
     JobRunner,
+    JobState,
     RunnerLimits,
     begun,
     create_job,
@@ -78,9 +84,11 @@ from ..tagging.job import tag_rules_version
 from ..tagging.scores import safety_flagged
 from . import albums as album_steps
 from . import merged
+from .facts import Facts, dropped, note_albums, note_matches, telling_titles
 from .model import (
     FIELDS,
     Rules,
+    Says,
     automatic,
     desired,
     has_share,
@@ -88,12 +96,16 @@ from .model import (
     load_rules,
     matching,
     stack_rules,
+    tagged,
     wants_trash,
 )
 
 # A dry run counts how many items each rule matches, as "rule_hits.r3" (the
 # rule's place in the file), and the items it looked at, as "rule_hits.all".
 HITS_KEY = "rule_hits."
+
+# How many items each rule that asks for more than tags matches: "rule_says.r3".
+SAYS_KEY = "rule_says."
 
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
@@ -117,6 +129,10 @@ class Scope:
     # Told which rules match each item, before anything is written. Raises
     # RailTripped to pause.
     observe: Callable[[dict[str, list[int]]], None]
+    # Items looked at before: this time only things are added to them.
+    second: Collection[str] = frozenset()
+    # Told which items to look at again later.
+    again: Callable[[str], None] = lambda _: None
 
 
 def rules_version(path: Path) -> str:
@@ -131,6 +147,28 @@ def run_version(conn: sqlite3.Connection, path: Path, layer: tag_layer.Layer | N
     return base if merged is None else f"{base}+{merged}"
 
 
+# What a run noted about its own pauses and warnings.
+RULE_NOTES = ("rules_at", "rules_losing", "losing_shown")
+
+
+def note_rules(conn: sqlite3.Connection, job_id: int, key: str, indexes: Iterable[int]) -> None:
+    """Which rules a pause (``rules_at``) or a dry run's warning (``rules_losing``)
+    is about: their numbers as the Rules page shows them, never a name."""
+    row = conn.execute("SELECT params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    params = json.loads(row["params"] or "{}")
+    text = " ".join(str(i + 1) for i in sorted(indexes))
+    if params.get(key, "") == text:
+        return
+    params.pop(key, None)
+    if text:
+        params[key] = text
+    with tx(conn):
+        conn.execute(
+            "UPDATE jobs SET params = ? WHERE id = ?",
+            (json.dumps(params, sort_keys=True), job_id),
+        )
+
+
 def check_rules(r: Rules) -> dict[str, int]:
     return {
         "rules": len(r.rules),
@@ -141,6 +179,11 @@ def check_rules(r: Rules) -> dict[str, int]:
         "rating_rules": sum(1 for x in r.rules if x.then.rating is not None),
         "trash_rules": sum(1 for x in r.rules if x.then.trash),
         "stack_rules": sum(1 for x in r.rules if x.then.stack),
+        "people_rules": sum(1 for x in r.rules if x.when.people),
+        "place_rules": sum(1 for x in r.rules if x.when.places),
+        "camera_rules": sum(1 for x in r.rules if x.when.cameras),
+        "date_rules": sum(1 for x in r.rules if x.when.days),
+        "no_album_rules": sum(1 for x in r.rules if x.when.in_no_album),
         "album_renames": len(r.album_rules("rename")),
         "album_merges": len(r.album_rules("merge")),
         "album_adopts": len(r.album_rules("adopt")),
@@ -341,7 +384,7 @@ def run_rules_job(
                 out.add(layer.tag(p[len(parent) + 1 :]))
         return out
 
-    sharing = has_share(rules)
+    sharing = has_share(rules) or (scope is not None and has_share(whole_file))
 
     def shares_of(asset_id: str, asset_type: str) -> dict[str, float] | None:
         """A video's tag shares, read only when a rule asks for a share."""
@@ -351,6 +394,48 @@ def run_rules_job(
         for t, v in tag_shares.of(conn, instance, asset_id).items():
             shares[layer.tag(t)] = max(v, shares.get(layer.tag(t), 0.0))
         return shares
+
+    facts = whole_facts = Facts(conn, instance, client, rules, check=runner.between)
+
+    def says(asset_id: str) -> Says:
+        return facts.says(asset_id)
+
+    def asking(asset_id: str, asset_type: str) -> list[int]:
+        """The rules whose tags match and that ask for more."""
+        if not facts.asks or stopped(asset_id):
+            return []
+        some = tagged(rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type))
+        return [i for i in some if i in facts.asks]
+
+    def trash_unsure(asset_id: str, asset_type: str) -> bool:
+        """On new uploads: whether a trash rule may match, once Immich tells the
+        day or the camera. The item is left for that."""
+        if scope is None or not whole_facts.asks or stopped(asset_id):
+            return False
+        say = whole_facts.says(asset_id)
+        return any(
+            whole_file.rules[i].then.trash and whole_file.rules[i].when.more and say(i) is None
+            for i in tagged(
+                whole_file, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+            )
+        )
+
+    def unsure(asset_id: str, asset_type: str) -> bool:
+        """A rule's tags match and Immich didn't tell the rest: nothing is added
+        to this item or taken back from it."""
+        say = says(asset_id)
+        return any(say(i) is None for i in asking(asset_id, asset_type)) or trash_unsure(
+            asset_id, asset_type
+        )
+
+    def later(asset_id: str, asset_type: str) -> bool:
+        """Whether a rule may match once Immich knows more: who is on it, mostly."""
+        return facts.maybe_later(asset_id, asking(asset_id, asset_type)) or trash_unsure(
+            asset_id, asset_type
+        )
+
+    def only_adds(asset_id: str) -> bool:
+        return scope is not None and asset_id in scope.second and not stopped(asset_id)
 
     def trashed_before(asset_id: str) -> bool:
         """Siftar trashed it already (and no undo put it back): never again."""
@@ -372,13 +457,22 @@ def run_rules_job(
                 asset_type,
                 shares_of(asset_id, asset_type),
                 with_ai=siftar_tags(asset_id, with_ai=True),
+                says=says(asset_id),
             )
             and not trashed_before(asset_id)
         )
 
     def not_new(asset_id: str) -> bool:
-        """An earlier rules run touched it, or one that was undone."""
+        """An earlier rules run touched it, or one that was undone. On a later
+        look only one that was undone counts."""
         assert scope is not None
+        if asset_id in scope.second:
+            row = conn.execute(
+                "SELECT 1 FROM ledger l JOIN jobs j ON j.id = l.job_id WHERE l.instance = ?"
+                " AND l.asset_id = ? AND j.kind = ? AND l.undone_by IS NOT NULL LIMIT 1",
+                (instance, asset_id, JobKind.REORGANIZE.value),
+            ).fetchone()
+            return row is not None
         row = conn.execute(
             "SELECT 1 FROM ledger l JOIN jobs j ON j.id = l.job_id"
             " WHERE l.instance = ? AND l.asset_id = ? AND j.kind = ?"
@@ -394,7 +488,11 @@ def run_rules_job(
         if not_new(asset_id):
             return "assets_sorted_before"
         if wants_trash(
-            whole_file, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+            whole_file,
+            siftar_tags(asset_id),
+            asset_type,
+            shares_of(asset_id, asset_type),
+            says=whole_facts.says(asset_id),
         ):
             return "assets_left_for_trash_rule"
         return None
@@ -429,9 +527,11 @@ def run_rules_job(
             aid = r["asset_id"]
             if aid in done or aid in in_dups or stopped(aid) or to_trash(aid, r["type"]):
                 continue
-            tags = siftar_tags(aid)
+            if unsure(aid, r["type"]):
+                continue
+            hit = matching(rules, siftar_tags(aid), r["type"], shares_of(aid, r["type"]), says(aid))
             for i in stacking:
-                if rules.rules[i].when.matches(tags, r["type"], shares_of(aid, r["type"])):
+                if i in hit:
                     t = _taken(r["taken_at"]) if r["taken_at"] else None
                     if t is None:
                         rep.add("stack_no_date")
@@ -454,7 +554,11 @@ def run_rules_job(
 
     def plan(asset_id: str, asset_type: str):  # noqa: ANN202
         titles, fields, conflicts = desired(
-            rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+            rules,
+            siftar_tags(asset_id),
+            asset_type,
+            shares_of(asset_id, asset_type),
+            says(asset_id),
         )
         if stopped(asset_id):
             titles, fields, conflicts = set(), {}, 0
@@ -464,16 +568,21 @@ def run_rules_job(
         have_albums = current_targets(
             conn, instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
         )
-        return titles, fields, conflicts, have_albums, _holds(conn, instance, asset_id)
+        holds = _holds(conn, instance, asset_id)
+        if only_adds(asset_id):
+            fields |= {f: value for f, (_, value) in holds.items()}  # as they are
+        return titles, fields, conflicts, have_albums, holds
 
     def changes(asset_id: str, asset_type: str) -> int:
-        if alone(asset_id):
+        if alone(asset_id) or unsure(asset_id, asset_type):
             return 0
         if to_trash(asset_id, asset_type):
             return 1
         titles, fields, _, have, holds = plan(asset_id, asset_type)
         cached = album_steps.planned(conn, instance, rules)
         want = {album_steps.find(cached, t) or "new:" + t for t in titles}
+        if only_adds(asset_id):
+            want |= have
         n = len(want ^ have) + steps.moves(asset_id)
         n += sum(1 for f, v in fields.items() if f not in holds or holds[f][1] != v)
         n += sum(1 for f in holds if f not in fields)
@@ -495,6 +604,28 @@ def run_rules_job(
         )
         return [(r["asset_id"], r["type"]) for r in rows]
 
+    def count_matches() -> dict[int, int]:
+        """How many items each rule that asks more than a day matches now. One
+        that Immich doesn't tell about isn't lost, so it counts."""
+        out: dict[int, int] = {}
+        if not any(rules.rules[i].when.moving for i in facts.asks):
+            return out
+        for a, t in all_assets():
+            if alone(a) or stopped(a):
+                continue
+            say = says(a)
+            for i in tagged(rules, siftar_tags(a), t, shares_of(a, t)):
+                if i in facts.asks and say(i) is not False:
+                    out[i] = out.get(i, 0) + 1
+        return out
+
+    def drop_asked() -> bool:
+        """The operator was shown which rules, and said to go on."""
+        row = conn.execute("SELECT params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        shown = str(json.loads(row["params"] or "{}").get("losing_shown", ""))
+        return {str(i + 1) for i in losing} <= set(shown.split())
+
+    telling = telling_titles(rules)  # album titles that may give a person or place away
     inventoried = {a for a, _ in all_assets()}
     kind_of = dict(all_assets())
     dup_mode = rules.dup_mode()
@@ -541,6 +672,32 @@ def run_rules_job(
             return job_id, runner.pause(PauseReason.RULES_CHANGED)
     if live and trashing and not cfg.rules.allow_trash:
         return job_id, runner.pause(PauseReason.TRASH_OFF)
+    if scope is None:
+        ended = runner.prepare(facts.read_library)
+    else:
+        # The trash rules left out here may ask for days and cameras of their own.
+        whole_facts = Facts(conn, instance, client, whole_file, check=runner.between)
+        some = [
+            a for a, t in all_assets() if tagged(whole_file, siftar_tags(a), t, shares_of(a, t))
+        ]
+
+        def read_batch() -> None:
+            facts.read_items(some)
+            if whole_facts.asks != facts.asks:
+                whole_facts.read_items(some)
+            else:
+                whole_facts.copy(facts)
+
+        ended = runner.prepare(read_batch)
+    if ended is not None:
+        note_rules(conn, job_id, "rules_at", facts.unanswered or whole_facts.unanswered)
+        return job_id, ended
+    note_rules(conn, job_id, "rules_at", ())
+    matched = count_matches() if scope is None else {}
+    losing = dropped(conn, instance, rules, matched)
+    if scope is None:
+        for i in facts.asks:
+            rep.add(f"{SAYS_KEY}r{i}", 0)  # none at all is worth showing too
     row = job_row(conn, job_id)
     fresh = row["batch"] == 0 or was_continued(row)
     if live and fresh:
@@ -561,6 +718,10 @@ def run_rules_job(
                 and changed > cfg.rails.large_change_ratio * max(1, len(everyone))
             ):
                 raise RailTripped(PauseReason.CONFIRM_LARGE)
+            if scope is None and losing and not (confirm_large and drop_asked()):
+                note_rules(conn, job_id, "rules_at", losing)
+                note_rules(conn, job_id, "losing_shown", losing)
+                raise RailTripped(PauseReason.RULE_DROP)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
     if scope is not None:
@@ -568,9 +729,12 @@ def run_rules_job(
         try:
             scope.observe(
                 {
-                    a: matching(rules, siftar_tags(a), t, shares_of(a, t))
+                    a: matching(rules, siftar_tags(a), t, shares_of(a, t), says(a))
                     for a, t in all_assets()
-                    if not alone(a) and not stopped(a) and passed_over(a, t) is None
+                    if not alone(a)
+                    and not stopped(a)
+                    and passed_over(a, t) is None
+                    and not unsure(a, t)
                 }
             )
         except RailTripped as trip:
@@ -580,6 +744,12 @@ def run_rules_job(
             runner.guard(steps.adopt_and_rename)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
+    if live and telling:
+        known = _albums_cached(conn, instance).items()
+        with tx(conn):
+            note_albums(conn, instance, [a for t, a in known if t.casefold() in telling])
+    if not live:
+        note_rules(conn, job_id, "rules_losing", losing)
 
     kinds: dict[str, str] = {}
     size = cfg.siftar.batch_size
@@ -603,7 +773,7 @@ def run_rules_job(
     def album_id(title: str, batch: int) -> str:
         found = album_steps.find(_albums_cached(conn, instance), title)
         if found is not None:
-            return found
+            return found  # noted above, if its name may tell something
         aid = client.create_album(rules.album_prefix + title)
         now = utcnow()
         with tx(conn):
@@ -617,6 +787,8 @@ def run_rules_job(
                 (instance, aid, job_id, now),
             )
             record(conn, job_id, batch, Change(instance, None, Action.ALBUM_CREATE, aid))
+            if title.casefold() in telling:
+                note_albums(conn, instance, [aid])
         rep.add("albums_created")
         return aid
 
@@ -701,6 +873,11 @@ def run_rules_job(
         if why is not None:
             rep.add(why)
             return
+        if scope is not None and later(asset_id, kind):
+            scope.again(asset_id)
+        if unsure(asset_id, kind):
+            rep.add("assets_not_told")
+            return
         if sharing and kind == "video" and siftar_tags(asset_id) and not shares_of(asset_id, kind):
             # Tagged before shares were kept: share rules skip it until a tag run.
             rep.add("videos_share_unknown")
@@ -711,8 +888,12 @@ def run_rules_job(
             return
         if not live and not stopped(asset_id):
             rep.add(HITS_KEY + "all")
-            for i in matching(by_itself, siftar_tags(asset_id), kind, shares_of(asset_id, kind)):
+            tags, share = siftar_tags(asset_id), shares_of(asset_id, kind)
+            for i in matching(by_itself, tags, kind, share, says(asset_id)):
                 rep.add(f"{HITS_KEY}r{i}")
+            for i in matching(rules, tags, kind, share, says(asset_id)):
+                if rules.rules[i].when.more:
+                    rep.add(f"{SAYS_KEY}r{i}")
         st = _State(client, asset_id)
         moved_from: set[str] = set()
         if steps.moves(asset_id):
@@ -760,10 +941,13 @@ def run_rules_job(
 
         if titles:
             client.may_change(asset_id)  # before an album is made for it
+        adding = only_adds(asset_id)
         budget.acquire()  # may wait a while, so look once more
         if safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id):
-            titles, fields = set(), {}
+            titles, fields, adding = set(), {}, False
         want = {album_id(t, batch) for t in titles}
+        if adding:
+            want |= have
         for aid in sorted(want - have):
             if aid in st.albums():
                 rep.add("album_already_in")  # the user put it there; not claimed
@@ -847,7 +1031,10 @@ def run_rules_job(
             ).fetchone()[0]
         )
 
-    return job_id, runner.run(fetch, work, remaining=remaining)
+    result = runner.run(fetch, work, remaining=remaining)
+    if live and scope is None and result.state is JobState.DONE:
+        note_matches(conn, instance, rules, matched)
+    return job_id, result
 
 
 def _note_tags(
