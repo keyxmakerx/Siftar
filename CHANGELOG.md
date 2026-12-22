@@ -17,7 +17,11 @@ notes on the GitHub releases page.
   18 when they were taken, by the birthdays you set in Immich. It is always on,
   and Siftar's tags come off those items. It only knows people who have a
   birthday in Immich, and keeps only a yes or no for each item. It needs no new
-  permission.
+  permission. **If your library has birthdays of children**, two things change:
+  - The first tag and rules runs after this update take Siftar's tags and album
+    changes off those items.
+  - Transfers no longer copy or move those items. Before, they did, even when a
+    model had flagged an item. In move mode they stay on the source server.
 - **Server load**, in Settings: let the models work full speed (as before),
   about half or about a quarter of the time. Siftar rests between photos and
   videos to keep to it, on the processor and the graphics card alike. It

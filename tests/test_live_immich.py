@@ -466,6 +466,11 @@ def test_the_leave_alone_list_and_birthdays(live):
         for i, minor in ((child, True), (adult, False), (plain, False)):
             assert c.who_and_what(i).under_18 is minor
         assert people["Adult"] in c.who_and_what(adult).people
+        # Someone hidden in Immich's list of people still counts.
+        main.call("PUT", f"/people/{people['Child']}", json={"isHidden": True})
+        told = {x.id for page in c.iter_people() for x in page if x.under_18}
+        assert (told, c.who_and_what(child).under_18) == ({child}, True)
+        main.call("PUT", f"/people/{people['Child']}", json={"isHidden": False})
         found = [x.id for p, _ in c.iter_assets(person_id=people["Adult"]) for x in p]
         assert found == [adult]
         nobody = [

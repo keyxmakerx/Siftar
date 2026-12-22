@@ -100,7 +100,7 @@
         ? checkLine("warn", "The birthday check can't run on this server", "Immich didn't tell Siftar about birthdays. Check that the API key may read photos (asset.read). The rest of the child-safety filter works as always.")
         : h("p.note", "Not checked yet. Siftar looks when the next job starts.");
     return h("section.card.stack", h("h2", "Photos of anyone under 18"),
-      h("p.say", "Siftar gives nothing to a photo or video of someone who was under 18 when it was taken, and takes off what it had put there. This is part of the child-safety filter. It is always on."),
+      h("p.say", "Siftar gives nothing to a photo or video of someone who was under 18 when it was taken, and takes off what it had put there. It doesn't copy or move them to another server either. This is part of the child-safety filter. It is always on."),
       state,
       h("p.note", "It only knows people who have a birthday in Immich. To add one, open the person in Immich and choose Set date of birth. Siftar keeps only a yes or no for each item, never a birthday, name or age."));
   }
