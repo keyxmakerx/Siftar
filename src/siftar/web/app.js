@@ -4729,7 +4729,7 @@
       h("p", cur[2]),
       slot,
       h("p.note", "A change takes effect right away, also for a job that is running. The tags come out the same. It doesn't change how much memory a model needs, and it doesn't slow down copying between servers or writing tags."),
-      h("h3.part", "Models at once"),
+      h("h3.second", "Models at once"),
       h("p", "How many models may look at your photos at the same time."),
       h("div.chips.atonce", { role: "group", "aria-label": "Models at once" }, ...several),
       st.models_lowered_at ? h("p.note.warn", `Siftar went back to one at a time ${when(st.models_lowered_at)}: its worker stopped twice while several models were running, most likely because it ran out of memory.`) : null,
