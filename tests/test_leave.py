@@ -46,6 +46,7 @@ from siftar.testing.mock_immich import CANARY, USER_ALBUM_ID, USER_TAG
 from siftar.undo import run_undo
 from siftar.worker import tend_leave
 
+KEY = "k" * 24
 ALBUM = "a1b00000-0000-4000-8000-00000000cccc"
 CHILD = "2015-06-01"
 ADULT = "1980-06-01"
@@ -727,8 +728,18 @@ def test_the_worker_reads_a_new_entry_by_itself(env, logbuf):  # noqa: F811
     assert env.immich.calls == calls and v["unread"] and not v["reading"]
 
 
+def test_the_page_links_entries_to_the_servers_address(cfg, conn):
+    """The page finds the address by the same field the status answer has."""
+    from siftar.api.app import WEB_DIR
+
+    http = TestClient(create_app(cfg, admin_key=KEY), headers={"authorization": f"Bearer {KEY}"})
+    (inst,) = http.get("/api/status").json()["instances"]
+    assert inst["id"] == "main" and inst["url"]
+    assert "(i) => i.id === v.instance)?.url" in (WEB_DIR / "leave.js").read_text()
+
+
 def test_the_page_routes(cfg, conn):
-    key = "k" * 24
+    key = KEY
     http = TestClient(create_app(cfg, admin_key=key), headers={"authorization": f"Bearer {key}"})
     assert http.get("/api/leave-alone?instance=nope").status_code == 404
     got = http.post("/api/leave-alone", json={"instance": "main", "kind": "album", "target": ALBUM})

@@ -41,7 +41,7 @@
   }
 
   function entryRow(v, e, slot) {
-    const url = (S.status?.instances || []).find((i) => i.name === v.instance)?.url;
+    const url = (S.status?.instances || []).find((i) => i.id === v.instance)?.url;
     const what = e.kind === "tag" ? h("b", e.target)
       : url ? h("a", { href: `${url.replace(/\/+$/, "")}/${PATH[e.kind]}/${e.target}`, target: "_blank", rel: "noreferrer" }, "Open in Immich")
         : h("span.note", e.target);
@@ -79,9 +79,9 @@
       act(add, slot, async () => paint(await api("leave-alone", { instance: v.instance, kind, target: target.value }),
         checkLine("ok", "Added.", "It counts from now on, also for jobs that are waiting.")));
     } },
-    h("div.g2", h("label.f", { for: "leave-kind" }, "Leave alone", pick), h("label.f", { for: "leave-target" }, label, target)),
+    h("div.g2", h("label.f", { for: "leave-kind" }, "Add to the list", pick), h("label.f", { for: "leave-target" }, label, target)),
     help, h("div.head", add));
-    return h("section.card", h("h2", "Leave alone"),
+    return h("section.card.stack", h("h2", "Leave alone"),
       h("p.say", `Siftar never changes the photos and videos in these albums, of these people or with these tags on ${v.instance}. It doesn't tag, move, copy, stack or describe them, and it doesn't show them on the Accuracy page.`),
       h("p.note", "What Siftar did to them before stays, and you can still undo it in History."),
       bad ? checkLine("warn", "Siftar can't read all of this list", "Jobs that would change photos on this server wait until it can. Put it right in Immich, or take the entry off, then read the list again.") : null,
@@ -99,7 +99,7 @@
       : b.state === "unavailable"
         ? checkLine("warn", "The birthday check can't run on this server", "Immich didn't tell Siftar about birthdays. Check that the API key may read photos (asset.read). The rest of the child-safety filter works as always.")
         : h("p.note", "Not checked yet. Siftar looks when the next job starts.");
-    return card("Photos of anyone under 18",
+    return h("section.card.stack", h("h2", "Photos of anyone under 18"),
       h("p.say", "Siftar gives nothing to a photo or video of someone who was under 18 when it was taken, and takes off what it had put there. This is part of the child-safety filter. It is always on."),
       state,
       h("p.note", "It only knows people who have a birthday in Immich. To add one, open the person in Immich and choose Set date of birth. Siftar keeps only a yes or no for each item, never a birthday, name or age."));
