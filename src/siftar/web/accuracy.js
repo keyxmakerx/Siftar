@@ -1,8 +1,9 @@
 /* The Accuracy page: how often each model is right, from the operator's own
- * answers, and the marking screen that asks for them.
+ * answers, and the marking screen that asks for them. Your own tags uses the
+ * same screen to ask yes or no about the pictures a tag is least sure of.
  *
  * The marking screen is the only place where Siftar shows a picture. It comes
- * from api/check/items/<id>/picture, is never stored by the page, and is gone
+ * from api/check (or api/teach) /items/<id>/picture, is never stored by the page, and is gone
  * from Siftar's memory soon after the answer. app.js calls the function below
  * with its helpers; nothing here runs by itself. */
 "use strict";
@@ -260,7 +261,28 @@
       location.replace("#/accuracy");
       return [];
     }
-    const rid = v.open.id;
+    return marking(v.open.id, {
+      at: "check", home: "#/accuracy",
+      title: (q) => (q.kind === "tag" ? `Checking ${q.tag}` : "Quick check"),
+    });
+  }
+
+  // Yes or no about one of your own tags. The address holds the round's number.
+  async function teach(id) {
+    const rid = Number(id);
+    const first = Number.isInteger(rid) && rid > 0 ? await api(`teach/rounds/${rid}/next`) : null;
+    if (!first || !["ask", "needs_pictures"].includes(first.state)) {
+      location.replace("#/learned");
+      return [];
+    }
+    return marking(rid, {
+      at: "teach", home: "#/learned", title: (q) => `Teaching ${leaf(q.tag)}`,
+      note: "These are the pictures it is least sure about. Nothing changes until you choose to learn from your answers.",
+    });
+  }
+
+  // The screen itself. o: which api it asks, where it goes back to, its title.
+  async function marking(rid, o) {
     const root = h("div.mark");
     const slot = h("div.slot");
     let busy = false;
@@ -268,7 +290,7 @@
     let from = null; // when the first answer of this visit was given, for the time left
     let given = 0;
 
-    const leave = () => { location.hash = "#/accuracy"; };
+    const leave = () => { location.hash = o.home; };
 
     // The picture leaves the way you answered: yes to the right, no to the
     // left, so a slip is easy to notice.
@@ -293,7 +315,7 @@
       } catch (e) {
         for (const x of shot ? shot.getAnimations() : []) x.cancel();
         for (const b of root.querySelectorAll("button")) b.disabled = false;
-        slot.replaceChildren(errorLine(e, () => step(() => api(`check/rounds/${rid}/next`))));
+        slot.replaceChildren(errorLine(e, () => step(() => api(`${o.at}/rounds/${rid}/next`))));
       } finally {
         S.acting -= 1;
         busy = false;
@@ -304,14 +326,14 @@
       if (!cur) return;
       const id = cur.item;
       step(async () => {
-        const next = await api(`check/items/${id}/answer`, { answer });
+        const next = await api(`${o.at}/items/${id}/answer`, { answer });
         given += 1;
         from = from || Date.now();
         return next;
       }, answer);
     }
 
-    const back = () => step(() => api(`check/rounds/${rid}/back`, {}));
+    const back = () => step(() => api(`${o.at}/rounds/${rid}/back`, {}));
 
     function left(q) {
       const todo = q.total - q.answered;
@@ -321,7 +343,7 @@
 
     function picture(q) {
       const hide = localStorage.getItem(BLUR) === "1";
-      const img = h("img", { alt: "The picture to check", draggable: "false", src: `api/check/items/${q.item}/picture`, class: hide ? "blur" : undefined });
+      const img = h("img", { alt: "The picture to check", draggable: "false", src: `api/${o.at}/items/${q.item}/picture`, class: hide ? "blur" : undefined });
       const box = h("div.shot", img);
       if (hide) {
         const show = h("button.show", { type: "button" }, h("span.pill", "Tap to show"));
@@ -331,7 +353,7 @@
       img.addEventListener("load", () => move(img, [{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], 170));
       img.addEventListener("error", () => {
         if (cur !== q) return;
-        box.replaceChildren(h("p.say", "This picture isn't there any more."), btn("Go on", { kind: "o", onclick: () => step(() => api(`check/rounds/${rid}/next`)) }));
+        box.replaceChildren(h("p.say", "This picture isn't there any more."), btn("Go on", { kind: "o", onclick: () => step(() => api(`${o.at}/rounds/${rid}/next`)) }));
       });
       return box;
     }
@@ -346,11 +368,11 @@
         leave();
         return;
       }
-      const top = head(q.kind === "tag" ? `Checking ${q.tag}` : "Quick check", btn("Stop for now", { kind: "g", onclick: leave }));
+      const top = head(o.title(q), btn("Stop for now", { kind: "g", onclick: leave }));
       const prog = [h("p.note.line", "Answered ", h("b.n", `${num(q.answered)} of ${num(q.total)}`), h("span", left(q))), bar(q.answered, q.total, "Answered")];
       if (q.state === "needs_pictures") {
         const again = btn("Get the pictures again");
-        again.addEventListener("click", () => step(async () => { await api(`check/rounds/${rid}/pictures`, {}); return { state: "waiting" }; }));
+        again.addEventListener("click", () => step(async () => { await api(`${o.at}/rounds/${rid}/pictures`, {}); return { state: "waiting" }; }));
         root.replaceChildren(top, ...prog, h("section.card.stack",
           h("p.say", "The pictures aren't in memory any more. Siftar keeps them for a day at most, and drops them when it restarts. Your answers are safe."),
           h("div", again)), slot);
@@ -361,6 +383,7 @@
           h("div.ask",
             h("h2", "Does the tag ", h("em", leaf(q.ask)), " fit this picture?"),
             q.ask.includes("/") ? h("p.note", `Full tag: ${q.ask}`) : null,
+            o.note ? h("p.note.why", o.note) : null,
             answerBtn("Yes, it fits", "Y", "yes"),
             answerBtn("No, it's wrong", "N", "no", "g"),
             answerBtn("Not sure", "S", "unsure", "g"),
@@ -386,10 +409,11 @@
       give(answer);
     }
 
-    paint(await api(`check/rounds/${rid}/next`));
+    paint(await api(`${o.at}/rounds/${rid}/next`));
     document.addEventListener("keydown", keys);
     return [root];
   }
 
+  SCREENS.teach = teach;
   SCREENS.accuracy = (arg) => (arg === "mark" ? mark() : results());
 });

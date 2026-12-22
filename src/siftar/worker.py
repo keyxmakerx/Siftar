@@ -657,12 +657,14 @@ def tend_leave(
 
 
 def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
-    """Accuracy check: delete pictures nobody needs any more, close rounds
-    whose job ended badly."""
+    """Accuracy check, and yes or no about own tags: delete pictures nobody
+    needs any more, close rounds whose job ended badly."""
     from .check.store import tidy
+    from .learned.answers import tidy as tidy_answers
 
     try:
         tidy(conn, cfg, between_jobs=True)
+        tidy_answers(conn, cfg, between_jobs=True)
     except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 

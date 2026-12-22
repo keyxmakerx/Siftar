@@ -63,6 +63,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         # a batch of tag new uploads, or of rules on new uploads (see autotag.py
         # and autorules.py)
         "auto": r["kind"] in AUTO_KINDS and bool(params.get("auto")),
+        # a learn job that only gets pictures ready to answer yes or no about
+        "asks": r["kind"] == JobKind.LEARN.value and params.get("step") == "ask",
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],

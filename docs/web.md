@@ -8,8 +8,9 @@ own pages, in Siftar's teal, with light and dark themes.
 
 Counts, states and job numbers only. It never shows file names, captions or
 which item got which tag. There are two exceptions: the Rules page shows the
-rules you wrote yourself, and the marking screen of the accuracy check shows
-one picture at a time, so you can say whether a tag fits it. No other screen
+rules you wrote yourself, and the marking screen (Accuracy, and
+yes or no in Your own tags) shows one picture at a time, so you can say whether
+a tag fits it. No other screen
 shows a picture.
 
 | Screen | What you can do |
@@ -18,6 +19,7 @@ shows a picture.
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads or of sorting them (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
+| Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; compare versions and switch |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |

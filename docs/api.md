@@ -80,7 +80,8 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/mapping` | Changes to the tag mapping saved on top of the file (merged tags, cutoffs, agreement), its version, trash rules waiting for an OK, and recent saves |
 | `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
 | `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
-| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. The only route that returns one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. Only this route and the one under `/api/teach` return one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, under the same rules |
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -127,6 +128,9 @@ the API itself, and always start as dry runs.
 | `POST /api/check/cutoffs` `{"instance": "main", "cutoffs": [{"model": "...", "label": "...", "at": 0.7}]}` | Save cutoffs the page suggests right now, then queue a tag dry run. 409 `suggestion_changed` for any other |
 | `POST /api/check/cutoffs/back` `{"instance": "main"}` | Put back the cutoffs from before, then queue a dry run. 409 `changed_since` if the mapping was changed since |
 | `POST /api/check/forget` | Delete all answers and checks |
+| `POST /api/learned/{id}/ask` | Get the pictures one of your own tags is least sure about. 409 `teach_open`, `learned_busy`, `no_such_version`, `clip_changed`, `pictures_no_folder` or `pictures_not_ram` |
+| `POST /api/teach/items/{id}/answer`, `POST /api/teach/rounds/{id}/back`, `.../pictures`, `.../end` | As for `/api/check` |
+| `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |

@@ -9,6 +9,14 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Answer yes or no** in Your own tags: Siftar shows you 30 pictures one of
+  your own tags is least sure about, and your answers become examples the next
+  time it learns. They change nothing before that, and they don't count towards
+  the figures on the Accuracy page. The pictures follow the same rules as there:
+  in memory only, and never one the child-safety filter stopped or one on your
+  Leave alone list.
+- A tag of your own that is switched on now shows a newer version next to the
+  one in use, with a button to switch. Before, you had to switch it off first.
 - **Sort new uploads with your rules**, on the Rules page and Overview: once
   Tag new uploads has tagged a batch, your rules put those items in the right
   albums and set archive, favourite and rating. Off by default. It needs a dry

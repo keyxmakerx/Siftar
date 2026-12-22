@@ -216,6 +216,8 @@
     assets_sorted: "Items sorted by style",
     examples_used: "Examples learned from",
     others_used: "Other items compared",
+    answers_used: "Of your yes and no answers, learned from",
+    near_copies_passed_over: "Near copies of a picture, not asked about twice",
     seeded_by_words: "Versions started from your words",
     examples_not_checked_yet: "Examples the library check hasn't seen yet",
     embeddings_fetched: "Items read by Immich's picture model",
@@ -517,6 +519,7 @@
     learned_name_taken: "You already have one of your own tags with that name on this server.",
     learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
     learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
+    teach_open: "You're still answering for one of your own tags. Finish that or end it first.",
     learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
@@ -1014,7 +1017,7 @@
     document.documentElement.classList.toggle("halted", Boolean(st.paused));
 
     for (const a of sideEl.querySelectorAll("a[data-p]")) {
-      const on = a.dataset.p === page() || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
+      const on = a.dataset.p === page() || (page() === "teach" && a.dataset.p === "learned") || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
       a.classList.toggle("cur", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
@@ -1726,7 +1729,7 @@
   function tabName() {
     const [id] = routeArgs();
     if (page() === "plan" && /^\d+$/.test(id || "")) return `Job #${id} · Siftar`;
-    const nav = NAV.find((x) => x[0] === (page() === "dry-runs" ? "jobs" : page()));
+    const nav = NAV.find((x) => x[0] === ({ "dry-runs": "jobs", teach: "learned" }[page()] || page()));
     return nav ? `${nav[1]} · Siftar` : "Siftar";
   }
   function paintTitle() {
@@ -1744,7 +1747,7 @@
       // Don't pull the page out from under someone using it.
       if (document.querySelector("dialog[open]")) return;
       // The marking screen moves on by itself, picture by picture.
-      if (p === "accuracy" && routeArgs()[0] === "mark") return;
+      if (p === "teach" || (p === "accuracy" && routeArgs()[0] === "mark")) return;
       // Settings is mostly forms and changes only when you change it. The
       // tag map refreshes itself.
       if (p === "settings" || p === "tag-map") return;
@@ -1817,6 +1820,7 @@
   function jobTitle(j) {
     if (j.auto) return `${autoName(j.kind)} #${j.id}`;
     if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
+    if (j.asks) return `Get pictures for your own tag #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1835,6 +1839,7 @@
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
+  const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Answer yes or no in Your own tags." : LOOK_ONLY[j.kind]);
   const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
 
   // Nothing for a finished dry run to write.
@@ -1949,7 +1954,7 @@
   // What happens next, in one line, for a finished job.
   function nextLine(j) {
     if (j.state !== "done") return null;
-    if (looksOnly(j)) return h("p.note", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write.");
+    if (looksOnly(j)) return h("p.note", lookOnly(j) || "This job only looks. There is nothing to write.");
     if (j.mode !== "dry_run") return null;
     if (j.kind === "ai_change") return h("p.note", "You answer it in ", h("a", { href: "#/settings/ai" }, "Settings > AI access"), ".");
     if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
@@ -2009,7 +2014,8 @@
       case "route": return `${items(c.assets_sorted || 0)} sorted by style`;
       case "judge": return `${one(c.pictures_judged || 0, "picture")} looked at`;
       case "check": return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
-      case "learn": return `learned from ${one(c.examples_used || 0, "example")}`;
+      case "learn": if (j.asks) return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
+        return `learned from ${one(c.examples_used || 0, "example")}`;
       case "tag_map": return `${items(c.assets_ok || 0)} counted`;
       case "undo": return undoParts(c);
       default: return changesOf(j) || "nothing to change";
@@ -2898,7 +2904,7 @@
     const out = [headBar(title, ...actions)];
     const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
     if (changes) { /* the result card below says it */ }
-    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
+    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", lookOnly(j) || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
       out.push(h("p.say", c.originals_restored && !c.copies_trashed
@@ -4044,6 +4050,95 @@
     ];
   }
 
+  // Why the last round of yes or no ended without its pictures.
+  const ASK_ENDED = {
+    stopped: "The last time, getting the pictures was stopped.",
+    failed: "The last time, Siftar couldn't get the pictures. Its job says more: look in Jobs.",
+    models_changed: "The last round was ended because a model was switched. Your answers still count.",
+    no_safety_model: "This needs an active model with the child-safety labels, so that nothing unsafe is ever shown here. Switch one on in Models and score your pictures with it, then try again.",
+    nothing_to_ask: "There is nothing left to ask about: every picture that may be shown was answered, or isn't scored yet.",
+    pictures_no_folder: "Siftar found no memory folder for the pictures. The Accuracy page says what to add.",
+    pictures_not_ram: "The folder for the pictures is on a disk, not in memory. The Accuracy page says what to add.",
+  };
+  const WAITS = "The next real tag run then needs a new dry run. Tag new uploads and Sort new uploads stop until you approve it.";
+
+  // Yes or no about the pictures a tag is least sure of, and learning from it.
+  function teachPart(t, data, running, learnNow, slot) {
+    const a = t.teach;
+    const o = a.open;
+    const fresh = a.new_yes + a.new_no;
+    const out = [h("h3.second", "Answer yes or no")];
+    if (o) {
+      const say = o.state === "ready"
+        ? (o.list_unread ? "No picture is shown until Siftar has read your Leave alone list. That takes a moment after you change it." : `${num(o.answered)} of ${num(o.total)} answered.`)
+        : o.job_state === "paused" ? "This is waiting: its job is paused. Look in Jobs to see why."
+          : o.job_state === "pending" ? "Waiting for Siftar's worker to start." : "Getting the pictures ready.";
+      const stop = btn(o.state === "ready" ? "End this round" : "Stop", { kind: "g" });
+      stop.addEventListener("click", () => act(stop, slot, async () => {
+        await api(o.state === "ready" ? `teach/rounds/${o.id}/end` : `jobs/${o.job}/stop`, {});
+        render(true);
+      }));
+      out.push(h("p.say", say), h("div.gate",
+        o.state === "ready" ? (o.list_unread ? null : h("a.btn", { href: `#/teach/${o.id}` }, o.answered ? "Carry on" : "Start answering"))
+          : h("a.btn.o", { href: `#/plan/${o.job}` }, `Job #${o.job}`), stop));
+    } else {
+      const ask = btn(`Get ${num(data.ask)} pictures to answer`, { kind: "o", icon: "target", disabled: running || Boolean(data.pictures) });
+      ask.addEventListener("click", () => act(ask, slot, async () => { await api(`learned/${t.id}/ask`, {}); render(true); }));
+      out.push(h("p.say", "Siftar shows you the pictures it is least sure about. Your answers become examples for the next version."));
+      if (data.pictures) out.push(checkLine("warn", "One thing to add first", ASK_ENDED[data.pictures]));
+      else if (ASK_ENDED[a.last_code]) out.push(h("p.note", ASK_ENDED[a.last_code]));
+      out.push(h("div.gate", ask));
+    }
+    if (fresh) {
+      const learn = btn("Learn from them", { icon: "spark", kind: o ? "o" : undefined, disabled: running || Boolean(o && o.state !== "ready") });
+      learn.addEventListener("click", () => learnNow(learn));
+      out.push(h("div.wait.airq", h("div.t", h("b", `${num(fresh)} new ${fresh === 1 ? "answer" : "answers"}: ${num(a.new_yes)} yes, ${num(a.new_no)} no`),
+        h("span", `Learning makes a new version. Nothing changes until you switch it on. ${WAITS}`)), learn));
+    }
+    if (a.answers && !(o && o.state !== "ready")) {
+      const forget = btn("Forget these answers…", { kind: "g", icon: "trash", disabled: running });
+      forget.addEventListener("click", () => act(forget, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Forget your answers about ${t.name}?`, danger: true, ok: "Forget them",
+          body: `Siftar deletes ${num(a.answers)} ${a.answers === 1 ? "answer" : "answers"}. Versions that learned from them stay as they are. This can't be undone.`,
+        });
+        if (yes) { await api(`learned/${t.id}/forget`, {}); render(true); }
+      }));
+      out.push(h("div.gate", forget));
+    }
+    return out;
+  }
+
+  // How a version does at its own strictness, on items it didn't learn from.
+  function versionFigures(t, v) {
+    const s = v.curve.steps.find((x) => Math.abs(x.at - v.threshold) < 1e-9) || v.curve.steps[0];
+    const others = Math.max(0, t.library_items - v.examples);
+    const wrong = (s.wrong / Math.max(v.others, 1)) * Math.max(others, v.others);
+    return { found: s.found, of: s.found + s.missed, right: s.found ? s.found / (s.found + wrong) : 0 };
+  }
+
+  // A newer version than the one that is on: how they compare, and the switch.
+  function newerVersion(t, now, next, slot) {
+    const row = (v, label) => {
+      const f = versionFigures(t, v);
+      return h("tr", h("td", h("b", `Version ${v.version}`), h("div.note", label)),
+        h("td.n", `${num(f.found)} of ${num(f.of)}`), h("td.n", `${Math.round(100 * f.right)}%`));
+    };
+    const go = btn(`Switch to version ${next.version}…`, { icon: "play", disabled: !next.current_clip });
+    go.addEventListener("click", () => act(go, slot, async () => {
+      const yes = await confirmDialog({
+        title: `Switch ${t.name} to version ${next.version}?`, ok: `Switch to version ${next.version}`,
+        body: [WAITS, "You can switch back in History and undo."],
+      });
+      if (yes) { await api(`learned/${t.id}/switch`, { version: next.version }); render(true); }
+    }));
+    return [h("h3.second", `There is a newer version: ${next.version}`),
+      h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Version"), h("th", "Examples found"), h("th", "Right when it says yes"))),
+        h("tbody", row(now, "In use"), row(next, "New")))),
+      h("div.wait.airq", h("div.t", h("span", WAITS)), go)];
+  }
+
   function learnedCard(t, data) {
     const slot = h("div.slot");
     const on = t.active_version !== null;
@@ -4087,7 +4182,8 @@
 
     const acts = [];
     const learn = btn(latest ? "Learn again" : "Learn", { icon: "spark", disabled: running || !ml || t.check.state !== "passed" });
-    learn.addEventListener("click", () => act(learn, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); }));
+    const learnNow = (b) => act(b, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); });
+    learn.addEventListener("click", () => learnNow(learn));
     acts.push(learn);
     const wordsBtn = btn(t.phrase ? "Change words…" : "Add words…", { kind: "g", disabled: running });
     wordsBtn.addEventListener("click", () => act(wordsBtn, slot, async () => { if (await learnedWordsDialog(t, data)) render(true); }));
@@ -4141,12 +4237,16 @@
     const parts = [h("h2", t.name, state), h("div.act", ...acts), ...lines];
     const wide = h("div.wide");
     if (shown && !running) {
-      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
+      if (on && latest.version > shown.version) add(wide, newerVersion(t, shown, latest, slot));
+      const said = shown.curve.answers;
+      const yn = said ? ` That includes your ${num(said.yes)} yes and ${num(said.no)} no answers. They aren't in the counts below, because they were picked for being hard.` : "";
+      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.${yn}`)]);
       if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
       if (shown.words_changed) add(wide, [checkLine("warn", "Your words changed since this version", "Learn again to use the new words. It makes a new version; this one stays as it is.")]);
       add(wide, learnedVersion(t, shown, slot));
       if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
+    if (shown) add(wide, teachPart(t, data, running || !ml || t.check.state !== "passed", learnNow, slot));
     add(wide, [slot]);
     parts.push(wide);
     return h("section.card.job.lt", ...parts);

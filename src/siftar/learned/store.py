@@ -405,14 +405,17 @@ def undo_switch(conn: sqlite3.Connection, job_id: int, *, live: bool, actor: str
 
 
 def remove(conn: sqlite3.Connection, learned_id: int, *, actor: str) -> None:
-    """Delete a learned tag that is off. Its versions and scores go too; tags it
-    wrote stay until a tag run removes them (it is no longer planned) or undo."""
+    """Delete a learned tag that is off. Its versions, scores and answers go too;
+    tags it wrote stay until a tag run removes them (it is no longer planned) or undo."""
+    from . import answers
+
     with tx(conn):
         t = row(conn, learned_id)
         if t["active_version"] is not None:
             raise LearnedRefused(Refused.BUSY)
         if _busy(conn, learned_id):
             raise LearnedRefused(Refused.BUSY)
+        answers.delete(conn, learned_id)
         conn.execute("DELETE FROM learned_versions WHERE learned_id = ?", (learned_id,))
         conn.execute(
             "DELETE FROM scores WHERE instance = ? AND model = ?",
@@ -492,7 +495,8 @@ def listing(conn: sqlite3.Connection, instance: str | None = None) -> list[dict[
         ]
         job = conn.execute(
             "SELECT id, state, pause_reason, counters FROM jobs WHERE kind = ? AND mode = ?"
-            " AND json_extract(params, '$.learned') = ? ORDER BY id DESC LIMIT 1",
+            " AND json_extract(params, '$.learned') = ?"
+            " AND json_extract(params, '$.step') != 'ask' ORDER BY id DESC LIMIT 1",
             (JobKind.LEARN.value, JobMode.DRY_RUN.value, t["id"]),
         ).fetchone()
         scored = conn.execute(
