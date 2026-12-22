@@ -49,6 +49,10 @@ right, overall and per model, with the range the true figure most likely is
 in. **Check one tag** looks closer at a single tag. How it works, and what it
 can't tell you, is in [tagging.md](tagging.md#how-good-are-the-tags).
 
+For a tag you checked, the page suggests a better cutoff where there is one.
+**Use suggested cutoff** saves it and starts a dry run; **Switch back** undoes
+it. See [tagging.md](tagging.md#suggested-cutoffs).
+
 You can stop and carry on later. The question doesn't say which model chose
 the tag or how sure it was. **Undo last answer** takes one answer back, and
 **Blur until tapped** hides each picture until you tap it.

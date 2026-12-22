@@ -425,6 +425,30 @@ It is good at finding wrong tags. It says little about missing ones: scores
 under 0.05 are never kept, and only pictures just under the cutoff are asked
 about.
 
+### Suggested cutoffs
+
+For each model label of a tag you checked, the page suggests the lowest
+cutoff, in steps of 0.05, that is right at least 9 times in 10 and has at
+least 15 of your answers at or above it. Two figures must both reach 9 in 10:
+the answers as they are, and the same answers smoothed so that a higher score
+never counts as less likely to be right. A lucky run of answers alone is not
+enough. It is still an estimate from a sample; check the tag again to be surer.
+
+- It only ever suggests a higher cutoff. Too few pictures under the cutoff are
+  asked about to promise anything about a lower one.
+- Where the mapping asks several models to agree and they are right together,
+  nothing is suggested, however one of them does alone.
+- If no cutoff gets there, ask two models to agree on the tag (Tag map), or
+  stop using that model for it.
+- A second opinion answers yes or no, so it has no cutoff to change. Your own
+  tags have their own strictness slider.
+
+**Use suggested cutoffs** saves them on top of your mapping file, for all your
+servers, and starts a dry run. Nothing changes in Immich until you write that
+dry run for real. **Switch back** puts the old cutoffs back, as long as nothing
+else about the tags was changed since. Cutoffs never affect the child-safety
+filter.
+
 ## Content that is never tagged
 
 Labels that suggest a minor are checked against a fixed list in

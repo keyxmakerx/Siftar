@@ -19,14 +19,16 @@ from collections.abc import Iterable
 from typing import Any
 
 from ..config import Config
-from ..db import tx, utcnow
+from ..db import kv_get, kv_set, tx, utcnow
 from ..jobs import JobKind, JobMode, JobState, create_job
+from ..judge import state as judge_state
+from ..learned import is_learned
 from ..rails import PauseReason
 from ..tagging import layer as tag_layer
 from ..tagging.plan import Resolver, judge_may_add
 from ..tagging.vocab import Mapping, load_mapping
 from . import gate, pictures
-from .sample import rate
+from .sample import MARGIN, TARGET, Advice, advise, rate
 
 KEEP_H = 24  # pictures not looked at by then are deleted
 FEW = 20  # with fewer answers than this a figure is marked as a rough one
@@ -482,11 +484,15 @@ def _quick(conn: sqlite3.Connection, instance: str) -> tuple[dict[str, Any] | No
             if not ok:
                 wrong[it["tag"]] = wrong.get(it["tag"], 0) + 1
         info = json.loads(rnd["info"])
+        judges = set(info.get("judges", ())) | set(judge_state.active(conn))
         return {
             "round": rnd["id"],
             "at": rnd["closed_at"] or rnd["ready_at"],
             "overall": _figure([(it["answer"] == "yes", 1.0) for it in rows]),
-            "models": [{"model": m, **(_figure(a) or {})} for m, a in sorted(models.items())],
+            "models": [
+                {"model": m, "second_opinion": m in judges, **(_figure(a) or {})}
+                for m, a in sorted(models.items())
+            ],
             "tags_planned": info.get("pairs", 0),
         }, wrong
     return None, {}
@@ -516,10 +522,13 @@ def _tag_rounds(
         parts = [tag, *(old for old, into in layer.merges.items() if into == tag)]
         alone = mapping is not None and any(judge_may_add(mapping, tag, p) for p in parts)
         per: dict[int, list[tuple[bool, float]]] = {i: [] for i in cut}
+        scored: dict[int, list[tuple[float, bool, float]]] = {i: [] for i in cut}
         whole: list[tuple[bool, float]] = []
         for it in rows:
             got = {int(k): float(v) for k, v in json.loads(it["by_model"]).items()}
             pair = (it["answer"] == "yes", float(it["weight"]))
+            for i, v in got.items():
+                scored[i].append((v, *pair))
             over = [i for i, v in got.items() if v >= cut[i]]
             for i in over:
                 per[i].append(pair)
@@ -528,12 +537,26 @@ def _tag_rounds(
             backed = alone or any(not info["sources"][i].get("judge") for i in over)
             if backed and len(by) >= need:
                 whole.append(pair)
+        together = _figure(whole)
+        # Where several models must agree, what counts is how right they are
+        # together: a model that is often wrong alone may be fine here.
+        agreed = need > 1 and together is not None and together["share"] >= TARGET
+        advice = {
+            i: Advice("good")
+            if agreed and together is not None and not together["few"]
+            else advise(scored[i], cut[i])
+            # Set much lower since the draw: the pictures there weren't sampled.
+            if cut[i] >= s["at"] - MARGIN
+            else Advice("few")
+            for i, s in enumerate(info["sources"])
+            if not s.get("judge")  # a yes or no, not a score: there is no cutoff to move
+        }
         out.append(
             {
                 "tag": tag,
                 "round": rnd["id"],
                 "at": rnd["closed_at"] or rnd["ready_at"],
-                "overall": _figure(whole),
+                "overall": together,
                 "sources": [
                     {
                         "model": s["model"],
@@ -544,12 +567,84 @@ def _tag_rounds(
                         "cutoff": round(cut[i], 2),
                         "pictures": s["above"],
                         "figure": _figure(per[i]),
+                        "advice": _advice(advice[i], s, cut[i], scored[i]) if i in advice else None,
                     }
                     for i, s in enumerate(info["sources"])
                 ],
             }
         )
     return out
+
+
+def _advice(
+    a: Advice, src: dict[str, Any], cut: float, scored: list[tuple[float, bool, float]]
+) -> dict[str, Any]:
+    if a.state != "raise":
+        return {"state": a.state}
+    # How many pictures the draw counted, brought to the cutoff in use now.
+    drawn = sum(w for s, _, w in scored if s >= src["at"])
+    now = src["above"] * (sum(w for s, _, w in scored if s >= cut) / drawn if drawn else 1.0)
+    return {
+        "state": "raise",
+        "at": a.at,
+        "right": a.right,
+        "of": a.of,
+        "pictures_now": round(now),
+        "pictures_then": round(now * a.pictures),
+        "kept": round(a.kept, 4),
+        # A tag taught by example has a strictness of its own.
+        "own_tag": is_learned(src["model"]),
+    }
+
+
+# -- using a suggested cutoff --------------------------------------------------------
+
+
+USED_KV = "check.cutoffs_save"  # the last save of the saved mapping layer made from here
+
+
+def use_cutoffs(
+    conn: sqlite3.Connection, cfg: Config, instance: str, wanted: list[tuple[str, str, float]]
+) -> int:
+    """Save suggested cutoffs in the layer over the mapping. Only ones that are
+    suggested right now are taken, so what is saved is what the page showed.
+    Returns the save's id."""
+    base = tag_layer.version(tag_layer.load(conn))
+    offered = {
+        (s["model"], s["label"], s["advice"]["at"])
+        for t in view(conn, cfg, instance)["checked"]
+        for s in t["sources"]
+        if s["advice"] and s["advice"]["state"] == "raise" and not s["advice"]["own_tag"]
+    }
+    if not wanted or not set(wanted) <= offered:
+        raise CheckRefused("suggestion_changed")
+    changes = [
+        {"op": "cutoff", "model": m, "label": lb, "at": at} for m, lb, at in sorted(set(wanted))
+    ]
+    sid = tag_layer.save(conn, cfg, {"base": base, "changes": changes})
+    with tx(conn):
+        kv_set(conn, USED_KV, str(sid))
+    return sid
+
+
+def used_save(conn: sqlite3.Connection) -> int | None:
+    """The cutoffs last used, while they can still be put back."""
+    sid = kv_get(conn, USED_KV)
+    if sid is None:
+        return None
+    return next(
+        (s["id"] for s in tag_layer.saves(conn) if s["can_undo"] and s["id"] == int(sid)), None
+    )
+
+
+def switch_back(conn: sqlite3.Connection) -> int:
+    sid = used_save(conn)
+    if sid is None:
+        raise CheckRefused("changed_since")
+    new = tag_layer.undo(conn, sid)
+    with tx(conn):
+        kv_set(conn, USED_KV, None)
+    return new
 
 
 def _tags(conn: sqlite3.Connection, instance: str) -> dict[str, int]:
@@ -620,5 +715,6 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         ],
         "tags": sorted(counts),
         "answers": int(n.fetchone()[0]),
+        "can_switch_back": used_save(conn) is not None,
         "keep_hours": KEEP_H,
     }

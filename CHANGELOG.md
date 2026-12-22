@@ -7,6 +7,22 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Suggested cutoffs** on the Accuracy page. After you check a tag, Siftar
+  works out the lowest cutoff that would have been right 9 times in 10, and
+  says how many pictures would lose the tag and how many of the right ones
+  keep it. One button saves the suggestions and starts a dry run; another
+  switches back. When no cutoff is good enough, or there are too few answers,
+  the page says so.
+
+### Changed
+
+- Second opinions are marked as such on the Accuracy page, not listed like a
+  tagging model.
+- An AI app's merge of two tags you marked "Not the same" on the Tag map always
+  waits for you and says so, also when merging is set to Allowed.
+
 ## [0.1.0-beta.7] - 2026-12-22
 
 The seventh public beta. Measure how good your tags are, merge tags on a map,
