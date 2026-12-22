@@ -1130,3 +1130,23 @@ def test_the_tag_map_counts_what_a_tag_run_writes(env, conn, clock):
     assert after["Object/Marblerun"] == 1  # allowed alone
     state.set_on(conn, MODEL, False)
     assert compare() == before
+
+
+def test_a_stopped_run_can_go_on_until_its_settings_change(env, conn, clock):
+    from siftar import carry_on
+    from siftar.jobs import job_row, stop_now
+
+    c2, _ = ready_to_go(env, conn, clock)
+    job = create_job(
+        conn,
+        JobKind.JUDGE,
+        JobMode.LIVE,
+        instance="main",
+        rules_version=jjob.version(conn, c2, MODEL),
+        params={"model": MODEL},
+    )
+    with tx(conn):
+        stop_now(conn, job_row(conn, job), keep=True)
+        assert carry_on.refusal(conn, c2, job_row(conn, job)) is None
+    state.set_on(conn, MODEL, False)
+    assert carry_on.refusal(conn, c2, job_row(conn, job)) == "stopped_changed"

@@ -9,6 +9,13 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Continue** a job you stopped. Siftar notes which items a job covered when
+  you press Stop, so it goes on with the rest, also after an update. This works
+  for dry runs, real runs, and models looking at your photos. If the tag
+  mapping, rules, models or the Leave alone list changed in between, it says so
+  and asks for a new dry run, because the two halves wouldn't match. The same
+  now goes for a dry run that was paused or cut off by a restart. Jobs stopped
+  before this version can't be continued.
 - **Models at once**, in Settings under Server load: let up to four models look
   at your photos at the same time, on a server with memory to spare. It stays
   one at a time unless you change it. Jobs that write to Immich still run one

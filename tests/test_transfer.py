@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 from siftar.api.app import create_app
 from siftar.config import Config
-from siftar.db import connect, migrate
+from siftar.db import connect, migrate, tx
 from siftar.health import BreakerConfig, CircuitBreaker
 from siftar.instances import make_client
 from siftar.jobs import JobState
@@ -428,3 +428,52 @@ def test_a_video_copies_whatever_way_its_length_is_told(two, clock, duration):
     run_transfer_job(conn, c2, spec(), s, t, **kw)
     _, res = run_transfer_job(conn, c2, spec(), s, t, live=True, **kw)
     assert res.state is JobState.DONE and res.report["copied"] == 3
+
+
+@pytest.mark.parametrize("mode", ["copy", "move"])
+def test_a_stopped_run_goes_on_where_it_was(two, clock, monkeypatch, mode):
+    from siftar.jobs import JobRunner, ask_stop, job_row
+
+    c2, conn, src, dst, client = two
+    seen = []
+    one = JobRunner._one
+
+    def watched(self, asset_id, *a):
+        one(self, asset_id, *a)
+        seen.append(asset_id)
+        if len(seen) == stop_at:
+            with tx(conn):
+                ask_stop(conn, self.job_id)
+
+    monkeypatch.setattr(JobRunner, "_one", watched)
+
+    def work():
+        run_one(conn, c2, client_factory=lambda c, i: client(i), sleep=clock.sleep, clock=clock)
+
+    key = "k" * 24
+    auth = {"authorization": f"Bearer {key}"}
+    with TestClient(create_app(c2, admin_key=key)) as http:
+        ask = {"kind": "transfer", "instance": "backup", "source": "main", "album": ALBUM}
+        if mode == "move":
+            ask["mode"] = "move"
+        stop_at = 0
+        dry = http.post("/api/jobs", headers=auth, json=ask).json()["job"]
+        work()
+        body = {"confirm_target": "backup"} if mode == "move" else {}
+        live = http.post(f"/api/jobs/{dry}/write", headers=auth, json=body).json()["job"]
+        seen.clear()
+        stop_at = 2
+        work()
+        assert job_row(conn, live)["state"] == "failed"
+        if mode == "move":
+            r = http.post(f"/api/jobs/{live}/continue", headers=auth, json={})
+            assert r.json() == {"error": "confirm_target"}
+        r = http.post(f"/api/jobs/{live}/continue", headers=auth, json=body)
+        assert r.status_code == 200, r.text
+        work()
+    assert job_row(conn, live)["state"] == "done"
+    assert len(seen) == 4 and len(set(seen)) == 4
+    uploads = conn.execute(
+        "SELECT COUNT(*) FROM ledger WHERE job_id = ? AND action = 'asset.upload'", (live,)
+    ).fetchone()[0]
+    assert uploads == 3  # the fourth was there already

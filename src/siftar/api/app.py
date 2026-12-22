@@ -28,14 +28,15 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
-from .. import effort, steps
+from .. import carry_on, effort, steps
 from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
-from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row
+from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row, stop_now
 from ..rails import PAUSE_KV
 from ..server_settings import effective
+from ..tagging.writer import NEW_TAGS
 from . import (
     account_routes,
     ai_routes,
@@ -107,8 +108,15 @@ class UndoBody(_Body):
     live: bool = False
 
 
+class _AlreadyWritten(Exception):  # noqa: N818 - an answer, not a fault
+    pass
+
+
 class ContinueBody(_Body):
     confirm: bool = False
+    # Going on with a stopped move, or rules that trash: the server's name, as
+    # when it was written.
+    confirm_target: str | None = None
 
 
 CSP = (
@@ -258,10 +266,10 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         return JSONResponse(views.status(conn, effective(cfg, conn)))
 
     def get_jobs(conn, request, body):  # noqa: ANN001, ANN202
-        return JSONResponse(views.jobs(conn, page=_page(request)))
+        return JSONResponse(views.jobs(conn, cfg, page=_page(request)))
 
     def get_job(conn, request, body):  # noqa: ANN001, ANN202
-        return JSONResponse(views.job(conn, _int(request, "id")))
+        return JSONResponse(views.job(conn, _int(request, "id"), cfg))
 
     def get_plan(conn, request, body):  # noqa: ANN001, ANN202
         return JSONResponse(views.plan(conn, cfg, _int(request, "id")))
@@ -467,26 +475,36 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
-        done = p["job"]["written_as"]
-        if done and done["state"] != JobState.FAILED.value:
-            # Written already (or on its way): one dry run, one real run.
-            return _err("already_written", 409)
+
+        def once() -> None:
+            # Written already (or on its way): one dry run, one real run. Asked
+            # as the job is made, so a real run continued just now counts too.
+            done = views.written_as(conn, r["id"])
+            if done and done["state"] != JobState.FAILED.value:
+                raise _AlreadyWritten()
+
         params = json.loads(r["params"] or "{}")
+        for k in (carry_on.CONTINUED, NEW_TAGS):  # about the dry run only
+            params.pop(k, None)
         # Moves and trashing rules need the server's name typed out.
         if params.get("mode") == "move" or params.get("trash"):
             if wb.confirm_target != r["instance"]:
                 return _err("confirm_target", 422)
             if params.get("trash"):
                 params["confirm_trash"] = 1
-        jid = create_job(
-            conn,
-            JobKind(r["kind"]),
-            JobMode.LIVE,
-            instance=r["instance"],
-            rules_version=r["rules_version"],
-            params=params,
-            from_job=int(r["id"]),
-        )
+        try:
+            jid = create_job(
+                conn,
+                JobKind(r["kind"]),
+                JobMode.LIVE,
+                instance=r["instance"],
+                rules_version=r["rules_version"],
+                params=params,
+                from_job=int(r["id"]),
+                check=once,
+            )
+        except _AlreadyWritten:
+            return _err("already_written", 409)
         with tx(conn):
             audit(conn, f"write.{r['kind']}", jid)
         return JSONResponse({"job": jid, "mode": "live"}, status_code=201)
@@ -518,6 +536,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_continue(conn, request, body):  # noqa: ANN001, ANN202
         cb = ContinueBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
+        if carry_on.stopped(r):
+            return _go_on(conn, r["id"], cb)
         if r["state"] != JobState.PAUSED.value:
             return _err("not_paused", 409)
         params = json.loads(r["params"] or "{}")
@@ -532,6 +552,22 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             audit(conn, "continue.confirmed" if cb.confirm else "continue", r["id"])
         return JSONResponse({"job": r["id"], "state": "pending"})
 
+    def _go_on(conn, jid: int, cb: ContinueBody):  # noqa: ANN001, ANN202
+        """A job the operator stopped: on from where it was, if that still fits."""
+        with tx(conn):
+            # Read and queued in one go, so of two clicks only one counts.
+            r = job_row(conn, jid)
+            why = carry_on.refusal(conn, effective(cfg, conn), r)
+            if why is not None:
+                return _err(why, 409)
+            j = views.job(conn, jid)
+            if r["mode"] == JobMode.LIVE.value and (j["move"] or j["trash"]):
+                if cb.confirm_target != r["instance"]:
+                    return _err("confirm_target", 422)
+            carry_on.go_on(conn, r)
+            audit(conn, "continue.stopped", jid)
+        return JSONResponse({"job": jid, "state": "pending"})
+
     def post_stop(conn, request, body):  # noqa: ANN001, ANN202
         r = job_row(conn, _int(request, "id"))
         if r["state"] == JobState.RUNNING.value and views.worker(conn)["state"] == "running":
@@ -544,11 +580,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         if r["state"] not in stoppable:
             return _err("not_stoppable", 409)
         with tx(conn):
-            conn.execute(
-                "UPDATE jobs SET state = 'failed', pause_reason = 'operator', updated_at = ?"
-                " WHERE id = ?",
-                (utcnow(), r["id"]),
-            )
+            stop_now(conn, r, keep=carry_on.keeps_place(r))
             audit(conn, "stop", r["id"])
         return JSONResponse({"job": r["id"], "state": "stopped"})
 

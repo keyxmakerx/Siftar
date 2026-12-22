@@ -175,7 +175,24 @@ def test_a_stopped_step_ends_the_run(env):
     job = env.view()["run"]["job"]
     env.http.post(f"/api/jobs/{job}/stop", headers=AUTH)
     assert env.work() is None
-    assert env.view()["next"] == "start"
+    v = env.view()
+    assert v["next"] == "stopped" and [x["job"] for x in v["stopped"]] == [job]
+    # Going on finishes the steps as if nothing happened.
+    env.http.post(f"/api/jobs/{job}/continue", headers=AUTH, json={})
+    assert env.view()["next"] == "running"
+    assert [k for k, _ in env.work_all()] == ["score", "tag"]
+    assert env.view()["next"] == "review"
+
+
+def test_starting_the_steps_again_replaces_a_stopped_one(env):
+    env.model()
+    env.start()
+    env.work()
+    job = env.view()["run"]["job"]
+    env.http.post(f"/api/jobs/{job}/stop", headers=AUTH)
+    assert env.start().status_code == 201
+    r = env.http.post(f"/api/jobs/{job}/continue", headers=AUTH, json={})
+    assert (r.status_code, r.json()) == (409, {"error": "stopped_replaced"})
 
 
 def test_ordinary_jobs_start_nothing_else(env):

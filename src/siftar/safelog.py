@@ -341,6 +341,12 @@ class Report:
     def merge(self, other: Report) -> None:
         self._counts.update(other._counts)
 
+    def set_counts(self, counts: Mapping[str, int]) -> None:
+        """Start again from these counts, in place (others hold this report)."""
+        self._counts.clear()
+        for k, n in counts.items():
+            self.add(k, n)
+
     def counts(self) -> dict[str, int]:
         return dict(sorted(self._counts.items()))
 

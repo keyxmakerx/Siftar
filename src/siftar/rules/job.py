@@ -44,6 +44,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..ai import marks
+from ..carry_on import was_continued
 from ..config import Config
 from ..db import tx, utcnow
 from ..failures import ErrorCode, SiftarError
@@ -56,6 +57,7 @@ from ..jobs import (
     JobRunner,
     RunnerLimits,
     create_job,
+    job_row,
     recent_dry_run,
 )
 from ..leave import guard as leave_guard
@@ -467,7 +469,8 @@ def run_rules_job(
             return job_id, runner.pause(PauseReason.RULES_CHANGED)
     if live and trashing and not cfg.rules.allow_trash:
         return job_id, runner.pause(PauseReason.TRASH_OFF)
-    fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
+    row = job_row(conn, job_id)
+    fresh = row["batch"] == 0 or was_continued(row)
     if live and fresh:
         try:
             cached = runner.guard(lambda: client.album_ids())

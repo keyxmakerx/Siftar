@@ -3,7 +3,8 @@
 The API never runs a job itself. It writes a ``pending`` row; the worker
 claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
-since its dry run is not run: it pauses with ``rules_changed``. So does a
+since its dry run is not run: it pauses with ``rules_changed``. So does a job
+that did a part already, if what it goes by changed since (carry_on.py), and a
 batch of tag new uploads whose model versions changed since it was queued.
 Jobs run one at a time, except that several models may look at photos at the
 same time, each in a thread of its own, if the operator allows it (see Pool).
@@ -22,7 +23,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import effort, safelog, steps
+from . import carry_on, effort, safelog, steps
 from .config import Config
 from .db import connect, kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -249,13 +250,17 @@ def _run_claimed(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
-        if kind in DESCRIBE_KINDS and _describe_stale(conn, cfg, row, live):
+        if kind in DESCRIBE_KINDS and describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
-        if kind is JobKind.JUDGE and _judge_stale(conn, cfg, row, str(params["model"]), live):
+        if kind is JobKind.JUDGE and judge_stale(conn, cfg, row, str(params["model"]), live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
-        if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and _changed(conn, cfg, kind, row):
+        if live and kind in (JobKind.TAG, JobKind.REORGANIZE) and changed(conn, cfg, kind, row):
+            set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+            return job_id
+        if not carry_on.may_start(conn, cfg, row):
+            # The rest would not match the part it did before.
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
         if auto:
@@ -404,7 +409,7 @@ def _run_claimed(
     return job_id
 
 
-def _describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, live: bool) -> bool:
+def describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, live: bool) -> bool:
     """A text or captions job waits if its kind was switched off, or (live) the
     model in use or the settings changed since its dry run."""
     from .describe.blocks import Kind
@@ -428,7 +433,7 @@ def _describe_stale(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, liv
         return True
 
 
-def _judge_stale(
+def judge_stale(
     conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, model: str, live: bool
 ) -> bool:
     """A second-opinion job waits if its model was switched off, or (live) the
@@ -455,7 +460,7 @@ def _moved_from(conn: sqlite3.Connection, job_id: int) -> list[str]:
     return sorted(r["instance"] for r in rows)
 
 
-def _changed(conn: sqlite3.Connection, cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
+def changed(conn: sqlite3.Connection, cfg: Config, kind: JobKind, row: sqlite3.Row) -> bool:
     if kind is JobKind.TAG:
         from .tagging.job import tag_rules_version
 
