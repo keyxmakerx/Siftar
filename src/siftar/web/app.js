@@ -11,6 +11,7 @@
   const INST = "siftar.instance";  // localStorage: the chosen instance id
   const POLL_MS = 5000;
   const POLL_BUSY_MS = 2000; // while a job runs or waits in the queue
+  const SLOW_MS = 180; // how long the next page may take before grey blocks show
   const ERROR_HOLD_MS = 15000; // how long the refresh leaves an error on the page
   const ACT_MAX_MS = 60000; // an action that never answers doesn't stop the refresh
 
@@ -95,9 +96,10 @@
     return el;
   }
 
+  const { riseIn, update, turns } = window.SiftarMotion;
   const fmt = new Intl.NumberFormat();
   const num = (n) => fmt.format(Number(n) || 0);
-  const nb = (n) => h("b.n", num(n));
+  const nb = (n) => h("b.n", { "data-n": Number(n) || 0 }, num(n));
 
   function when(iso) {
     if (!iso) return "";
@@ -685,14 +687,14 @@
   }
 
   function stat(label, value, sub) {
-    return h("div.card.stat", h("i", label), h("b", num(value)), sub ? h("span.note", sub) : null);
+    return h("div.card.stat", h("i", label), h("b", { "data-n": Number(value) || 0 }, num(value)), sub ? h("span.note", sub) : null);
   }
 
-  function bar(done, total) {
+  function bar(done, total, label) {
     const inner = h("div");
-    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-    inner.style.width = `${pct}%`;
-    return h("div.bar", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct }, inner);
+    const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+    inner.style.width = `${pct.toFixed(1)}%`;
+    return h("div.bar", { role: "progressbar", "aria-label": label || "Progress", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(pct) }, inner);
   }
 
   // A bar that moves without a number: the job runs, but how many items it
@@ -719,7 +721,7 @@
     const done = Number.isInteger(p.done) ? p.done : null;
     const total = Number.isInteger(p.total) && p.total > 0 ? p.total : null;
     const parts = [];
-    if (j.state === "running") parts.push(total ? bar(done || 0, total) : busyBar(`${jobTitle(j)} is working`));
+    if (j.state === "running") parts.push(total ? bar(done || 0, total, `${jobTitle(j)}, done so far`) : busyBar(`${jobTitle(j)} is working`));
     let text;
     if (done === null) text = j.state === "running" ? "Working." : "";
     else if (total) text = `${num(done)} of ${num(total)} items (${Math.min(100, Math.floor((done / total) * 100))}%)`;
@@ -908,7 +910,7 @@
             localStorage.setItem(THEME, dark ? "light" : "dark");
             applyTheme();
           } }),
-          h("a.btn.o", { id: "immich-btn", target: "_blank", rel: "noopener noreferrer", href: "#" },
+          h("a.btn.o", { id: "immich-btn", "aria-label": "Open Immich", target: "_blank", rel: "noopener noreferrer", href: "#" },
             h("span.lbl", "Open Immich"), icon("out")),
           h("button.icon-btn", { type: "button", "aria-label": "Sign out", title: "Sign out", onclick: signOut },
             icon("logout")))),
@@ -933,7 +935,7 @@
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
 
-    const slot = h("div");
+    const slot = h("div.slot");
     const toggle = st.paused_by_you
       ? btn("Resume", { kind: "o", icon: "play", onclick: (e) => act(e.currentTarget, slot, async () => { await api("resume", {}); await refresh(); }) })
       : btn("Pause everything", { kind: "x", icon: "pause", disabled: st.paused, onclick: (e) => act(e.currentTarget, slot, async () => { await api("pause", {}); await refresh(); }) });
@@ -1118,7 +1120,7 @@
   // A form whose submit button stays off while its request runs, and shows
   // a fixed-words error under it.
   function authForm(label, kids, onsubmit) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const submit = h("button.btn", { type: "submit" }, label);
     const form = h("form.stack", {
       onsubmit: async (e) => {
@@ -1443,7 +1445,7 @@
   }
 
   function passkeySignIn() {
-    const slot = h("div");
+    const slot = h("div.slot");
     const b = btn("Sign in with a passkey", {
       kind: "g", icon: "key",
       onclick: async () => {
@@ -1489,7 +1491,7 @@
   }
 
   function showPasskeyStep(useCode) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const go = btn("Use my passkey", {
       icon: "key",
       disabled: !AUTH.passkeys,
@@ -1583,30 +1585,18 @@
   }
 
   const SCREENS = {};
-  let renderSeq = 0;
+  const turn = turns();
+  let shown = null; // the address the page last showed
 
   // Pages that move on their own. The others are mostly forms, so a refresh
   // leaves them alone while anything on them has the focus.
   const LIVE_PAGES = new Set(["overview", "jobs", "dry-runs", "plan", "history", "transfers"]);
   const typing = (el) => el.matches("textarea, select, input:not([type=checkbox]):not([type=radio])");
 
-  function sameNodes(el, kids) {
-    if (el.childNodes.length !== kids.length) return false;
-    return kids.every((k, i) => {
-      const was = el.childNodes[i];
-      if (!was.isEqualNode(k)) return false;
-      if (!(k instanceof Element)) return true;
-      // A box ticked since doesn't show in the markup.
-      const a = [...was.querySelectorAll("input")];
-      return [...k.querySelectorAll("input")].every((x, n) => x.checked === a[n].checked);
-    });
-  }
-
-  // Put new content in place of old, only if it differs, and keep the
-  // keyboard focus on the same button or link.
+  // Put new content in place of old, and keep the keyboard focus on the same
+  // button or link.
   function swap(el, content) {
-    const kids = [...add(h("div"), [content]).childNodes];
-    if (sameNodes(el, kids)) return;
+    const next = add(h("div"), [content]);
     const key = (x) => `${x.tagName}|${x.id}|${x.getAttribute("href") || ""}|${x.textContent}`;
     const focusable = () => [...el.querySelectorAll("a, button, input")];
     const at = document.activeElement;
@@ -1615,11 +1605,27 @@
       const twins = focusable().filter((x) => key(x) === key(at));
       want = [key(at), twins.indexOf(at)];
     }
-    el.replaceChildren(...kids);
-    if (want) focusable().filter((x) => key(x) === want[0])[want[1]]?.focus({ preventScroll: true });
+    update(el, next);
+    if (want && !el.contains(document.activeElement)) focusable().filter((x) => key(x) === want[0])[want[1]]?.focus({ preventScroll: true });
   }
 
-  // full = true on navigation (shows skeletons); false for a quiet refresh.
+  // Where each entry in the browser's history was scrolled to, for Back.
+  const places = new Map();
+  let place = "";
+  history.scrollRestoration = "manual";
+  document.addEventListener("scroll", () => { if (place) places.set(place, window.scrollY); }, { passive: true });
+
+  // The page is ready: go to where it was scrolled before, or to the top.
+  function arrive() {
+    place = history.state?.siftar || "";
+    if (!place) {
+      place = `p${Date.now()}`;
+      history.replaceState({ siftar: place }, "");
+    }
+    window.scrollTo(0, places.get(place) || 0);
+  }
+
+  // full = true on navigation; false for a quiet refresh.
   async function render(full) {
     if (!mainEl) return;
     const p = SCREENS[page()] ? page() : "overview";
@@ -1634,19 +1640,34 @@
       const at = document.activeElement;
       if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
-    const seq = ++renderSeq;
-    if (full) mainEl.replaceChildren(...skeleton());
+    const t = turn.take(full);
+    if (!t) return;
+    // The page before stays until this one is ready. Grey blocks only show if
+    // that takes long enough to notice.
+    let slow = 0;
+    if (full) {
+      place = "";
+      slow = setTimeout(() => { if (turn.mine(t) && mainEl) mainEl.replaceChildren(...skeleton()); }, SLOW_MS);
+    }
     let out;
+    let again = false;
     try {
       out = await SCREENS[p](...routeArgs());
     } catch (e) {
       if (e instanceof ApiError && e.code === "unauthorised") return;
       out = [h("div.head", h("h1", "Couldn't load this page")), errorLine(e, () => render(true))];
+    } finally {
+      clearTimeout(slow);
+      again = turn.done(t);
     }
-    if (seq !== renderSeq || !mainEl) return; // a newer render won, or signed out
+    if (!turn.mine(t) || !mainEl) return; // a newer render won, or signed out
     if (full) {
       mainEl.replaceChildren(...[].concat(out).filter(Boolean));
+      arrive();
+      if (shown !== location.hash) riseIn(mainEl, 6, 170);
+      shown = location.hash;
       mainEl.focus({ preventScroll: true });
+      if (again) render(false);
       return;
     }
     // Mid-click, or a dialog opened while this loaded: the next tick does it.
@@ -1656,6 +1677,13 @@
 
   function head(title, ...actions) {
     return h("div.head", h("h1", title), actions.length ? h("div.end", ...actions) : null);
+  }
+
+  // A heading whose button knows nothing but the page it is on, so it can stay.
+  function steadyHead(title, ...actions) {
+    const el = head(title, ...actions);
+    el.dataset.k = "head";
+    return el;
   }
 
   const matches = (...texts) => !S.q || texts.join(" ").toLowerCase().includes(S.q);
@@ -1808,8 +1836,12 @@
     return null;
   }
 
+  // Everything the buttons of a job act on or quote. Its counts and reason
+  // stay as they are until it moves on, and then updated_at is new.
+  const jobNow = (j) => [j.state, j.reason || "", j.state === "running" ? "" : j.updated_at].join(" ");
+
   function jobCard(j, onChange) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const c = j.counts || {};
     const acts = h("div.act");
     const run = (label, opts, fn) => {
@@ -1841,7 +1873,7 @@
     ].join(", ") + (j.state === "paused" || (j.state === "failed" && j.reason) ? `. ${reasonName(j.reason)}.` : "");
     const keys = keysFor(j);
     const pills = [looksOnly(j) ? pill("Reads only") : modePill(j.mode), j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason)];
-    return h("section.card.job",
+    return h("section.card.job", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
       h("h3", jobTitle(j), ...pills),
       acts,
       h("p", desc),
@@ -1917,7 +1949,7 @@
     const things = m.videos_only ? " videos" : "";
     const line = h("div.look",
       h("b", m.name), h("span.n", `${num(m.seen)} of ${num(m.total)}${things}`),
-      run ? progressBlock(run) : m.total ? bar(m.seen, m.total) : null);
+      run ? progressBlock(run) : m.total ? bar(m.seen, m.total, `${m.name} has looked at`) : null);
     if (run) add(line, [h("span.note", "Looking now.")]);
     else if (m.total && !m.seen && !m.failed) add(line, [h("span.note.warn", "Hasn't looked at anything yet.")]);
     if (m.safety_only) add(line, [h("span.note", "Not in your tag mapping, so it adds no tags, but it checks for child safety.")]);
@@ -1926,7 +1958,7 @@
   }
 
   function stepsCard(v, list) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const run = v.run && list.find((j) => j.id === v.run.job);
     const busy = (kind) => v.run && v.run.kind === kind;
     const p = v.preview;
@@ -1999,7 +2031,7 @@
       : nothing ? "Nothing to write."
         : w && w.undone && previewed ? "You undid the last real run."
           : "Check the preview and press Write for real. You can undo it.";
-    return h("section.card",
+    return h("section.card", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${run ? `${run.id} ${jobNow(run)}` : ""}` },
       h("div.head", h("h2", "Tag your library"), h("div.end", ...acts)),
       h("p.say", say), slot,
       h("ol.flow",
@@ -2169,7 +2201,7 @@
 
   function autotagCard(i, compact) {
     const at = i.autotag;
-    const slot = h("div");
+    const slot = h("div.slot");
     const [label, kind] = AT_STATE[at.state] || [words(at.state), null];
     const toggle = switchBox(`at-${i.id}`, at.on, compact ? "Tag new uploads" : "Tag new uploads on this server", (want) => act(toggle.querySelector("input"), slot, async () => {
       try {
@@ -2234,7 +2266,9 @@
     if (!at.on && !at.can_switch_on && at.refused) {
       parts.push(checkLine("warn", "Not ready to switch on", AT_REFUSED[at.refused] || words(at.refused)));
     }
-    return h("section.card", h("h2", "Tag new uploads"), ...parts, slot);
+    // What the switch and the buttons act on, and what their questions quote.
+    const now = [at.on, at.state, at.waiting_reason, at.can_switch_on, at.dry_run, at.poll_minutes, at.batch_size, at.daily_cap];
+    return h("section.card", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, h("h2", "Tag new uploads"), ...parts, slot);
   }
 
   function backendName(b) {
@@ -2266,7 +2300,7 @@
           } catch { /* the error shows when the job is made */ }
         }
       });
-      const slot = h("div");
+      const slot = h("div.slot");
       const d = h("dialog", { "aria-labelledby": "nj-t" });
       const close = (v) => { d.close(); d.remove(); resolve(v); };
       const go = btn("Start dry run", { icon: "flask" });
@@ -2321,7 +2355,7 @@
     const ids = new Set([...now, ...yours].map((j) => j.id));
     const rest = list.filter((j) => !ids.has(j.id));
     const out = [
-      head("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      steadyHead("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
       stepsStrip(),
     ];
     if (!list.length) {
@@ -2339,7 +2373,7 @@
     section("Earlier", rest);
     if (S.q && out.length === 2) out.push(card(null, h("p.say", "Nothing matches your search.")));
     if (S.moreJobs) {
-      const slot = h("div");
+      const slot = h("div.slot");
       const more = btn("Show older jobs", { kind: "g" });
       more.addEventListener("click", () => act(more, slot, async () => { await olderJobs(); await render(false); }));
       out.push(h("div.more", more), slot);
@@ -2365,7 +2399,7 @@
     const isUndo = j.kind === "undo";
     const kindTitle = isUndo ? `Undo dry run #${j.id}` : looksOnly(j) ? jobTitle(j) : j.mode === "dry_run" ? `Dry run: ${jobTitle(j)}` : `Real run: ${jobTitle(j)}`;
     const title = isUndo && j.mode === "live" ? jobTitle(j) : kindTitle;
-    const slot = h("div");
+    const slot = h("div.slot");
     const actions = [];
     let why = null;
     const run = (label, opts, fn) => {
@@ -2379,14 +2413,13 @@
       const what = looksOnly(j) ? "It only reads, and writes nothing to Immich."
         : j.mode === "dry_run" ? `It's a dry run: it writes nothing. When it is done, its counts and safety checks show here, with ${isUndo ? "Undo for real" : "Write for real"}.`
           : isUndo ? `It puts back what job #${j.target} changed.` : "It's a real run: it writes the changes in steps, and you can undo it from History.";
-      return [
+      return [h("div.part", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
         head(title, j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason), s),
         h("p.say", what),
         j.state === "pending" ? queueLine(j) : progressBlock(j),
         pairLine(j),
         countRow(c, keysFor(j), modeOf(j)),
-        slot,
-      ];
+        slot)];
     }
 
     const help = j.state === "paused" ? continueHelp(j) : null;
@@ -2726,7 +2759,7 @@
     if (!rows.length) {
       out.push(card(null, h("p.say", hist.batches.length ? "Nothing matches." : "Nothing to undo yet.")));
     } else {
-      const slot = h("div");
+      const slot = h("div.slot");
       const tbody = h("tbody");
       for (const b of rows) {
         const j = { ...b, id: b.job, auto: false };
@@ -2784,7 +2817,7 @@
         tbody))), slot);
     }
     if (more) {
-      const wait = h("div");
+      const wait = h("div.slot");
       const b = btn("Show older changes", { kind: "g" });
       b.addEventListener("click", () => act(b, wait, async () => { historyPages += 1; await render(false); }));
       out.push(h("div.more", b), wait);
@@ -2941,7 +2974,7 @@
     const vocab = r.vocab || { present: false, tags: [], groups: [] };
     const allowTrash = !!r.allow_trash;
     const wasTrash = new Set((r.rules || []).filter((x) => x.then.trash).map((x) => x.title));
-    const slot = h("div");
+    const slot = h("div.slot");
     const body = h("div.rows");
     const listId = "rule-tags";
 
@@ -3174,7 +3207,7 @@
     function savesCard() {
       const list = r.saves || [];
       if (!list.length) return null;
-      const s2 = h("div");
+      const s2 = h("div.slot");
       const rows = list.map((x) => {
         let cell;
         if (x.undone_by) cell = pill("Undone", null);
@@ -3336,7 +3369,7 @@
       };
       how.addEventListener("change", sayHow);
       sayHow();
-      const slot = h("div");
+      const slot = h("div.slot");
       const d = h("dialog", { "aria-labelledby": "tr-t" });
       const close = (v) => { d.close(); d.remove(); resolve(v); };
       const go = btn("Start dry run", { icon: "flask" });
@@ -3383,7 +3416,7 @@
     const ready = withRole("source").length > 0 && withRole("target").length > 0;
     const list = (await jobs()).filter((j) => j.kind === "transfer");
     const out = [
-      head("Transfers", btn("New transfer", {
+      steadyHead("Transfers", btn("New transfer", {
         icon: "plus", disabled: !ready,
         onclick: async () => { const id = await transferDialog(); if (id) location.hash = `#/plan/${id}`; },
       })),
@@ -3395,7 +3428,7 @@
         h("p.note", "In Settings > Immich servers, tick \"Copy from here\" on one server and \"Copy to here\" on the other."),
         h("div.head", linkBtn("Open server settings", "#/settings/servers", "g"))));
     }
-    out.push(...jobList(list, "No transfers yet."));
+    out.push(h("h2.vh", "Your transfers"), ...jobList(list, "No transfers yet."));
     out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
     return out;
   };
@@ -3438,7 +3471,7 @@
       };
       kind.addEventListener("change", sayKind);
       sayKind();
-      const slot = h("div");
+      const slot = h("div.slot");
       const d = h("dialog.wide", { "aria-labelledby": "lt-t" });
       const close = (v) => { d.close(); d.remove(); resolve(v); };
       const go = btn("Check examples", { icon: "search" });
@@ -3470,7 +3503,7 @@
   function learnedWordsDialog(t, data) {
     return new Promise((resolve) => {
       const words = h("input.in", { id: "lw-words", type: "text", maxlength: data.phrase_max, autocomplete: "off", value: t.phrase || "", "aria-describedby": "lw-note" });
-      const slot = h("div");
+      const slot = h("div.slot");
       const d = h("dialog", { "aria-labelledby": "lw-t" });
       const close = (v) => { d.close(); d.remove(); resolve(v); };
       const go = btn("Save words");
@@ -3509,14 +3542,14 @@
       const right = s.found ? s.found / (s.found + (s.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
       const ws = v.curve.words ? v.curve.words[i] : null;
       const wRight = ws && ws.found ? ws.found / (ws.found + (ws.wrong / Math.max(oth, 1)) * Math.max(others, oth)) : 0;
-      sum.replaceChildren(
+      sum.replaceChildren(...[
         h("div.g4",
           stat("Found", s.found, `of ${num(ex)} held-back examples`),
           stat("Missed", s.missed, `${pctOf(s.missed, ex)} of them`),
           stat("Wrongly picked", s.wrong, `of ${num(oth)} other items tested`),
           h("div.card.stat", h("i", "When it says yes"), h("b", `${Math.round(100 * right)}%`), h("span.note", "it's right about this often, across your library"))),
         h("p.note", `Tested on items it didn't learn from. At this strictness, about ${num(guess)} of your other ${num(others)} items may get the tag too.`),
-        ws ? h("p.note", `Your words alone, at the same strictness, would have found ${num(ws.found)} of ${num(ex)} and been right ${Math.round(100 * wRight)}% of the time. This version starts from them and learns from your examples.`) : null);
+        ws ? h("p.note", `Your words alone, at the same strictness, would have found ${num(ws.found)} of ${num(ex)} and been right ${Math.round(100 * wRight)}% of the time. This version starts from them and learns from your examples.`) : null].filter(Boolean));
     };
     const range = h("input", {
       id: `lt-r-${t.id}`, type: "range", min: 0, max: steps.length - 1, step: 1, value: i,
@@ -3546,7 +3579,7 @@
   }
 
   function learnedCard(t, data) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const on = t.active_version !== null;
     const job = t.job;
     const running = job && ["pending", "running"].includes(job.state);
@@ -3639,7 +3672,7 @@
       acts.push(rm);
     }
 
-    const parts = [h("h3", t.name, state), h("div.act", ...acts), ...lines];
+    const parts = [h("h2", t.name, state), h("div.act", ...acts), ...lines];
     const wide = h("div.wide");
     if (shown && !running) {
       add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
@@ -3667,7 +3700,7 @@
     for (const t of mine) out.push(learnedCard(t, data));
     const anyOn = data.learned.some((t) => t.active_version !== null);
     if (anyOn) {
-      const slot = h("div");
+      const slot = h("div.slot");
       const dry = btn("Start a tag dry run", { icon: "flask" });
       dry.addEventListener("click", () => act(dry, slot, async () => {
         const j = await api("jobs", { kind: "tag", instance: instanceId() });
@@ -3915,7 +3948,7 @@
   }
 
   function catalogueCard(entries, safetyModel) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const rows = entries.map((e) => {
       let right;
       const states = e.converts ? { ...CAT_STATE, ...CONV_STATE } : CAT_STATE;
@@ -3970,7 +4003,7 @@
   function stylesCard(r) {
     const c = r.counts || {};
     const with_ml = (r.servers || []).filter((x) => x.ml);
-    const slot = h("div");
+    const slot = h("div.slot");
     const parts = [h("div.counts.n",
       ...[["photo", "Photo"], ["drawing", "Drawing"], ["3d", "3D"], ["text", "Text"], ["unknown", "Not clear"], ["not_sorted", "Not sorted yet"]]
         .map(([k, label]) => h("span", label, nb(c[k] || 0))))];
@@ -3992,7 +4025,7 @@
   }
 
   function textCard(t, ms) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const ready = !!t.version;
     const known = (t.servers || []).filter((x) => x.immich_ocr === true).map((x) => x.name);
     const sw = switchBox("ocr-on", t.on, "Read text in pictures", async (on) => {
@@ -4052,7 +4085,7 @@
   };
 
   function speechCard(t, ms) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const ready = !!t.version;
     const sw = switchBox("speech-on", t.on, "Write down speech in videos", async (on) => {
       slot.replaceChildren();
@@ -4101,7 +4134,7 @@
   }
 
   function captionCard(t, ms) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const ready = !!t.version;
     const sw = switchBox("caption-on", t.on, "Describe pictures", async (on) => {
       slot.replaceChildren();
@@ -4156,7 +4189,7 @@
   }
 
   function judgeCard(t) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const send = async (body) => {
       slot.replaceChildren();
       try {
@@ -4219,7 +4252,7 @@
     };
     const ms = res.models;
     const up = res.updates || { ready: [], held: [] };
-    const slot = h("div");
+    const slot = h("div.slot");
     const check = btn(up.checking ? "Checking…" : "Check for updates", { kind: "o", icon: "refresh", disabled: up.checking });
     check.addEventListener("click", () => act(check, slot, async () => {
       await api("models/check", {});
@@ -4247,7 +4280,7 @@
     const recent = [];
     if (ls && !ls.undone) {
       const back = btn("Switch back…", { kind: "g", icon: "undo" });
-      const bslot = h("div");
+      const bslot = h("div.slot");
       back.addEventListener("click", () => act(back, bslot, async () => {
         if (await switchBack(ls.job)) render(true);
       }));
@@ -4286,9 +4319,9 @@
     if (!ms.length) {
       out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
     } else {
-      const tslot = h("div");
+      const tslot = h("div.slot");
       out.push(h("section.card", tslot, h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", inst ? `Looked at on ${inst}` : "Looked at"), h("th", ""))),
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", inst ? `Looked at on ${inst}` : "Looked at"), h("th", h("span.vh", "Switch off")))),
         h("tbody", ...ms.map((m) => {
           const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
           const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
@@ -4328,7 +4361,7 @@
 
   function loadCard(now) {
     // Settings doesn't redraw by itself, so the card replaces itself.
-    const slot = h("div", { role: "status" });
+    const slot = h("div.slot", { role: "status" });
     const cur = EFFORT.find(([k]) => k === now) || EFFORT[0];
     const chips = EFFORT.map(([k, label]) => {
       const b = h(k === cur[0] ? "button.chip.cur" : "button.chip", {
@@ -4377,7 +4410,7 @@
     const [data, st] = [await api("servers"), S.status];
     const first = query.get("first") === "1" || !data.servers.length;
     const out = [];
-    const slot = h("div");
+    const slot = h("div.slot");
 
     if (first) {
       out.push(card(data.servers.length ? "Add another Immich server" : "Add your first Immich server",
@@ -4461,7 +4494,7 @@
   }
 
   function changesCard(changes) {
-    const slot = h("div");
+    const slot = h("div.slot");
     return card("Recent changes",
       h("div.scroll", h("table",
         h("thead", h("tr", h("th", "When"), h("th", "Server"), h("th", "Change"), h("th.r", ""))),
@@ -4539,7 +4572,7 @@
       const confirm = h("input.in", { id: "srv-confirm", type: "text", autocomplete: "off", spellcheck: "false" });
       const confirmRow = h("label.f", { for: "srv-confirm", hidden: true }, `Type ${x ? x.id : "the name"} to confirm the new account`, confirm);
       const result = h("div", { "aria-live": "polite" });
-      const errSlot = h("div");
+      const errSlot = h("div.slot");
       const test = btn("Test connection", { kind: "g", icon: "refresh" });
       const save = btn("Save", { icon: "save", disabled: true });
       let passed = null; // the check that passed, for exactly these fields
@@ -4698,7 +4731,7 @@
     const cur = h("input.in", { id: "pw-old", type: "password", autocomplete: "current-password", required: true });
     const nw = h("input.in", { id: "pw-new", type: "password", autocomplete: "new-password", required: true, minlength: "12", "aria-describedby": "pw-rule" });
     const again = h("input.in", { id: "pw-again", type: "password", autocomplete: "new-password", required: true });
-    const slot = h("div", { role: "status" }, flashFor("password"));
+    const slot = h("div.slot", { role: "status" }, flashFor("password"));
     const submit = h("button.btn", { type: "submit" }, "Change password");
     const form = h("form.ed", {
       onsubmit: (e) => {
@@ -4729,7 +4762,7 @@
   // The address for "Forgot password?" links. The page never gets the saved
   // address back, only whether there is one.
   function emailCard(mail) {
-    const slot = h("div", { role: "status" }, flashFor("email"));
+    const slot = h("div.slot", { role: "status" }, flashFor("email"));
     const addr = h("input.in", { id: "em-addr", type: "email", autocomplete: "email", maxlength: "254", spellcheck: "false", required: true });
     const save = h("button.btn", { type: "submit" }, mail.email_set ? "Replace address" : "Save address");
     const ready = mail.configured && mail.public_url_set;
@@ -4785,7 +4818,7 @@
         id: "tf-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code",
         pattern: "[0-9 ]{6,7}", maxlength: "7", required: true,
       });
-      const slot = h("div", { role: "status" });
+      const slot = h("div.slot", { role: "status" });
       const main = h("button.btn", { type: "submit" }, "Turn on");
       const form = h("form", {
         onsubmit: (e) => {
@@ -4809,7 +4842,7 @@
   }
 
   function twoFactorCard(sec) {
-    const slot = h("div", { role: "status" }, flashFor("totp"));
+    const slot = h("div.slot", { role: "status" }, flashFor("totp"));
     const tf = sec.two_factor || {};
     if (!tf.on) {
       const on = btn("Turn on two-factor", { onclick: () => act(on, slot, async () => {
@@ -4872,7 +4905,7 @@
   }
 
   function passkeysCard(sec) {
-    const slot = h("div", { role: "status" }, flashFor("passkeys"));
+    const slot = h("div.slot", { role: "status" }, flashFor("passkeys"));
     const keys = sec.passkeys || [];
     const supported = AUTH.passkeys && !!window.PublicKeyCredential;
     const addB = btn("Add a passkey", { onclick: () => act(addB, slot, async () => {
@@ -4955,7 +4988,7 @@
   }
 
   function sessionsCard(sec) {
-    const slot = h("div", { role: "status" }, flashFor("sessions"));
+    const slot = h("div.slot", { role: "status" }, flashFor("sessions"));
     const s = sec.sessions || {};
     const others = Number(s.others || 0);
     const out = btn("Sign out other browsers", { kind: "g", onclick: () => act(out, slot, async () => {
@@ -5040,7 +5073,7 @@
   let notifyFlash = null;
 
   function notifyCard(n, c) {
-    const slot = h("div", { role: "status" }, notifyFlash && notifyFlash[0] === c.channel ? notifyFlash[1] : null);
+    const slot = h("div.slot", { role: "status" }, notifyFlash && notifyFlash[0] === c.channel ? notifyFlash[1] : null);
     const name = NOTIFY_NAMES[c.channel];
     const st = c.state;
     const pills = [st === "on" ? pill("On", "ok") : st === "needs_test" ? pill("Needs a new test", "warn") : st === "off" ? pill("Off") : pill("Not set up")];

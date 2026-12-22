@@ -470,7 +470,7 @@
     }
     const go = (r) => location.replace(r.go);
     if (v.go) { go(v); return box(h("p.note", "Going back to Claude.")); }
-    const slot = h("div", { role: "status" });
+    const slot = h("div.slot", { role: "status" });
     const yes = btn("Allow", { onclick: () => act(yes, slot, () => withPassword({
       title: `Link ${v.name}?`, body: `${v.to} can then use Siftar as set below, until you disconnect it.`, ok: "Allow",
     }, async (password) => go(await api("ai/oauth/allow", { ...ask, password })))) });

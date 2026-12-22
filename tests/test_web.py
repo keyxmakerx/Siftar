@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -15,7 +16,8 @@ APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
 AI_JS = (WEB_DIR / "ai.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + MAP
+MOTION = (WEB_DIR / "motion.js").read_text()
+JS = APP_JS + ACCURACY_JS + AI_JS + MAP + MOTION
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
@@ -156,3 +158,67 @@ def test_tag_places_dont_move_or_overlap():
         check=True,
     )
     assert got.stdout.split() == ["0", "0", "0"]
+
+
+def test_every_progress_bar_has_a_name():
+    # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
+    for js in (APP_JS, ACCURACY_JS, AI_JS):
+        for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
+            assert call[-1] in '`"', call
+
+
+def test_message_slots_are_marked():
+    # The quiet refresh keeps a button and the slot for its messages together.
+    # It knows a slot by its class.
+    for js in (APP_JS, ACCURACY_JS):
+        for name in set(re.findall(r"\bact\([\w.]+(?:\([^)]*\))?, (\w+),", js)):
+            made = re.findall(rf"const {name} = h\(\"([\w.]+)\"", js)
+            assert made and all(m.endswith(".slot") or m == "span" for m in made), name
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_refresh_keeps_what_moves_and_never_an_old_button():
+    got = subprocess.run(  # noqa: S603 - our own file and script
+        ["node", str(Path(__file__).parent / "refresh.mjs"), str(WEB_DIR / "motion.js")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {
+        "glides": True,
+        "kept": True,
+        "order": "Job 8,Job 7",
+        "state": True,
+        "held": "40 90",
+        "alike": True,
+        "together": True,
+        "elsewhere": 16,
+        "reason": "shift",
+        "box": True,
+        "around": True,
+        "waits": "0,false,true,false,true,true",
+        "last": "false,false,0,true,true",
+    }
+
+
+def test_parts_that_keep_their_buttons_say_what_those_act_on():
+    # In a part with data-k, an old button stays while data-v is the same. So
+    # data-v names all it acts on or quotes, also where the button looks the same.
+    job = re.search(r"const jobNow = \(j\) => (.+);", APP_JS)[1]
+    assert all(x in job for x in ("j.state", "j.reason", "j.updated_at"))
+    assert APP_JS.count('"data-k": `job-') == APP_JS.count('"data-v": jobNow(j)') == 2
+    card = APP_JS.split("function autotagCard(")[1].split('"data-k"')[0]
+    quoted = set(
+        re.findall(r"\bat\.(\w+)", APP_JS.split("function autotagOn(")[1].split("\n  }\n")[0])
+    )
+    named = card.split("const now = [")[1].split("]")[0]
+    assert quoted and all(f"at.{x}" in named for x in quoted | {"on", "can_switch_on"})
+    assert set(re.findall(r'data-k": [`"]([\w]+)', APP_JS)) == {"job", "steps", "uploads"}
+
+
+def test_opening_a_page_goes_through_its_turn():
+    body = APP_JS.split("async function render(full) {")[1].split("\n  }\n")[0]
+    take, done = body.index("turn.take(full)"), body.index("turn.done(t)")
+    assert take < body.index("await SCREENS[p]") < done < body.index("arrive()")

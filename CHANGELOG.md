@@ -15,9 +15,25 @@ notes on the GitHub releases page.
   applies right away, also to a job that is running, and changes only how long
   jobs take, not the tags.
 
+### Changed
+
+- The web page is calmer. While a job runs, only what changed is redrawn, so
+  progress bars glide, numbers count up, and text you selected stays selected.
+  Opening another page keeps the one before until the new one is ready,
+  without a flash of grey blocks, and Back returns to where you had scrolled.
+  Nothing moves when your device asks for less motion.
+
 ### Fixed
 
 - The theme buttons in Settings show the new choice as soon as you press one.
+- Labels like "Dry run" and "Reads only" can be seen on grey cards, and the
+  green, amber and red ones are easier to read.
+- Your own tags no longer shows a stray "null" under a tag's results.
+- Text sits in the middle of buttons, and what you type in a field looks like
+  the text around it. Server addresses no longer break in the middle of a word.
+- Screen readers get a name for every progress bar and for Open Immich on a
+  phone, and headings come in order. The Accuracy page no longer slides
+  sideways on a tablet.
 
 ## [0.1.0-beta.8] - 2026-12-22
 
