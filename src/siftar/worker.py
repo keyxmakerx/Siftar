@@ -155,8 +155,9 @@ def run_one(
 class Pool:
     """Runs the queue for ``loop``: one job at a time, or several models at once.
 
-    Only score jobs (a model looking at photos) run side by side: they write
-    nothing to Immich, and each keeps its own scores. Each has its own thread,
+    Only score jobs (a model looking at photos) run side by side, and next to
+    them one search for piles, which uses Immich's picture model: they write
+    nothing to Immich, and each keeps its own results. Each has its own thread,
     database connection and Immich client. Everything else runs alone, in the
     order it was queued. With one model at a time, the default, there is never
     more than one job.
@@ -199,12 +200,9 @@ class Pool:
         self._room = room
 
         def fits(row: sqlite3.Row) -> bool:
-            if row["kind"] != JobKind.SCORE.value:
+            if row["kind"] != JobKind.SCORE.value and not _finds_piles(row):
                 return False
-            same = any(
-                (r["instance"], _model(r)) == (row["instance"], _model(row))
-                for r in self.running.values()
-            )
+            same = any(_works_as(r) == _works_as(row) for r in self.running.values())
             return len(self.running) < room and not same
 
         while (row := claim(conn, fits)) is not None:
@@ -226,8 +224,20 @@ class Pool:
         self._ended.put((job_id, fault))
 
 
-def _model(row: sqlite3.Row) -> str:
-    return str(json.loads(row["params"] or "{}").get("model", ""))
+def _finds_piles(row: sqlite3.Row) -> bool:
+    from .learned.piles import FIND
+
+    return (
+        row["kind"] == JobKind.PILES.value and json.loads(row["params"] or "{}").get("step") == FIND
+    )
+
+
+def _works_as(row: sqlite3.Row) -> tuple[str, ...]:
+    """What two jobs side by side may not both be: the same model on the same
+    server, or two searches for piles (each needs a lot of memory)."""
+    if _finds_piles(row):
+        return ("piles",)
+    return ("score", row["instance"], str(json.loads(row["params"] or "{}").get("model", "")))
 
 
 def _run_claimed(
@@ -359,6 +369,10 @@ def _run_claimed(
                 from .learned.job import run_learn_job
 
                 run_learn_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.PILES:
+                from .learned.find import run_piles_job
+
+                run_piles_job(conn, cfg, instance, client, job_id, **kw)
             elif kind is JobKind.CHECK:
                 from .check.job import run_check_job
 
@@ -666,10 +680,12 @@ def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
     needs any more, close rounds whose job ended badly."""
     from .check.store import tidy
     from .learned.answers import tidy as tidy_answers
+    from .learned.piles import tidy as tidy_piles
 
     try:
         tidy(conn, cfg, between_jobs=True)
         tidy_answers(conn, cfg, between_jobs=True)
+        tidy_piles(conn, cfg)
     except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
         safelog.emit(WORKER_FAILED, **safelog.exc_fields(exc))
 

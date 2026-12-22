@@ -4,9 +4,11 @@ Learning and re-scoring a learned tag need each item's CLIP embedding, and
 asking Immich's machine-learning service again for every retrain would load
 it for nothing. So the embeddings that learned tags use are kept here, as
 float16, keyed by the CLIP model. They are never logged, reported, exported
-or sent anywhere. They go when the CLIP model changes, when an item has left
-Immich (a library check no longer sees it), or when a server has no learned
-tags left. Style routing on its own keeps none.
+or sent anywhere. Finding piles of photos without tags (piles.py)
+uses them too. They go when the CLIP model changes, when an item has left
+Immich (a library check no longer sees it), or when nothing needs them any
+more: the server has no learned tags, and no search for piles in the last 30
+days (``drop_unused``). Style routing on its own keeps none.
 """
 
 from __future__ import annotations
@@ -268,3 +270,14 @@ def tidy(conn: sqlite3.Connection, instance: str, clip_model: str) -> int:
             (instance, instance, last["created_at"] if last else ""),
         ).rowcount
     return gone
+
+
+def drop_unused(conn: sqlite3.Connection, instance: str) -> int:
+    """Drop a server's embeddings if neither a learned tag nor a search for
+    piles needs them. Call inside a transaction. Returns how many went."""
+    from .piles import live
+
+    taught = conn.execute("SELECT 1 FROM learned_tags WHERE instance = ?", (instance,)).fetchone()
+    if taught is not None or live(conn, instance):
+        return 0
+    return conn.execute("DELETE FROM embeddings WHERE instance = ?", (instance,)).rowcount

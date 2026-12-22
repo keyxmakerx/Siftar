@@ -857,4 +857,84 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, album_id)
     ) WITHOUT ROWID
     """,
+    # 29: piles of look-alike photos without tags (see learned/piles.py). All of
+    # it is ids and numbers, never in logs, reports, job params or audit rows.
+    # pile_searches: the last finished search of a server. pile_candidates: the
+    # work list of one that isn't finished; "usual" marks ordinary photos taken
+    # to compare with, "untagged" those to group. pile_items: "ord" is how typical
+    # it is (0: most), "close" one that isn't in the pile but looks a lot like it.
+    # learned_examples: the examples of an own tag made from a pile. A round of
+    # yes or no is now about an own tag or a pile. Rounds are short-lived, so
+    # their tables are made anew; the answers stay.
+    """
+    CREATE TABLE pile_searches (
+        instance    TEXT PRIMARY KEY REFERENCES instances(id),
+        job_id      INTEGER NOT NULL REFERENCES jobs(id),
+        code        TEXT,                           -- why there are no piles
+        models      TEXT,                           -- as in teach_rounds
+        clip        TEXT NOT NULL,
+        list        INTEGER NOT NULL,               -- version of the leave-alone list
+        most        INTEGER NOT NULL,               -- a photo with this many tags counts
+        photos      INTEGER NOT NULL,               -- without tags
+        compared    INTEGER NOT NULL,
+        waiting     INTEGER NOT NULL,               -- not looked at by every model
+        at          TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE pile_candidates (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        untagged    INTEGER NOT NULL,
+        usual       INTEGER NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE piles (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        number      INTEGER NOT NULL,               -- "Pile 3"
+        different   INTEGER NOT NULL,               -- photos, near copies counted once
+        hidden      INTEGER NOT NULL DEFAULT 0      -- "Not useful": not offered again
+    );
+    CREATE TABLE pile_items (
+        pile_id     INTEGER NOT NULL REFERENCES piles(id),
+        asset_id    TEXT NOT NULL,
+        ord         INTEGER NOT NULL,
+        close       INTEGER NOT NULL DEFAULT 0,
+        answer      TEXT,                           -- yes, no, unsure
+        PRIMARY KEY (pile_id, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE learned_examples (
+        learned_id  INTEGER NOT NULL REFERENCES learned_tags(id),
+        asset_id    TEXT NOT NULL,
+        close       INTEGER NOT NULL DEFAULT 0,     -- never learned from, either way
+        PRIMARY KEY (learned_id, asset_id)
+    ) WITHOUT ROWID;
+    DROP TABLE teach_items;
+    DROP TABLE teach_rounds;
+    CREATE TABLE teach_rounds (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        learned_id  INTEGER REFERENCES learned_tags(id),
+        pile_id     INTEGER REFERENCES piles(id),
+        instance    TEXT NOT NULL,
+        version     INTEGER,                        -- whose scores picked the pictures
+        state       TEXT NOT NULL,                  -- sampling, fetching, ready, closed
+        code        TEXT,                           -- why it closed, when not finished
+        job_id      INTEGER REFERENCES jobs(id),
+        models      TEXT,                           -- as in check_rounds
+        safety      TEXT,                           -- as in check_rounds
+        answered    INTEGER,                        -- how many, once closed
+        created_at  TEXT NOT NULL,
+        ready_at    TEXT,
+        closed_at   TEXT,
+        CHECK ((learned_id IS NULL) != (pile_id IS NULL))
+    );
+    CREATE TABLE teach_items (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id    INTEGER NOT NULL REFERENCES teach_rounds(id),
+        asset_id    TEXT NOT NULL,
+        ord         INTEGER NOT NULL,
+        state       TEXT NOT NULL,                  -- wait, ready, done, dropped
+        token       TEXT
+    );
+    CREATE INDEX teach_items_round ON teach_items(round_id, ord)
+    """,
 ]

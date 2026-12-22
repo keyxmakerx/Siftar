@@ -11,7 +11,11 @@ never reads them, and this module never reads or writes the accuracy check's.
 The two do share the RAM disk (check/pictures.py) and the child-safety check
 of every picture (check/gate.py).
 
-One round is open at a time, over all learned tags. Its states are those of
+A round can also be about a pile of look-alike photos (piles.py) that has no
+name yet: does this photo belong with the others? Those answers are kept with
+the pile, and become answers about the tag when it gets a name.
+
+One round is open at a time, over all learned tags and piles. Its states are those of
 the accuracy check: ``sampling``, ``fetching``, ``ready``, ``closed``.
 Answers are per-asset results: they stay in this database, and logs, reports,
 job params and audit rows hold round numbers and counts only.
@@ -90,15 +94,27 @@ def start(conn: sqlite3.Connection, cfg: Config, learned_id: int) -> tuple[int, 
             raise AnswersRefused("teach_open")
         if lstore._busy(conn, learned_id):
             raise lstore.LearnedRefused(lstore.Refused.BUSY)
-        rid = int(
-            conn.execute(
-                "INSERT INTO teach_rounds(learned_id, instance, version, state, created_at)"
-                " VALUES (?, ?, ?, 'sampling', ?)",
-                (learned_id, t["instance"], version, utcnow()),
-            ).lastrowid
-            or 0
-        )
+        rid = new_round(conn, t["instance"], learned_id=learned_id, version=version)
     return rid, _queue(conn, rid, learned_id, t["instance"], "learned.ask")
+
+
+def new_round(
+    conn: sqlite3.Connection,
+    instance: str,
+    *,
+    learned_id: int | None = None,
+    pile_id: int | None = None,
+    version: int | None = None,
+) -> int:
+    """A round for the worker to fill. Call inside a transaction."""
+    return int(
+        conn.execute(
+            "INSERT INTO teach_rounds(learned_id, pile_id, instance, version, state, created_at)"
+            " VALUES (?, ?, ?, ?, 'sampling', ?)",
+            (learned_id, pile_id, instance, version, utcnow()),
+        ).lastrowid
+        or 0
+    )
 
 
 def _folder(cfg: Config) -> None:
@@ -107,13 +123,17 @@ def _folder(cfg: Config) -> None:
         raise AnswersRefused(trouble)
 
 
-def _queue(conn: sqlite3.Connection, rid: int, lid: int, instance: str, action: str) -> int:
+def _queue(conn: sqlite3.Connection, rid: int, lid: int | None, instance: str, action: str) -> int:
+    """The job that fills a round, about an own tag or (no ``lid``) a pile."""
+    about: dict[str, str | int] = {"step": STEP, "round": rid}
+    if lid is not None:
+        about["learned"] = lid
     jid = create_job(
         conn,
-        JobKind.LEARN,
+        JobKind.PILES if lid is None else JobKind.LEARN,
         JobMode.DRY_RUN,
         instance=instance,
-        params={"learned": lid, "step": STEP, "round": rid},
+        params=about,
     )
     with tx(conn):
         conn.execute("UPDATE teach_rounds SET job_id = ? WHERE id = ?", (jid, rid))
@@ -130,7 +150,7 @@ def fetch_again(conn: sqlite3.Connection, cfg: Config, round_id: int) -> int:
     if not gate.round_current(conn, cfg, rnd):
         close(conn, cfg, round_id, "models_changed")
         raise AnswersRefused("models_changed")
-    if lstore._busy(conn, rnd["learned_id"]):
+    if rnd["learned_id"] is not None and lstore._busy(conn, rnd["learned_id"]):
         raise lstore.LearnedRefused(lstore.Refused.BUSY)
     with tx(conn):
         for it in _items(conn, round_id, "ready"):
@@ -178,9 +198,15 @@ def next_item(conn: sqlite3.Connection, cfg: Config, round_id: int) -> dict[str,
     """The next picture to ask about. ``state``: ask, waiting, needs_pictures, closed."""
     tidy(conn, cfg)
     rnd = round_row(conn, round_id)
-    name = lstore.row(conn, rnd["learned_id"])["name"]
-    tag = f"{LEARNED_FAMILY}/{name}"
-    out: dict[str, Any] = {"round": round_id, "kind": "teach", "tag": tag}
+    out: dict[str, Any] = {"round": round_id}
+    if rnd["pile_id"] is not None:
+        from .piles import about
+
+        out |= {"kind": "pile", "ask": None, "pile": about(conn, rnd["pile_id"])}
+    else:
+        name = lstore.row(conn, rnd["learned_id"])["name"]
+        tag = f"{LEARNED_FAMILY}/{name}"
+        out |= {"kind": "teach", "tag": tag, "ask": tag}
     if rnd["state"] == "ready" and not gate.round_current(conn, cfg, rnd):
         close(conn, cfg, round_id, "models_changed")
         rnd = round_row(conn, round_id)
@@ -203,7 +229,6 @@ def next_item(conn: sqlite3.Connection, cfg: Config, round_id: int) -> dict[str,
                 **out,
                 "state": "ask",
                 "item": it["id"],
-                "ask": tag,
                 "can_undo": _last(conn, cfg, round_id) is not None,
             }
         close(conn, cfg, round_id, None)
@@ -248,18 +273,33 @@ def answer(conn: sqlite3.Connection, cfg: Config, item_id: int, value: str) -> N
         if rnd["state"] != "ready" or item_row(conn, item_id)["state"] != "ready":
             raise AnswersRefused("check_not_open")
         conn.execute("UPDATE teach_items SET state = 'done' WHERE id = ?", (item_id,))
-        conn.execute(
-            "INSERT INTO teach_answers(learned_id, instance, asset_id, answer, answered_at)"
-            " VALUES (?, ?, ?, ?, ?) ON CONFLICT(learned_id, asset_id) DO UPDATE SET"
-            " answer = excluded.answer, answered_at = excluded.answered_at, used_in = NULL",
-            (rnd["learned_id"], rnd["instance"], it["asset_id"], value, utcnow()),
-        )
+        if rnd["pile_id"] is not None:
+            _pile_answer(conn, rnd["pile_id"], it["asset_id"], value)
+        else:
+            save(conn, rnd["learned_id"], rnd["instance"], it["asset_id"], value)
         # Only the last answered picture stays, so that answer can be undone.
         conn.executemany(
             "UPDATE teach_items SET token = NULL WHERE id = ?", [(b["id"],) for b in before]
         )
     for b in before:
         pictures.drop(cfg.check.pictures_dir, b["token"])
+
+
+def save(conn: sqlite3.Connection, lid: int, instance: str, asset_id: str, value: str) -> None:
+    """Keep an answer about an own tag. Call inside a transaction."""
+    conn.execute(
+        "INSERT INTO teach_answers(learned_id, instance, asset_id, answer, answered_at)"
+        " VALUES (?, ?, ?, ?, ?) ON CONFLICT(learned_id, asset_id) DO UPDATE SET"
+        " answer = excluded.answer, answered_at = excluded.answered_at, used_in = NULL",
+        (lid, instance, asset_id, value, utcnow()),
+    )
+
+
+def _pile_answer(conn: sqlite3.Connection, pile: int, asset_id: str, value: str | None) -> None:
+    conn.execute(
+        "UPDATE pile_items SET answer = ? WHERE pile_id = ? AND asset_id = ?",
+        (value, pile, asset_id),
+    )
 
 
 def _kept(conn: sqlite3.Connection, round_id: int) -> list[sqlite3.Row]:
@@ -283,6 +323,8 @@ def back(conn: sqlite3.Connection, cfg: Config, round_id: int) -> None:
         raise AnswersRefused("no_last_answer")
     with tx(conn):
         conn.execute("UPDATE teach_items SET state = 'ready' WHERE id = ?", (it["id"],))
+        if rnd["pile_id"] is not None:
+            _pile_answer(conn, rnd["pile_id"], it["asset_id"], None)
         conn.execute(
             "DELETE FROM teach_answers WHERE learned_id = ? AND asset_id = ?",
             (rnd["learned_id"], it["asset_id"]),
@@ -365,6 +407,16 @@ def any_given(conn: sqlite3.Connection, learned_id: int) -> bool:
     )
 
 
+def allowed(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    """Whether an item may be learned from: not stopped for child safety, and
+    not on the leave-alone list."""
+    return not (
+        held(conn, instance, asset_id)
+        or leave.listed(conn, instance, asset_id)
+        or scores.safety_flagged(conn, instance, asset_id)
+    )
+
+
 def usable(
     conn: sqlite3.Connection, learned_id: int, *, new: bool = False
 ) -> tuple[set[str], set[str]]:
@@ -381,12 +433,8 @@ def usable(
         " AND t.answer IN ('yes', 'no') AND (t.used_in IS NULL OR ? = 0)",
         (learned_id, int(new)),
     ).fetchall():
-        inst, a = r["instance"], r["asset_id"]
-        if (
-            held(conn, inst, a)
-            or leave.listed(conn, inst, a)
-            or scores.safety_flagged(conn, inst, a)
-        ):
+        a = r["asset_id"]
+        if not allowed(conn, r["instance"], a):
             continue
         (yes if r["answer"] == "yes" else no).add(a)
     return yes, no
@@ -487,21 +535,26 @@ def view(conn: sqlite3.Connection, learned_id: int) -> dict[str, Any]:
     last = conn.execute(
         "SELECT * FROM teach_rounds WHERE learned_id = ? ORDER BY id DESC LIMIT 1", (learned_id,)
     ).fetchone()
-    now: dict[str, Any] | None = None
-    if last is not None and last["state"] != "closed":
-        job = conn.execute("SELECT state FROM jobs WHERE id = ?", (last["job_id"],)).fetchone()
-        now = {
-            "id": last["id"],
-            "state": last["state"],
-            "job": last["job_id"],
-            "job_state": job["state"] if job else None,
-            "list_unread": leave.unread(conn, last["instance"]),
-            **progress(conn, last["id"]),
-        }
+    now = open_view(conn, last)
     return {
         "answers": int(n),
         "new_yes": len(yes),
         "new_no": len(no),
         "open": now,
         "last_code": last["code"] if last is not None and now is None else None,
+    }
+
+
+def open_view(conn: sqlite3.Connection, rnd: sqlite3.Row | None) -> dict[str, Any] | None:
+    """How far a round is, or None if it is closed."""
+    if rnd is None or rnd["state"] == "closed":
+        return None
+    job = conn.execute("SELECT state FROM jobs WHERE id = ?", (rnd["job_id"],)).fetchone()
+    return {
+        "id": rnd["id"],
+        "state": rnd["state"],
+        "job": rnd["job_id"],
+        "job_state": job["state"] if job else None,
+        "list_unread": leave.unread(conn, rnd["instance"]),
+        **progress(conn, rnd["id"]),
     }

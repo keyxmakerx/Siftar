@@ -11,7 +11,8 @@ part, because a job can wait in the queue for hours.
 Left out: jobs that are short or keep their results in memory until the end
 (find photos, tag map), an undo (a new one only does what is left), and jobs
 another part of Siftar takes further by itself (batches for new uploads,
-learned tags, accuracy checks, changes AI apps ask for).
+learned tags, accuracy checks, changes AI apps ask for). Of the two jobs for
+piles only the search keeps its place.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ KINDS = frozenset(
         JobKind.CAPTION,
         JobKind.SPEECH,
         JobKind.JUDGE,
+        JobKind.PILES,
     }
 )
 # These pick the items nobody has looked at yet, so they start from the top:
@@ -76,9 +78,15 @@ def was_continued(row: sqlite3.Row) -> bool:
     return bool(_params(row).get(CONTINUED))
 
 
+def _continuable(row: sqlite3.Row) -> bool:
+    p = _params(row)
+    # Filling a round for the marking screen is short, and its round is over.
+    return JobKind(row["kind"]) in KINDS and not p.get("auto") and "round" not in p
+
+
 def keeps_place(row: sqlite3.Row) -> bool:
     """Whether a job of this kind can be continued if it is stopped now."""
-    if JobKind(row["kind"]) not in KINDS or _params(row).get("auto"):
+    if not _continuable(row):
         return False
     return row["pause_reason"] is None or PauseReason(row["pause_reason"]) in HARMLESS
 
@@ -93,7 +101,7 @@ def refusal(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> str | No
     """Why this stopped job can't go on, as a code for the page. None: it can."""
     if not stopped(row):
         return "not_paused"
-    if JobKind(row["kind"]) not in KINDS or _params(row).get("auto") or covered(row) is None:
+    if not _continuable(row) or covered(row) is None:
         return "stopped_no_place"
     if _replaced(conn, row):
         return "stopped_replaced"
@@ -145,7 +153,7 @@ def may_start(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> bool:
     live = row["mode"] == JobMode.LIVE.value
     if live and not again:
         return True  # paused or cut off, never stopped: the worker's own checks
-    if JobKind(row["kind"]) not in KINDS:
+    if not _continuable(row):
         return True
     return not outdated(conn, cfg, row) and (not live or _dry_run_counts(conn, cfg, row))
 
@@ -159,6 +167,11 @@ def _outdated(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> bool:
         return False
     if kind is JobKind.SCORE:
         return mstore.active_version(conn, str(_params(row).get("model"))) is None
+    if kind is JobKind.PILES:
+        from .learned import piles
+
+        now = piles.basis(conn, cfg, str(row["instance"]), int(_params(row)["most"]))
+        return now != row["rules_version"]
     if kind in worker.DESCRIBE_KINDS and worker.describe_stale(conn, cfg, row, True):
         return True
     if kind is JobKind.JUDGE and worker.judge_stale(
@@ -217,6 +230,8 @@ def _about(row: sqlite3.Row) -> Any:
         return {k: v for k, v in p.items() if k not in _ABOUT_THE_RUN}
     if row["kind"] in (JobKind.SCORE.value, JobKind.JUDGE.value):
         return p.get("model")
+    if row["kind"] == JobKind.PILES.value:
+        return p.get("step")
     return None
 
 

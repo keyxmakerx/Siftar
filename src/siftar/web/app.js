@@ -1931,7 +1931,7 @@
   }
 
   // Jobs that keep their place when you stop them (see carry_on.py).
-  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"];
+  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge", "piles"];
   const laterLine = (j) => (KEEPS_PLACE.includes(j.kind) && !j.auto ? " You can continue it later from where it was, also after an update." : "");
 
   // A new dry run of the same kind, on the same server (for a job that

@@ -72,6 +72,10 @@ class CheckCode(enum.StrEnum):
 class SourceKind(enum.StrEnum):
     TAG = "tag"
     ALBUM = "album"
+    # A pile of look-alike photos Siftar found (see piles.py). Its photos are in
+    # learned_examples: there is no such tag or album in Immich, and the source
+    # has no name.
+    PILE = "pile"
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,8 @@ def clean_source(kind: str, raw: str, parent: str) -> tuple[SourceKind, str]:
         k = SourceKind(kind)
     except ValueError:
         raise LearnedRefused(Refused.SOURCE) from None
+    if k is SourceKind.PILE:
+        raise LearnedRefused(Refused.SOURCE)  # only made by naming a pile
     name = str(raw).strip()
     if k is SourceKind.TAG:
         name = name.strip("/")
@@ -173,27 +179,38 @@ def create(
     name = clean_name(name)
     k, src = clean_source(kind, source, parent)
     words = clean_phrase(phrase)
-    now = utcnow()
     with tx(conn):
-        n = conn.execute(
-            "SELECT COUNT(*) FROM learned_tags WHERE instance = ?", (instance,)
-        ).fetchone()[0]
-        if n >= MAX_PER_SERVER:
-            raise LearnedRefused(Refused.TOO_MANY)
-        taken = conn.execute(
-            "SELECT 1 FROM learned_tags WHERE instance = ? AND lower(name) = lower(?)",
-            (instance, name),
-        ).fetchone()
-        if taken:
-            raise LearnedRefused(Refused.NAME_TAKEN)
-        cur = conn.execute(
-            "INSERT INTO learned_tags(instance, name, source_kind, source_name, phrase,"
-            " check_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
-            (instance, name, k.value, src, words, now, now),
-        )
-        lid = int(cur.lastrowid or 0)
-        _audit(conn, "learned.create")
-    return lid
+        return insert(conn, instance, name, k, src, words)
+
+
+def insert(
+    conn: sqlite3.Connection,
+    instance: str,
+    name: str,
+    kind: SourceKind,
+    source: str,
+    words: str | None,
+) -> int:
+    """The row of a new learned tag, from checked values. Call inside a transaction."""
+    now = utcnow()
+    n = conn.execute(
+        "SELECT COUNT(*) FROM learned_tags WHERE instance = ?", (instance,)
+    ).fetchone()[0]
+    if n >= MAX_PER_SERVER:
+        raise LearnedRefused(Refused.TOO_MANY)
+    taken = conn.execute(
+        "SELECT 1 FROM learned_tags WHERE instance = ? AND lower(name) = lower(?)",
+        (instance, name),
+    ).fetchone()
+    if taken:
+        raise LearnedRefused(Refused.NAME_TAKEN)
+    cur = conn.execute(
+        "INSERT INTO learned_tags(instance, name, source_kind, source_name, phrase,"
+        " check_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+        (instance, name, kind.value, source, words, now, now),
+    )
+    _audit(conn, "learned.create")
+    return int(cur.lastrowid or 0)
 
 
 def change_source(
@@ -211,6 +228,7 @@ def change_source(
             " WHERE id = ?",
             (k.value, src, utcnow(), learned_id),
         )
+        conn.execute("DELETE FROM learned_examples WHERE learned_id = ?", (learned_id,))
         _audit(conn, "learned.source")
 
 
@@ -408,6 +426,7 @@ def remove(conn: sqlite3.Connection, learned_id: int, *, actor: str) -> None:
     """Delete a learned tag that is off. Its versions, scores and answers go too;
     tags it wrote stay until a tag run removes them (it is no longer planned) or undo."""
     from . import answers
+    from .embed import drop_unused
 
     with tx(conn):
         t = row(conn, learned_id)
@@ -416,18 +435,14 @@ def remove(conn: sqlite3.Connection, learned_id: int, *, actor: str) -> None:
         if _busy(conn, learned_id):
             raise LearnedRefused(Refused.BUSY)
         answers.delete(conn, learned_id)
+        conn.execute("DELETE FROM learned_examples WHERE learned_id = ?", (learned_id,))
         conn.execute("DELETE FROM learned_versions WHERE learned_id = ?", (learned_id,))
         conn.execute(
             "DELETE FROM scores WHERE instance = ? AND model = ?",
             (t["instance"], model_name(learned_id)),
         )
         conn.execute("DELETE FROM learned_tags WHERE id = ?", (learned_id,))
-        left = conn.execute(
-            "SELECT COUNT(*) FROM learned_tags WHERE instance = ?", (t["instance"],)
-        ).fetchone()[0]
-        if not left:
-            # Nothing learns from this server any more: its embeddings go.
-            conn.execute("DELETE FROM embeddings WHERE instance = ?", (t["instance"],))
+        drop_unused(conn, t["instance"])
         _audit(conn, "learned.remove", actor=actor)
 
 

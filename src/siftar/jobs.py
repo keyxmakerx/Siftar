@@ -48,6 +48,7 @@ class JobKind(enum.StrEnum):
     LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
     AI_CHANGE = "ai_change"  # a change an AI app asked for (see ai/changes.py)
     CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
+    PILES = "piles"  # find look-alike photos without tags (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):
@@ -92,6 +93,7 @@ MODEL_KINDS = frozenset(
         JobKind.SCORE,
         JobKind.ROUTE,
         JobKind.LEARN,
+        JobKind.PILES,
         JobKind.OCR,
         JobKind.CAPTION,
         JobKind.SPEECH,
