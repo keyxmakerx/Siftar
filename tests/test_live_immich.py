@@ -36,13 +36,17 @@ import pytest
 from PIL import Image
 from test_scoring import NAME, install_model
 
+from siftar import autotag
+from siftar.config import load
 from siftar.db import connect, tx
 from siftar.describe import blocks
 from siftar.health import BreakerConfig, CircuitBreaker
 from siftar.immich.client import ImmichClient
+from siftar.instances import make_client
 from siftar.leave import store as leave
 from siftar.leave.guard import UNDO
 from siftar.models.store import ModelStore
+from siftar.worker import run_one
 
 URL = os.environ.get("SIFTAR_LIVE_IMMICH", "").rstrip("/")
 IMAGE = os.environ.get("SIFTAR_LIVE_IMAGE", "")
@@ -564,4 +568,72 @@ def test_the_other_calls_siftar_makes(live):
         c.remove_from_album(album, a)
         assert c.album_members(album) == []
         main.call("DELETE", f"/albums/{album}")
+    settles_at(main, before)
+
+
+def test_new_uploads_are_tagged_and_sorted_by_themselves(live):
+    """The whole way: a photo comes in, the worker tags it, the rules sort it."""
+    main, s = live.main, live.siftar
+    before = main.snapshot()
+    rules = (
+        '[[rules]]\ntitle = "Sky"\nwhen = { all = ["Scene/Sky"] }\n'
+        'then = { album = "New sky", rating = 4 }\n'
+    )
+    (s.home / "rules/rules.toml").write_text(rules)
+    where = ("--instance", "main")
+    tag_job, _ = tag_everything(live)
+    assert s("autotag", "on", "main")["on"]
+    assert s("autorules", "on", "main", code=2) == {"refused": "dry_run_required"}
+    s("rules", "plan", *where)
+    assert s("autorules", "on", "main", code=2) == {"refused": "needs_real_run"}
+    full = s("rules", "apply", *where, "--confirm-large")["job"]
+    assert s("autorules", "on", "main")["on"]
+    ready = main.snapshot()
+
+    when = dt.datetime(2026, 2, 1, 12, tzinfo=dt.UTC)
+    new = {
+        c: main.upload(picture(COLOURS[c], 200 + k), 200 + k, when + dt.timedelta(days=k))
+        for k, c in enumerate(("Sky", "Grass"))
+    }
+    for i in new.values():
+        wait_for(
+            lambda i=i: (
+                main.http.get(f"/assets/{i}/thumbnail", params={"size": "preview"}).is_success
+            ),
+            "previews",
+        )
+    fresh = {i: v for i, v in main.snapshot().items() if i in new.values()}
+
+    # The worker's idle step and its jobs, until both batches are through.
+    cfg = load(s.home / "siftar.toml")
+    conn = connect(cfg.db_path)
+    try:
+        for _ in range(4):
+            autotag.tend(conn, cfg, lambda c, n: make_client(c, c.instance(n)), force=True)
+            while run_one(conn, cfg) is not None:
+                pass
+        sorted_by = [
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM jobs WHERE kind = 'reorganize' AND params LIKE '%\"auto\"%'"
+                " AND state = 'done'"
+            )
+        ]
+    finally:
+        conn.close()
+    assert len(sorted_by) == 1
+    want = {i: dict(v) for i, v in (ready | fresh).items()}
+    for colour, i in new.items():
+        want[i]["tags"] = [f"Siftar/Scene/{colour}"]
+    tagged = {i: dict(v) for i, v in want.items()}
+    want[new["Sky"]] |= {"albums": ["Siftar: New sky"], "rating": 4}
+    settles_at(main, want)
+
+    s.undo("rules", sorted_by[0], *where)
+    settles_at(main, tagged)
+    s("autorules", "off", "main")
+    s("autotag", "off", "main")
+    s.undo("rules", full, *where)
+    main.call("DELETE", "/assets", json={"ids": list(new.values()), "force": True})
+    s.undo("tag", tag_job, *where)
     settles_at(main, before)

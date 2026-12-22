@@ -4,7 +4,8 @@ The API never runs a job itself. It writes a ``pending`` row; the worker
 claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
 since its dry run is not run: it pauses with ``rules_changed``. So does a
-batch of tag new uploads whose model versions changed since it was queued.
+batch of tag new uploads whose model versions changed since it was queued, and
+a batch of rules on new uploads whose tag setup did.
 Jobs run one at a time, except that several models may look at photos at the
 same time, each in a thread of its own, if the operator allows it (see Pool).
 When idle, the worker also tends model updates and tag new uploads; between
@@ -249,6 +250,7 @@ def _run_claimed(
     safelog.emit(WORKER_CLAIMED, job=Ref(f"job-{job_id}"), kind=kind)
     try:
         auto = live and kind is JobKind.TAG and bool(params.get("auto"))
+        sorting = live and kind is JobKind.REORGANIZE and bool(params.get("auto"))
         if kind in DESCRIBE_KINDS and _describe_stale(conn, cfg, row, live):
             set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
             return job_id
@@ -262,6 +264,12 @@ def _run_claimed(
             from .autotag import batch_stale
 
             if batch_stale(conn, cfg, row):
+                set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
+                return job_id
+        if sorting:
+            from . import autorules
+
+            if autorules.batch_stale(conn, cfg, row):
                 set_state(conn, job_id, JobState.PAUSED, PauseReason.RULES_CHANGED)
                 return job_id
         if kind is JobKind.TAG_MAP:
@@ -281,6 +289,18 @@ def _run_claimed(
                 from .autotag import run_batch
 
                 run_batch(
+                    conn,
+                    cfg,
+                    instance,
+                    client,
+                    job_id,
+                    confirm=bool(params.get("confirm")),
+                    **kw,
+                )
+            elif sorting:
+                from . import autorules
+
+                autorules.run_batch(
                     conn,
                     cfg,
                     instance,
@@ -505,7 +525,8 @@ def tend_servers(
 def tend_autotag(
     conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
 ) -> None:
-    """Tag new uploads: check switched-on servers that are due, queue batches."""
+    """Tag new uploads: check switched-on servers that are due, queue batches,
+    and (if switched on) sort what they tagged with the rules."""
     from .autotag import AUTOTAG_FAILED, tend
 
     try:

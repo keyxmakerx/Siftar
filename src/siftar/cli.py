@@ -506,27 +506,28 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_autotag(cfg: Config, args: argparse.Namespace) -> int:
-    from . import autotag
+    from . import autorules, autotag
     from .server_settings import effective
 
     conn = _open(cfg)
     cfg = effective(cfg, conn)
     cfg.instance(args.instance)  # KeyError for an unknown server
+    it = autorules if args.command == "autorules" else autotag
     if args.autotag_command == "on":
         try:
-            autotag.switch_on(conn, cfg, args.instance)
-        except autotag.CannotSwitchOn as exc:
+            it.switch_on(conn, cfg, args.instance)
+        except it.CannotSwitchOn as exc:
             _out({"refused": exc.reason.value})
             return 2
     elif args.autotag_command == "off":
-        autotag.switch_off(conn, args.instance)
+        it.switch_off(conn, args.instance)
     if args.autotag_command != "status":
         with tx(conn):
             conn.execute(
                 "INSERT INTO audit(at, actor, action) VALUES (?, 'cli', ?)",
-                (utcnow(), f"autotag.{args.autotag_command}"),
+                (utcnow(), f"{args.command}.{args.autotag_command}"),
             )
-    _out(autotag.view(conn, cfg, args.instance))
+    _out(it.view(conn, cfg, args.instance))
     return 0
 
 
@@ -1025,6 +1026,14 @@ def build_parser() -> argparse.ArgumentParser:
         ("off", "switch off; items found so far wait"),
     ):
         atsub.add_parser(verb, help=text).add_argument("instance")
+    sar = sub.add_parser("autorules", help="sort new uploads with your rules (off by default)")
+    arsub = sar.add_subparsers(dest="autotag_command", required=True)
+    for verb, text in (
+        ("status", "counts and state"),
+        ("on", "switch on, or approve again (needs tag new uploads and a full rules run)"),
+        ("off", "switch off; items found so far wait"),
+    ):
+        arsub.add_parser(verb, help=text).add_argument("instance")
     sx = sub.add_parser("ocr", help="read text in pictures into descriptions (off by default)")
     osub = sx.add_subparsers(dest="ocr_command", required=True)
     osub.add_parser("status", help="switched on or not, and how many pictures have Siftar text")
@@ -1162,6 +1171,7 @@ _COMMANDS = {
     "api": cmd_api,
     "worker": cmd_worker,
     "autotag": cmd_autotag,
+    "autorules": cmd_autotag,
     "ocr": cmd_ocr,
     "captions": cmd_captions,
     "judge": cmd_judge,
