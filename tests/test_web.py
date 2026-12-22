@@ -191,8 +191,34 @@ def test_refresh_keeps_what_moves_and_never_an_old_button():
         "kept": True,
         "order": "Job 8,Job 7",
         "state": True,
+        "held": "40 90",
         "alike": True,
         "together": True,
+        "elsewhere": 16,
+        "reason": "shift",
         "box": True,
         "around": True,
+        "waits": "0,false,true,false,true,true",
+        "last": "false,false,0,true,true",
     }
+
+
+def test_parts_that_keep_their_buttons_say_what_those_act_on():
+    # In a part with data-k, an old button stays while data-v is the same. So
+    # data-v names all it acts on or quotes, also where the button looks the same.
+    job = re.search(r"const jobNow = \(j\) => (.+);", APP_JS)[1]
+    assert all(x in job for x in ("j.state", "j.reason", "j.updated_at"))
+    assert APP_JS.count('"data-k": `job-') == APP_JS.count('"data-v": jobNow(j)') == 2
+    card = APP_JS.split("function autotagCard(")[1].split('"data-k"')[0]
+    quoted = set(
+        re.findall(r"\bat\.(\w+)", APP_JS.split("function autotagOn(")[1].split("\n  }\n")[0])
+    )
+    named = card.split("const now = [")[1].split("]")[0]
+    assert quoted and all(f"at.{x}" in named for x in quoted | {"on", "can_switch_on"})
+    assert set(re.findall(r'data-k": [`"]([\w]+)', APP_JS)) == {"job", "steps", "uploads"}
+
+
+def test_opening_a_page_goes_through_its_turn():
+    body = APP_JS.split("async function render(full) {")[1].split("\n  }\n")[0]
+    take, done = body.index("turn.take(full)"), body.index("turn.done(t)")
+    assert take < body.index("await SCREENS[p]") < done < body.index("arrive()")

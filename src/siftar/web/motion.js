@@ -46,12 +46,12 @@ window.SiftarMotion = (() => {
   // stays selected.
   //
   // Buttons, fields and the slots for their messages have code behind them
-  // that knows which job, day or model they are for. So they are kept only
-  //   - when the whole part they are in is the same to the letter, or
-  //   - inside a keyed part, when each one is the same and in the same place.
-  // data-k says which thing a keyed part is about, and data-v holds whatever
-  // else its buttons act on. If one can't be kept, all of them are replaced,
-  // because they may work together.
+  // that knows more than they show: which job they are for, or what a dry run
+  // counted. So as soon as anything on the page differs, all of them are
+  // replaced, except in a keyed part. data-k says which thing such a part is
+  // about, and data-v holds everything its buttons act on or quote that can
+  // change. While both are the same, and each button, field and slot in the
+  // part is the same and in the same place, they stay.
   const CODED = "button, input, select, textarea, .slot";
   const keyed = (n) => n instanceof Element && n.hasAttribute("data-k");
   const coded = (n) => n instanceof Element && (n.matches(CODED) || [...n.children].some((x) => !keyed(x) && coded(x)));
@@ -60,16 +60,16 @@ window.SiftarMotion = (() => {
     : keyed(n) ? `${n.tagName} ${n.getAttribute("data-k")}` : `${n.tagName} .${n.classList[0] || ""}`);
   const labelOf = (b) => [b.className, b.disabled, b.title, b.getAttribute("aria-label"), b.textContent].join("|");
 
-  // Whether the old buttons, fields and slots can stay for the new ones.
-  function fits(was, now, inKeyed) {
+  // Whether the buttons, fields and slots in a keyed part can stay.
+  function fits(was, now) {
     const old = [...was.childNodes].filter(loose);
     const next = [...now.childNodes].filter(loose);
     return old.length === next.length && old.every((x, i) => {
       const y = next[i];
       if (same(x, y)) return true;
-      if (!inKeyed || kindOf(x) !== kindOf(y)) return false;
+      if (kindOf(x) !== kindOf(y)) return false;
       if (x.matches("button")) return labelOf(x) === labelOf(y);
-      return x.matches(".slot") || (!x.matches(CODED) && fits(x, y, true));
+      return x.matches(".slot") || (!x.matches(CODED) && fits(x, y));
     });
   }
 
@@ -80,7 +80,7 @@ window.SiftarMotion = (() => {
     if (!(now instanceof Element)) { was.data = now.data; return was; }
     if (was.matches("button")) return was; // fits() made sure of it
     if (was.matches("svg, input, select, textarea")) return now;
-    if (keyed(now) && (was.getAttribute("data-v") !== now.getAttribute("data-v") || !fits(was, now, true))) return now;
+    if (keyed(now) && (was.getAttribute("data-v") !== now.getAttribute("data-v") || !fits(was, now))) return now;
     const from = Number(was.getAttribute("data-n"));
     for (const { name } of [...was.attributes]) if (!now.hasAttribute(name) && name !== "style") was.removeAttribute(name);
     // The page's own rules forbid setting a style attribute as text.
@@ -126,7 +126,34 @@ window.SiftarMotion = (() => {
   }
 
   // Bring el up to date with next, an element that holds what el should hold.
-  const update = (el, next) => patch(el, [...next.childNodes], fits(el, next, false));
+  function update(el, next) {
+    const old = [...el.childNodes];
+    const kids = [...next.childNodes];
+    if (old.length !== kids.length || !old.every((x, i) => same(x, kids[i]))) patch(el, kids, false);
+  }
 
-  return { riseIn, update };
+  // Whose turn it is to show a page: the last one that asked. Only a quiet
+  // refresh never overtakes a page that is still opening, which would then
+  // miss its start at the top. It waits, and done() says that one did.
+  function turns() {
+    let last = 0;
+    let opening = 0;
+    let waits = false;
+    return {
+      take(full) {
+        if (!full && opening) { waits = true; return 0; }
+        last += 1;
+        if (full) { opening = last; waits = false; }
+        return last;
+      },
+      mine: (t) => t === last,
+      done(t) {
+        if (t !== opening) return false;
+        opening = 0;
+        return waits;
+      },
+    };
+  }
+
+  return { riseIn, update, turns };
 })();

@@ -96,7 +96,7 @@
     return el;
   }
 
-  const { riseIn, update } = window.SiftarMotion;
+  const { riseIn, update, turns } = window.SiftarMotion;
   const fmt = new Intl.NumberFormat();
   const num = (n) => fmt.format(Number(n) || 0);
   const nb = (n) => h("b.n", { "data-n": Number(n) || 0 }, num(n));
@@ -1585,7 +1585,7 @@
   }
 
   const SCREENS = {};
-  let renderSeq = 0;
+  const turn = turns();
   let shown = null; // the address the page last showed
 
   // Pages that move on their own. The others are mostly forms, so a refresh
@@ -1640,15 +1640,17 @@
       const at = document.activeElement;
       if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
-    const seq = ++renderSeq;
+    const t = turn.take(full);
+    if (!t) return;
     // The page before stays until this one is ready. Grey blocks only show if
     // that takes long enough to notice.
     let slow = 0;
     if (full) {
       place = "";
-      slow = setTimeout(() => { if (seq === renderSeq && mainEl) mainEl.replaceChildren(...skeleton()); }, SLOW_MS);
+      slow = setTimeout(() => { if (turn.mine(t) && mainEl) mainEl.replaceChildren(...skeleton()); }, SLOW_MS);
     }
     let out;
+    let again = false;
     try {
       out = await SCREENS[p](...routeArgs());
     } catch (e) {
@@ -1656,14 +1658,16 @@
       out = [h("div.head", h("h1", "Couldn't load this page")), errorLine(e, () => render(true))];
     } finally {
       clearTimeout(slow);
+      again = turn.done(t);
     }
-    if (seq !== renderSeq || !mainEl) return; // a newer render won, or signed out
+    if (!turn.mine(t) || !mainEl) return; // a newer render won, or signed out
     if (full) {
       mainEl.replaceChildren(...[].concat(out).filter(Boolean));
       arrive();
       if (shown !== location.hash) riseIn(mainEl, 6, 170);
       shown = location.hash;
       mainEl.focus({ preventScroll: true });
+      if (again) render(false);
       return;
     }
     // Mid-click, or a dialog opened while this loaded: the next tick does it.
@@ -1673,6 +1677,13 @@
 
   function head(title, ...actions) {
     return h("div.head", h("h1", title), actions.length ? h("div.end", ...actions) : null);
+  }
+
+  // A heading whose button knows nothing but the page it is on, so it can stay.
+  function steadyHead(title, ...actions) {
+    const el = head(title, ...actions);
+    el.dataset.k = "head";
+    return el;
   }
 
   const matches = (...texts) => !S.q || texts.join(" ").toLowerCase().includes(S.q);
@@ -1825,6 +1836,10 @@
     return null;
   }
 
+  // Everything the buttons of a job act on or quote. Its counts and reason
+  // stay as they are until it moves on, and then updated_at is new.
+  const jobNow = (j) => [j.state, j.reason || "", j.state === "running" ? "" : j.updated_at].join(" ");
+
   function jobCard(j, onChange) {
     const slot = h("div.slot");
     const c = j.counts || {};
@@ -1858,7 +1873,7 @@
     ].join(", ") + (j.state === "paused" || (j.state === "failed" && j.reason) ? `. ${reasonName(j.reason)}.` : "");
     const keys = keysFor(j);
     const pills = [looksOnly(j) ? pill("Reads only") : modePill(j.mode), j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason)];
-    return h("section.card.job", { "data-k": `job-${j.id}`, "data-v": `${j.state} ${j.reason || ""}` },
+    return h("section.card.job", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
       h("h3", jobTitle(j), ...pills),
       acts,
       h("p", desc),
@@ -2016,7 +2031,7 @@
       : nothing ? "Nothing to write."
         : w && w.undone && previewed ? "You undid the last real run."
           : "Check the preview and press Write for real. You can undo it.";
-    return h("section.card", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${v.run ? `${v.run.job} ${v.run.state}` : ""}` },
+    return h("section.card", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${run ? `${run.id} ${jobNow(run)}` : ""}` },
       h("div.head", h("h2", "Tag your library"), h("div.end", ...acts)),
       h("p.say", say), slot,
       h("ol.flow",
@@ -2251,7 +2266,9 @@
     if (!at.on && !at.can_switch_on && at.refused) {
       parts.push(checkLine("warn", "Not ready to switch on", AT_REFUSED[at.refused] || words(at.refused)));
     }
-    return h("section.card", h("h2", "Tag new uploads"), ...parts, slot);
+    // What the switch and the buttons act on, and what their questions quote.
+    const now = [at.on, at.state, at.waiting_reason, at.can_switch_on, at.dry_run, at.poll_minutes, at.batch_size, at.daily_cap];
+    return h("section.card", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, h("h2", "Tag new uploads"), ...parts, slot);
   }
 
   function backendName(b) {
@@ -2338,7 +2355,7 @@
     const ids = new Set([...now, ...yours].map((j) => j.id));
     const rest = list.filter((j) => !ids.has(j.id));
     const out = [
-      head("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
+      steadyHead("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
       stepsStrip(),
     ];
     if (!list.length) {
@@ -2396,14 +2413,13 @@
       const what = looksOnly(j) ? "It only reads, and writes nothing to Immich."
         : j.mode === "dry_run" ? `It's a dry run: it writes nothing. When it is done, its counts and safety checks show here, with ${isUndo ? "Undo for real" : "Write for real"}.`
           : isUndo ? `It puts back what job #${j.target} changed.` : "It's a real run: it writes the changes in steps, and you can undo it from History.";
-      return [
+      return [h("div.part", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
         head(title, j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason), s),
         h("p.say", what),
         j.state === "pending" ? queueLine(j) : progressBlock(j),
         pairLine(j),
         countRow(c, keysFor(j), modeOf(j)),
-        slot,
-      ];
+        slot)];
     }
 
     const help = j.state === "paused" ? continueHelp(j) : null;
@@ -3400,7 +3416,7 @@
     const ready = withRole("source").length > 0 && withRole("target").length > 0;
     const list = (await jobs()).filter((j) => j.kind === "transfer");
     const out = [
-      head("Transfers", btn("New transfer", {
+      steadyHead("Transfers", btn("New transfer", {
         icon: "plus", disabled: !ready,
         onclick: async () => { const id = await transferDialog(); if (id) location.hash = `#/plan/${id}`; },
       })),

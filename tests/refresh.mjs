@@ -41,11 +41,15 @@ class Element extends Node {
 }
 Object.assign(globalThis, { Element, Node });
 await import(process.argv[2]);
-const { update } = window.SiftarMotion;
+const { update, turns } = window.SiftarMotion;
 const h = (sel, attrs, ...kids) => {
   const [tag, ...cls] = sel.split("."), el = new Element(tag);
   if (cls.length) el.setAttribute("class", cls.join(" "));
-  for (const [k, v] of Object.entries(attrs)) if (k === "css") el.style.cssText = v; else el.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "css") el.style.cssText = v;
+    else if (k === "about") el.about = v; // what a button's code knows, and doesn't show
+    else el.setAttribute(k, v);
+  }
   for (const k of kids) el.insertBefore(typeof k === "string" ? new Text(k) : k, null);
   return el;
 };
@@ -69,6 +73,16 @@ say.order = find(p, "h3").map((x) => x.textContent).join();
 update(p, page(job(7, "paused", 20)));
 say.state = find(p, "button").length === 1 && find(p, "button")[0] !== stop && find(p, ".slot")[0] !== slot;
 
+// The same state again, but the job moved on in between: its question quotes
+// new counts, and the button looks as it did.
+const held = (at, n) => page(h("section.card", { "data-k": "job-7", "data-v": `paused judge_holds ${at}` },
+  h("div.act", {}, h("button.btn", { about: n }, "Confirm and continue")), h("div.slot", {})));
+p = held("10:00", 40);
+update(p, held("10:00", 40));
+const first = find(p, "button")[0].about;
+update(p, held("10:05", 90));
+say.held = `${first} ${find(p, "button")[0].about}`;
+
 // Rows that look alike but are about different days: never the old button.
 const day = (d) => h("tr", {}, h("td", {}, d), h("td", {}, h("button.btn", {}, "Undo this day")));
 const days = (...d) => page(h("button.chip", {}, "All"), h("section.card", {}, h("table", {}, ...d.map(day))), h("div.slot", {}));
@@ -81,6 +95,19 @@ update(p, now);
 const got = [...find(p, "button"), ...find(p, ".slot")];
 say.together = got.length === 4 && got.every((x, i) => x === fresh[i]) && ![chip, undo, msg].some((x) => got.includes(x));
 
+// A card with the same letters, while only another part of the page changed:
+// its switch asks about dry run 13, and the newer one is 16.
+const uploads = (say_, run) => page(h("p", {}, say_), h("section.card", {}, h("h2", {}, "Tag new uploads"), h("input", { about: run }), h("div.slot", {})));
+p = uploads("Dry run 13 is ready.", 13);
+update(p, uploads("Dry run 16 is ready.", 16));
+say.elsewhere = find(p, "input")[0].about;
+
+// The same for a heading's button, when only the line under it changed.
+const paused = (why) => page(h("div.head", {}, h("h1", {}, "Real run"), h("button.btn", { about: why }, "Confirm and continue")), h("p", {}, `Paused: ${why}.`));
+p = paused("large");
+update(p, paused("shift"));
+say.reason = find(p, "button")[0].about;
+
 // A box ticked since is put back to what Siftar says.
 const sw = (on) => { const i = h("input", {}); i.checked = on; return page(h("label", {}, i, "Tag new uploads")); };
 p = sw(true);
@@ -88,10 +115,18 @@ update(p, sw(false));
 say.box = find(p, "input")[0].checked === false;
 
 // Around things that stay, parts can come and go.
-const mixed = (...k) => page(h("div.head", {}, h("button", {}, "New")), ...k.map((x) => h("p", {}, x)), h("div.slot", {}));
+const mixed = (...k) => page(h("section.card", { "data-k": "mixed", "data-v": "" }, h("div.head", {}, h("button", {}, "New")), ...k.map((x) => h("p", {}, x)), h("div.slot", {})));
 p = mixed("a", "b");
 const [add] = find(p, "button"), [note] = find(p, ".slot");
 for (const l of [["b"], [], ["c", "d", "e"]]) update(p, mixed(...l));
 say.around = p.textContent === "Newcde" && find(p, "button")[0] === add && find(p, ".slot")[0] === note;
+
+// A quiet refresh never overtakes a page that is still opening. It comes after.
+const turn = turns();
+const quiet = turn.take(false), open = turn.take(true);
+say.waits = [turn.take(false), turn.mine(quiet), turn.mine(open), turn.done(quiet), turn.done(open), turn.take(false) > open].join();
+// The last page asked for wins, and the one before doesn't end its wait.
+const one = turn.take(true), two = turn.take(true);
+say.last = [turn.done(one), turn.mine(one), turn.take(false), turn.mine(two), turn.done(two)].join();
 
 console.log(JSON.stringify(say));

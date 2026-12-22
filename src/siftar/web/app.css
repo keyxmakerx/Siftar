@@ -55,7 +55,8 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .side .safe a.wk:hover{background:none;text-decoration:underline}
 .wk.warn{color:var(--warn)}
 .dot.busy{background:var(--pr);animation:pulse 1.4s ease-in-out infinite}
-main>div:empty{display:none}
+main>div:empty,.part>div:empty{display:none}
+.part{display:contents}
 main:focus{outline:none}
 main{padding:14px 20px 28px 8px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:40px}
