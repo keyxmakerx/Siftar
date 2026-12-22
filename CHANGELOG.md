@@ -25,6 +25,12 @@ notes on the GitHub releases page.
   switches back. When no cutoff is good enough, or there are too few answers,
   the page says so.
 
+### Fixed
+
+- A model that is switched on and knows child-safety labels, but isn't in the
+  mapping file, now looks at new uploads too, before they are tagged. What it
+  flags gets no tags, but before this you had to run it yourself.
+
 ### Changed
 
 - Clearer names for two jobs: "Check library" is now **Find photos**, and "Test

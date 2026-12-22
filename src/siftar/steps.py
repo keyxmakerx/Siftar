@@ -7,6 +7,9 @@ counts and states for the page. ``start`` queues the first job, and the worker
 calls ``go_on`` after each one, which queues the next. It stops at the dry
 run: writing to Immich always takes a separate press of Write for real.
 
+The models are the ones the mapping uses, and any other that is switched on and
+knows child-safety labels: it adds no tags, but what it flags gets none either.
+
 Each job is made only when the one before it is done, so a job that pauses,
 fails or is stopped holds up the ones after it instead of letting the preview
 run on half the scores. Every job here is an ordinary one, with the ordinary
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from typing import Any
 
 from . import safelog
@@ -34,6 +38,10 @@ STEPS_FAILED = Event("steps.failed", Level.ERROR)
 OPEN = (JobState.PENDING.value, JobState.RUNNING.value, JobState.PAUSED.value)
 # What the page can't read for itself: it has no access to the model files.
 MODELS_KV = "steps.models"
+# The page asks every few seconds while a job runs, and counting reads every
+# item once per model: keep a server's counts this long, unless a job ended.
+COUNTS_S = 10.0
+_counts: dict[tuple[str, str], tuple[float, str, tuple[int, list[dict[str, Any]]]]] = {}
 
 
 class CannotStart(Exception):  # noqa: N818 - an answer for the page, not a fault
@@ -154,13 +162,17 @@ def go_on(conn: sqlite3.Connection, cfg: Config, job_id: int) -> int | None:
     kind, instance = JobKind(row["kind"]), row["instance"]
     if kind not in (JobKind.INVENTORY, JobKind.SCORE) or _open_run(conn, instance) is not None:
         return None
+    from .tagging.job import safety_only_models
+
     try:
         m = _mapping(cfg)
         if m is None:
             return None  # the page says the mapping can't be read
         note_models(conn, cfg)
         after = str(_params(row).get("model", "")) if kind is JobKind.SCORE else ""
-        model = next((n for n in sorted(_versions(conn, m)) if n > after), None)
+        versions = _versions(conn, m)
+        look = {**versions, **safety_only_models(conn, cfg, versions)}
+        model = next((n for n in sorted(look) if n > after), None)
         if model is not None:
             return _queue(conn, cfg, instance, JobKind.SCORE, model)
         return _queue(conn, cfg, instance, JobKind.TAG)
@@ -174,10 +186,12 @@ def go_on(conn: sqlite3.Connection, cfg: Config, job_id: int) -> int | None:
 
 def note_models(conn: sqlite3.Connection, cfg: Config) -> None:
     """The worker notes, for each model switched on, what decides which items it
-    looks at: whether it hears sound, and the styles it is kept to."""
+    looks at (whether it hears sound, and the styles it is kept to), and whether
+    it knows child-safety labels."""
     from .scoring.job import style_filter
     from .scoring.labels import model_labels
     from .scoring.sound import is_sound
+    from .tagging.job import safety_models
 
     active = {
         r["name"]: r["version"]
@@ -186,19 +200,27 @@ def note_models(conn: sqlite3.Connection, cfg: Config) -> None:
     }
     had = _noted(conn)
     key = {"routing": cfg.routing.enabled}
-    if had.get("key") == key and {n: d["version"] for n, d in had["models"].items()} == active:
+    same = {n: d["version"] for n, d in had["models"].items()} == active
+    if had.get("key") == key and same and not any(d["unread"] for d in had["models"].values()):
         return
     store = mstore.ModelStore(cfg.models.dir)
+    safety = safety_models(cfg, active)
     models: dict[str, Any] = {}
     for name, version in active.items():
-        doc: dict[str, Any] = {"version": version, "sound": False, "styles": []}
+        doc: dict[str, Any] = {
+            "version": version,
+            "sound": False,
+            "styles": [],
+            "safety": name in safety,  # also when its labels can't be read
+            "unread": False,
+        }
         try:
             m = store.get_manifest(name, version)
             doc["sound"] = is_sound(m)
             if m.styles and not doc["sound"]:
                 doc["styles"] = sorted(style_filter(cfg, m, model_labels(store, m)[0]).styles)
         except (KeyError, OSError, ValueError, TypeError, SiftarError):
-            pass  # can't be read: shown as looking at everything
+            doc["unread"] = True  # shown as looking at everything; read again next time
         models[name] = doc
     with tx(conn):
         kv_set(conn, MODELS_KV, json.dumps({"key": key, "models": models}, sort_keys=True))
@@ -253,6 +275,31 @@ def _looked(
         "failed": int(row["failed"]),
         "videos_only": sound,
     }
+
+
+def _count(
+    conn: sqlite3.Connection, cfg: Config, instance: str, look: dict[str, str], since: str
+) -> tuple[int, list[dict[str, Any]]]:
+    """Items found, and how far each model is; from the last few seconds if
+    nothing they depend on ended or changed since."""
+    ended = conn.execute(
+        "SELECT COUNT(*), MAX(updated_at) FROM jobs WHERE state NOT IN ('pending', 'running')"
+    ).fetchone()
+    of = json.dumps(
+        [since, sorted(look.items()), list(ended), kv_get(conn, MODELS_KV), cfg.video.enabled]
+    )
+    key = (str(cfg.db_path), instance)
+    had = _counts.get(key)
+    if had is not None and had[1] == of and time.monotonic() - had[0] < COUNTS_S:
+        return had[2]
+    items = conn.execute(
+        "SELECT COUNT(*) FROM assets WHERE instance = ? AND seen_at >= ?"
+        " AND type IN ('image', 'video')",
+        (instance, since),
+    ).fetchone()[0]
+    got = int(items), [_looked(conn, cfg, instance, n, v, since) for n, v in sorted(look.items())]
+    _counts[key] = (time.monotonic(), of, got)
+    return got
 
 
 # -- the page ------------------------------------------------------------------------
@@ -318,12 +365,15 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     m = _mapping(cfg)
     versions = _versions(conn, m) if m is not None else {}
     since = seen_since(conn, instance)
-    items = conn.execute(
-        "SELECT COUNT(*) FROM assets WHERE instance = ? AND seen_at >= ?"
-        " AND type IN ('image', 'video')",
-        (instance, since),
-    ).fetchone()[0]
-    models = [_looked(conn, cfg, instance, n, v, since) for n, v in sorted(versions.items())]
+    # From the worker's note: models outside the mapping that check for minors.
+    noted = _noted(conn)["models"]
+    safety_only = {
+        n: noted[n]["version"]
+        for n in _unmapped(conn, versions)
+        if noted.get(n, {}).get("safety") and noted[n]["version"] == mstore.active_version(conn, n)
+    }
+    items, looked = _count(conn, cfg, instance, {**versions, **safety_only}, since)
+    models = [{**x, "safety_only": x["name"] in safety_only} for x in looked]
     blocked = _blocked(conn, cfg, instance)
     preview = _preview(conn, cfg, instance, m)
     run = _open_run(conn, instance)
@@ -347,9 +397,9 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         "instance": instance,
         "next": nxt,
         "blocked": blocked,
-        "found": {"at": since or None, "items": int(items)},
+        "found": {"at": since or None, "items": items},
         "models": models,
-        "not_mapped": _unmapped(conn, versions),
+        "not_mapped": [n for n in _unmapped(conn, versions) if n not in safety_only],
         "preview": preview,
         "run": None
         if run is None

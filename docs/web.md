@@ -39,8 +39,10 @@ has already looked at are skipped. If a job pauses, fails or is stopped, the
 ones after it don't start. Step 4 is always yours to start. A preview is out of
 date when the mapping, the models or the scores changed after it.
 
-A model that is switched on but has no lines in the mapping file is named there
-too: it adds no tags until you add some. Items a model couldn't read are counted
+A model that is switched on but has no lines in the mapping file adds no tags.
+If it knows labels from the child-safety list, it looks at your items all the
+same, because an item it flags gets no tags from any model. Otherwise it is
+named there as one that does nothing until you add lines for it. Items a model couldn't read are counted
 and left out for now.
 
 ## Dry runs and real runs

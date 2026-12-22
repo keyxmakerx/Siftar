@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+
 import pytest
 from starlette.testclient import TestClient
 from test_scoring import install_model, png
@@ -13,6 +15,7 @@ from siftar.config import Config
 from siftar.db import tx, utcnow
 from siftar.instances import make_client
 from siftar.models import store as ms
+from siftar.models.manifest import dump_manifest
 from siftar.tagging import scores
 from siftar.testing.mock_immich import MockImmich
 from siftar.worker import run_one
@@ -73,7 +76,9 @@ class Env:
             assert len(done) < 20
         return done
 
-    def view(self) -> dict:
+    def view(self, fresh: bool = True) -> dict:
+        if fresh:  # tests change the database behind the page's back
+            steps._counts.clear()
         r = self.http.get("/api/steps?instance=main", headers=AUTH)
         assert r.status_code == 200
         return r.json()
@@ -273,6 +278,79 @@ def test_a_sound_model_counts_videos_only(env, monkeypatch):
     steps.note_models(env.conn, env.cfg)
     m = env.view()["models"][0]
     assert m["videos_only"] and m["total"] == 1
+
+
+def _safety_model(env) -> None:
+    """A second model, not in the mapping, that says "child" for one picture."""
+    m = install_model(env.cfg.models.dir, labels=["child", "grass", "sunset", "night", "snow", "x"])
+    store = ms.ModelStore(env.cfg.models.dir)
+    other = m.model_copy(update={"name": "other-tagger"})
+    shutil.copytree(store.final_dir(m), store.final_dir(other))
+    store.manifest_path("other-tagger", "1.0.0").write_text(dump_manifest(other))
+    env.model()  # writes the ordinary labels back under its own name
+    env.model("other-tagger")
+
+
+def test_a_safety_model_outside_the_mapping_still_looks(env):
+    # It says "child" for blue pictures; make all but one of them green.
+    _safety_model(env)
+    flagged, *rest = env.immich.asset_ids()
+    for aid in rest:
+        env.immich.previews[aid] = png((0, 255, 0))
+    env.mapping.write_text(
+        MAPPING + '[[labels]]\nmodel = "example-tagger"\nlabel = "grass"\ntag = "Scene/Grass"\n'
+    )
+    env.start()
+    assert env.work_all() == [
+        ("inventory", "done"),
+        ("score", "done"),
+        ("score", "done"),
+        ("tag", "done"),
+    ]
+    v = env.view()
+    assert v["next"] == "review" and v["not_mapped"] == []
+    assert {m["name"]: (m["seen"], m["safety_only"]) for m in v["models"]} == {
+        NAME: (6, False),
+        "other-tagger": (6, True),
+    }
+    counts = env.http.get(f"/api/jobs/{v['preview']['job']}", headers=AUTH).json()["counts"]
+    assert counts["assets_safety_skipped"] == 1 and counts["assets_changed"] == 5
+
+
+def test_a_safety_model_alone_does_not_count_as_mapped(env):
+    _safety_model(env)
+    with tx(env.conn):
+        env.conn.execute("UPDATE models SET status = 'retired' WHERE name = ?", (NAME,))
+    steps.note_models(env.conn, env.cfg)
+    assert env.view()["blocked"] == "models_not_mapped"
+
+
+def test_a_model_that_cannot_be_read_counts_as_a_safety_model(env):
+    env.model()
+    env.model("other-tagger")
+    steps.note_models(env.conn, env.cfg)
+    v = env.view()
+    assert v["not_mapped"] == [] and v["models"][1]["safety_only"]
+
+
+def test_counts_are_kept_for_a_moment(env, monkeypatch):
+    env.model()
+    env.start()
+    env.work()  # the library check; the model is queued
+    now = [100.0]
+    monkeypatch.setattr(steps.time, "monotonic", lambda: now[0])
+    calls = []
+    real = steps._looked
+    monkeypatch.setattr(steps, "_looked", lambda *a: calls.append(1) or real(*a))
+    env.view()
+    env.view(fresh=False)
+    assert len(calls) == 1
+    now[0] += steps.COUNTS_S
+    env.view(fresh=False)
+    assert len(calls) == 2
+    env.work()  # a job ended: counted again at once
+    assert env.view(fresh=False)["models"][0]["seen"] == 6
+    assert len(calls) == 3
 
 
 def test_unknown_server_and_sign_in(env):

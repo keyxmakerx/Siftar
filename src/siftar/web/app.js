@@ -1904,6 +1904,7 @@
       run ? progressBlock(run) : m.total ? bar(m.seen, m.total) : null);
     if (run) add(line, [h("span.note", "Looking now.")]);
     else if (m.total && !m.seen && !m.failed) add(line, [h("span.note.warn", "Hasn't looked at anything yet.")]);
+    if (m.safety_only) add(line, [h("span.note", "Not in your tag mapping, so it adds no tags, but it checks for child safety.")]);
     if (m.failed) add(line, [h("span.note", `${items(m.failed)} couldn't be read, so ${m.failed === 1 ? "it is" : "they are"} left out for now.`)]);
     return line;
   }
@@ -1987,7 +1988,7 @@
       h("p.say", say), slot,
       h("ol.flow",
         step(0, "Find your photos", found ? `${items(v.found.items)} on ${v.instance}. Last checked ${when(v.found.at)}.` : "Siftar lists what is in Immich.", moving(0)),
-        step(1, "Models look at them", v.models.length ? "Each model looks at every item once. After that, only at new ones." : "No model that your tag mapping uses is switched on.",
+        step(1, "Models look at them", v.models.length ? "Each model looks at every item once. After that, only at new ones." : "No model is switched on yet.",
           ...v.models.map((m) => lookLine(m, busy("score") && v.run.state === "running" && v.run.model === m.name ? run : null)),
           v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null,
           run && run.state === "running" ? null : moving(1)),
@@ -4197,7 +4198,7 @@
     const looks = (m) => {
       if (m.status !== "active" || !flow) return "–";
       const x = flow.models.find((y) => y.name === m.name);
-      if (x) return `${num(x.seen)} of ${num(x.total)}${x.videos_only ? " videos" : ""}`;
+      if (x) return `${num(x.seen)} of ${num(x.total)}${x.videos_only ? " videos" : ""}${x.safety_only ? " (child-safety check only)" : ""}`;
       return flow.not_mapped.includes(m.name) ? "Not in your tag mapping" : "–";
     };
     const ms = res.models;

@@ -739,7 +739,7 @@ def run_batch(
 ) -> tuple[int, JobResult]:
     """Score this batch's items with the active models, then tag them for real."""
     from .scoring.job import AssetScorer
-    from .tagging.job import Scope, model_versions, run_tag_job
+    from .tagging.job import Scope, model_versions, run_tag_job, safety_only_models
     from .tagging.vocab import load_mapping
 
     ids = [
@@ -758,10 +758,10 @@ def run_batch(
     kw: dict[str, Any] = {}
     if scorer_factory is not None:
         kw["scorer_factory"] = scorer_factory
-    scorers = [
-        AssetScorer(conn, cfg, instance, client, name, **kw)
-        for name in sorted(model_versions(conn, mapping))
-    ]
+    versions = model_versions(conn, mapping)
+    # Models outside the mapping that know child-safety labels look as well.
+    versions |= safety_only_models(conn, cfg, versions)
+    scorers = [AssetScorer(conn, cfg, instance, client, name, **kw) for name in sorted(versions)]
 
     sorter = _sorter(conn, cfg, instance, client)
     learned = _learned(conn, cfg, instance, client)
