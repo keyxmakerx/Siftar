@@ -117,6 +117,8 @@ other actions:
   it goes on.
 - Siftar trashes an item once. If you take it back out of the trash
   yourself, later runs leave it alone.
+- If an [AI app](ai.md) changed an item's tags, the rule must match both on
+  the models' tags and on the tags as they are now.
 - Undo takes the items back out of the trash.
 
 The API key needs `asset.delete` (which also covers taking items back out

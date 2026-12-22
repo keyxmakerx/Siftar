@@ -129,7 +129,6 @@ class _SourceAsset(AssetRef):
     isFavorite: bool = False  # noqa: N815
     visibility: str = "timeline"
     livePhotoVideoId: str | None = None  # noqa: N815
-    duration: str | None = None
     exifInfo: _ExifSize | None = None  # noqa: N815
 
 
@@ -150,7 +149,6 @@ class SourceFile:
     rating: int | None
     size: int | None
     has_motion_part: bool
-    duration: str | None
     name: str = field(repr=False)
 
 
@@ -178,9 +176,29 @@ class _AlbumList(_Lenient):
     items: list[_AlbumId]
 
 
+class _AlbumUser(_Lenient):
+    user: _AlbumId  # only the id is read
+    role: str
+
+
 class _AlbumOwner(_Lenient):
     id: str
-    ownerId: str  # noqa: N815 - Immich's field name
+    # Before Immich v3 the owner is ``ownerId``; since, a member with that role.
+    ownerId: str | None = None  # noqa: N815 - Immich's field name
+    albumUsers: list[_AlbumUser] = []  # noqa: N815
+
+
+class _AlbumSharing(_AlbumOwner):
+    shared: bool | None = None
+    hasSharedLink: bool | None = None  # noqa: N815
+
+
+class Sharing(enum.IntFlag):
+    """Who else can see an album. What can't be read counts as both."""
+
+    NOBODY = 0
+    PEOPLE = 1
+    LINK = 2
 
 
 class _DupGroup(_Lenient):
@@ -199,6 +217,15 @@ class _NamedAlbum(_Lenient):
 
 class _NamedAlbumList(_Lenient):
     items: list[_NamedAlbum]
+
+
+class _UserAlbum(_AlbumOwner):
+    id: str
+    albumName: str = ""  # noqa: N815
+
+
+class _UserAlbumList(_Lenient):
+    items: list[_UserAlbum]
 
 
 class TagRef(_Lenient):
@@ -531,7 +558,34 @@ class ImmichClient:
             if exc.code in (ErrorCode.HTTP_404, ErrorCode.HTTP_4XX):
                 return None
             raise
-        return self._parse(_AlbumOwner, raw, asset_scoped=False).ownerId
+        a = self._parse(_AlbumOwner, raw, asset_scoped=False)
+        owner = a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None)
+        if owner is None:
+            raise ServiceFault(ErrorCode.BAD_RESPONSE)
+        return owner
+
+    def album_sharing(self, album_id: str) -> Sharing:
+        """Whether other people can see an album, or anyone with a link.
+        Nothing but that is kept: not who, and not the link."""
+        both = Sharing.PEOPLE | Sharing.LINK
+        try:
+            raw = self._request(
+                "GET",
+                f"/albums/{_uuid(album_id)}",
+                asset_scoped=True,
+                params={"withoutAssets": "true"},
+            )
+            a = self._parse(_AlbumSharing, raw, asset_scoped=True)
+        except AssetFault:
+            return both
+        if a.shared is None or a.hasSharedLink is None:
+            return both
+        # "shared" is true for a link as well. Since v3 the owner is one of the users.
+        others = len(a.albumUsers) > (0 if a.ownerId else 1)
+        out = Sharing.LINK if a.hasSharedLink else Sharing.NOBODY
+        if others or (a.shared and not a.hasSharedLink):
+            out |= Sharing.PEOPLE
+        return out
 
     def album_members(self, album_id: str, *, page_size: int = 250) -> list[str]:
         """Ids of the items in one album."""
@@ -583,11 +637,30 @@ class ImmichClient:
         items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
         return sorted(t.id for t in items if t.value == value)
 
+    def tags_matching(self, pick: Callable[[str], bool]) -> dict[str, str]:
+        """Tags whose full path ``pick`` accepts: path -> id. The rest are
+        compared and dropped, never kept."""
+        raw = self._request("GET", "/tags", asset_scoped=False)
+        items = self._parse(_TagList, {"items": raw}, asset_scoped=False).items
+        return {t.value: t.id for t in items if pick(t.value)}
+
     def album_ids_named(self, name: str) -> list[str]:
         """Ids of the albums called exactly ``name``. Other names are dropped unread."""
         raw = self._request("GET", "/albums", asset_scoped=False)
         items = self._parse(_NamedAlbumList, {"items": raw}, asset_scoped=False).items
         return sorted(a.id for a in items if a.albumName == name)
+
+    def albums_of_user(self, user_id: str) -> dict[str, str]:
+        """Id -> name of the albums this user owns. Only for an AI app the
+        operator opened their own albums to; those of others are dropped."""
+        raw = self._request("GET", "/albums", asset_scoped=False)
+        items = self._parse(_UserAlbumList, {"items": raw}, asset_scoped=False).items
+        return {
+            a.id: a.albumName
+            for a in items
+            if (a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None))
+            == user_id
+        }
 
     def upsert_tags(self, paths: list[str]) -> dict[str, str]:
         """Create tags by full path (parents too). Returns path -> id for the paths asked."""
@@ -629,7 +702,6 @@ class ImmichClient:
             rating=ex.rating if ex else None,
             size=ex.fileSizeInByte if ex else None,
             has_motion_part=a.livePhotoVideoId is not None,
-            duration=a.duration,
             name=_upload_name(a.originalFileName, a.id),
         )
 
@@ -643,7 +715,11 @@ class ImmichClient:
         return {r.id: UploadCheck(r.action == "accept", r.assetId, bool(r.isTrashed)) for r in res}
 
     def upload(self, src: SourceFile, path: Path, *, device_id: str = "siftar") -> tuple[str, bool]:
-        """Upload ``path`` as a copy of ``src``. Returns (new id, True if it was a duplicate)."""
+        """Upload ``path`` as a copy of ``src``. Returns (new id, True if it was a duplicate).
+
+        A video's length isn't sent: Immich reads it from the file, and its
+        format differs between versions (text before v3, milliseconds since).
+        """
         data = {
             "deviceAssetId": f"siftar-{src.id}",
             "deviceId": device_id,
@@ -651,8 +727,6 @@ class ImmichClient:
             "fileModifiedAt": src.modified,
             "isFavorite": "true" if src.favorite else "false",
         }
-        if src.duration:
-            data["duration"] = src.duration
         with path.open("rb") as fh:
             raw = self._request(
                 "POST",
@@ -715,7 +789,8 @@ class ImmichClient:
     ) -> Iterator[tuple[list[AssetRef], str | None]]:
         """Yield (page of assets, resume token). Supports page and cursor paging.
 
-        ``album_id`` limits it to one album, ``tag_ids`` to assets with any of the tags.
+        ``album_id`` limits it to one album, ``tag_ids`` to assets that
+        have all of the tags (a tag below one of them counts as it).
         """
         token = start
         while True:

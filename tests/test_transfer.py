@@ -416,3 +416,15 @@ def test_move_from_the_web_page_needs_the_target_typed(two, clock):
     counts = http.get(f"/api/jobs/{u}", headers=AUTH).json()["counts"]
     assert counts["originals_restored"] == 4 and not _trashed(src)
     http.close()
+
+
+@pytest.mark.parametrize("duration", ["0:00:05.00000", 5000, None])
+def test_a_video_copies_whatever_way_its_length_is_told(two, clock, duration):
+    # Text before Immich v3, milliseconds since.
+    c2, conn, src, dst, client = two
+    src.assets[1] |= {"type": "VIDEO", "duration": duration}
+    s, t = client("main"), client("backup")
+    kw = {"sleep": clock.sleep, "clock": clock}
+    run_transfer_job(conn, c2, spec(), s, t, **kw)
+    _, res = run_transfer_job(conn, c2, spec(), s, t, live=True, **kw)
+    assert res.state is JobState.DONE and res.report["copied"] == 3

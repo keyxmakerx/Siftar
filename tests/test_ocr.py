@@ -450,7 +450,9 @@ def test_description_changed_while_reading_is_skipped(env, conn, clock):
     assert immich.description(target) == "typed meanwhile"
 
 
-def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock):
+@pytest.mark.parametrize("seen", [["Hello kid"], ["I am 15", "years old"]])
+def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock, monkeypatch, seen):
+    monkeypatch.setitem(TEXTS, 5, seen)
     c2, client, immich = env
     set_on(conn, Kind.OCR, True)
     kid = immich.asset_ids()[5]
@@ -486,6 +488,64 @@ def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock):
 
     p = _Planner(conn, c2, "main", Mapping.model_validate({}), {}, None)
     assert p.plan(kid).safety_skip
+
+
+PAST_THE_CUT = {
+    "word past max_chars": ["x" * 60, "y" * 60, "Hello kid"],
+    "age past max_chars": ["x" * 60, "y" * 60, "I am 15", "years old"],
+    "word past the line cap": ["x " * 300 + "kid"],
+    "age past the line cap": ["x " * 300 + "15 years old"],
+    "first line longer than max_chars": ["I am 15 years old " + "x" * 100],
+    "age split by a hidden character": ["x" * 60, "y" * 60, "1\u200b5 years old"],
+}
+
+
+@pytest.mark.parametrize("case", PAST_THE_CUT)
+def test_text_too_long_to_write_is_still_checked(env, conn, clock, monkeypatch, case):
+    c2, client, immich = env
+    # The line cap is 500, so those two cases need room for a whole line.
+    room = 2000 if "line cap" in case else 100
+    c2 = c2.model_copy(update={"ocr": c2.ocr.model_copy(update={"max_chars": room})})
+    monkeypatch.setitem(TEXTS, 5, PAST_THE_CUT[case])
+    assert not safety.text_flagged(blocks.clean(PAST_THE_CUT[case], max_chars=room))
+    set_on(conn, Kind.OCR, True)
+    aid = immich.asset_ids()[5]
+    before = immich.description(aid)
+    run(conn, c2, client, clock)
+    _, res = run(conn, c2, client, clock, live=True)
+    assert res.report.counts()["assets_safety_skipped"] == 1
+    assert safety.held(conn, "main", aid) and immich.description(aid) == before
+
+
+@pytest.mark.parametrize("text", [["Hello kid"], ["I am 15", "years old"]])
+@pytest.mark.parametrize("model_too", [False, True])
+def test_a_safety_hit_takes_off_what_an_ai_app_put_on(
+    env, conn, clock, monkeypatch, model_too, text
+):
+    monkeypatch.setitem(TEXTS, 5, text)
+    from ai_helpers import ai_app_put
+
+    from siftar.ai import marks
+    from siftar.ledger import Action, Change, record
+
+    c2, client, immich = env
+    set_on(conn, Kind.OCR, True)
+    kid = immich.asset_ids()[5]
+    aid = ai_app_put(conn, client, kid, "Siftar/Scene/Sun")
+    if model_too:  # a model's tag that an app also put on
+        job = create_job(conn, JobKind.TAG, JobMode.LIVE, instance="main")
+        with tx(conn):
+            tid = immich.tag_id("Siftar/Scene/Sun")
+            record(conn, job, 1, Change("main", kid, Action.TAG_ADD, tid, False, True))
+    run(conn, c2, client, clock)
+    assert "Siftar/Scene/Sun" in immich.tag_values(kid)  # a dry run takes nothing off
+    job, _ = run(conn, c2, client, clock, live=True)
+    assert "Siftar/Scene/Sun" not in immich.tag_values(kid)
+    assert kid not in client.album_members(aid)
+    assert marks.effective(conn, "main", kid) == {} and not marks.albums_of(conn, "main", kid)
+    run_undo(conn, c2, "main", client, job, live=True, sleep=clock.sleep, clock=clock)
+    assert "Siftar/Scene/Sun" not in immich.tag_values(kid)
+    assert kid not in client.album_members(aid)
 
 
 def test_image_safety_scores_also_stop_text(env, conn, clock):

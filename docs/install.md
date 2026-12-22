@@ -61,7 +61,9 @@ the `.gitignore` in Siftar's own repository leaves them out for you.
 All three run as user `1000` with a read-only file system, no Linux
 capabilities and memory limits. The worker is held to 4 CPU cores and a low
 CPU priority so Immich stays responsive; change `cpus` and `mem_limit` in
-`compose.yaml` to suit your machine.
+`compose.yaml` to suit your machine. The captioner's limit is
+`SIFTAR_CAPTIONER_MEMORY` (6 GB unless you set it); a
+[second-opinion](judge.md) model needs `32g`.
 
 ## 2. Make the keys
 
@@ -99,8 +101,11 @@ later and paste it in with **Edit** on the web page.
 | Rules: use one of your own albums (adopt) | `album.read` (only the album's id and owner are read, never its name) |
 | Rules: duplicates as stacks | `duplicate.read`, `asset.read`, `stack.create`, `stack.read`, `stack.delete` |
 | Rules: duplicates in an album | `duplicate.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
+| AI access: names and counts | nothing more; if you hide tags, `tag.read` and `asset.read`; if you open your own tags and albums to an app, `tag.read` and `album.read` |
+| AI access: changing tags | `asset.read`, `tag.read`, `tag.create`, `tag.asset` |
+| AI access: changing albums | `asset.read`, `tag.read`, `album.read`, `album.create`, `album.update` (rename), `albumAsset.create`, `albumAsset.delete` |
 | Transfers: the source server | `asset.read`, `asset.download`, `album.read`, `tag.read` |
-| Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `server.storage` |
+| Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` (undo), `server.storage` |
 | Transfers in move mode: also on the source | `asset.delete` |
 
 Never tick `all`. Siftar can't reach Immich's locked folder, whatever the key
@@ -364,6 +369,32 @@ docker compose run --rm siftar tag check-mapping
    looks off.
 3. Do the same for your rules on the **Rules** page.
 4. Anything Siftar did can be undone from **History and undo**.
+
+### Accuracy check
+
+The **Accuracy** page shows you a sample of your pictures and asks whether a
+tag fits. It holds them in memory only, in a small volume that the worker and
+the web service share. The example `compose.yaml` has it. If you installed
+Siftar before this was added, add one line to the `volumes:` of both the
+`siftar` and the `web` service:
+
+```yaml
+      - siftar-check:/run/siftar-check
+```
+
+and this under the `volumes:` at the end of the file:
+
+```yaml
+  siftar-check:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,uid=1000,gid=1000,mode=0700"
+```
+
+Then run `docker compose up -d`. It also needs a model with the child-safety
+labels switched on, such as `wd-vit-tagger`, that has scored your pictures.
 
 ## Stopping everything at once
 

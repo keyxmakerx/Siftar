@@ -48,6 +48,9 @@ services:
       - ./keyring:/keyring
       # Shared with the captioner only (describing pictures, see below).
       - captioner-run:/run/siftar-captioner
+      # The accuracy check: pictures wait here, in memory, to be looked at on
+      # the page. Shared with web only.
+      - siftar-check:/run/siftar-check
     environment:
       SIFTAR_KEYRING_DIR: /keyring
     networks: [siftar_internal]
@@ -74,6 +77,7 @@ services:
       - ./rules:/etc/siftar/rules           # writable: the Rules page saves here
       - ./config/mapping.toml:/etc/siftar/mapping.toml:ro
       - ./models/requests:/models/requests   # "Check for updates" and "Add from catalogue" leave notes here
+      - siftar-check:/run/siftar-check       # the accuracy check's pictures, in memory
       # Only with [mail] set up and an SMTP sign-in (see docs/install.md):
       # - ./secrets/smtp.password:/run/secrets/siftar/smtp.password:ro
       # Only with [notify] set up (see docs/install.md), one file at a time,
@@ -127,7 +131,8 @@ services:
     pids_limit: 128
     cpus: 4
     cpu_shares: 128
-    mem_limit: 6g
+    # A large model needs more (32g for the second-opinion model, docs/judge.md).
+    mem_limit: ${SIFTAR_CAPTIONER_MEMORY:-6g}
     tmpfs:
       - /tmp:size=64m,mode=1777
     volumes:
@@ -174,6 +179,13 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=16m,uid=1000,gid=1000,mode=0700"
+  # In memory (tmpfs), never on a disk. Siftar refuses any other kind.
+  siftar-check:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,uid=1000,gid=1000,mode=0700"
 
 networks:
   siftar_internal:

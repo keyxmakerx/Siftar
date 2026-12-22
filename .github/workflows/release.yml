@@ -108,8 +108,15 @@ jobs:
           SIFTAR_LOG_STRICT: "1"
         run: pytest -q
 
+  live:
+    # Nothing is published unless tags, rules and transfers can be written to a
+    # real Immich and undone, and the real converter's hand-off works.
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/live.yml
+
   image:
-    needs: [version, test]
+    needs: [version, test, live]
     runs-on: ubuntu-latest
     # The ROCm image is experimental: a failed ROCm build doesn't hold up the
     # CPU and Vulkan images or the release.

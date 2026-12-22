@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from siftar.api.app import WEB_DIR
 
-JS = (WEB_DIR / "app.js").read_text()
+APP_JS = (WEB_DIR / "app.js").read_text()
+ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
+AI_JS = (WEB_DIR / "ai.js").read_text()
+MAP = (WEB_DIR / "tagmap.js").read_text()
+JS = APP_JS + ACCURACY_JS + AI_JS + MAP
 HTML = (WEB_DIR / "index.html").read_text()
-CSS = (WEB_DIR / "app.css").read_text()
+CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
 
 def test_no_html_injection_sinks():
@@ -58,3 +67,77 @@ def test_every_rule_problem_has_plain_words():
     block = JS[JS.index("const PROBLEMS = {") : JS.index("const problemWords")]
     for code in CODES:
         assert f"\n    {code}: " in block, code
+
+
+def test_every_reason_an_accuracy_check_ends_has_plain_words():
+    from siftar.check import job, store
+
+    src = Path(job.__file__).read_text() + Path(store.__file__).read_text()
+    ended = ACCURACY_JS[ACCURACY_JS.index("const ENDED = {") :]
+    codes = set(re.findall(r'self\.code = "([a-z_]+)"', src)) | {"failed", "stopped"}
+    assert "no_safety_model" in codes
+    for code in codes:
+        assert f"\n    {code}: " in ended, code
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    for code in set(re.findall(r'CheckRefused\("([a-z_]+)"\)', src)):
+        assert f"\n    {code}: " in errors, code
+
+
+def test_only_the_marking_screen_shows_a_picture():
+    assert 'h("img"' not in APP_JS
+    assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS
+
+
+def test_every_merge_problem_has_plain_words():
+    # The codes a merge or split can come back with (cutoffs and agreement
+    # aren't set on the page).
+    from siftar.tagging.layer import CODES
+
+    other = {"cutoff_range", "agreement_range", "learned_model"}
+    block = MAP[MAP.index("const PROBLEMS = {") : MAP.index("const problem =")]
+    for code in CODES - other:
+        assert f"\n      {code}: " in block, code
+
+
+LAYOUT = """
+globalThis.window = {};
+globalThis.document = { fonts: null };
+await import(process.argv[1]);
+const { read, layout } = window.SiftarTagMap;
+const groups = ["Animal", "Scene", "Food"];
+const tags = [];
+for (let i = 0; i < 10000; i++) {
+  const g = groups[i % 7 % 3];
+  tags.push(i % 11 ? `${g}/Name ${i}` : `${g}/Kind ${i % 5}/Name ${i}`);
+}
+tags.sort();
+const none = { models: ["one"], labels: [], items: null, together: [], pairs: [] };
+const data = (merges) => ({ ...none, tags, merges });
+const place = (merges) => { const t = read(data(merges)); layout(t); return t; };
+const a = place([]), b = place([[3, 4], [5, 4]]);
+const moved = a.filter((t, i) => t.x !== b[i].x || t.y !== b[i].y).length;
+const cells = new Map();
+let overlaps = 0;
+for (const t of a) {
+  const key = (x, y) => `${x},${y}`, x = Math.floor(t.x / 292), y = Math.floor(t.y / 88);
+  for (let i = -1; i < 2; i++)
+    for (let j = -1; j < 2; j++)
+      for (const o of cells.get(key(x + i, y + j)) || [])
+        if (Math.abs(o.x - t.x) < 291 && Math.abs(o.y - t.y) < 87) overlaps++;
+  if (!cells.has(key(x, y))) cells.set(key(x, y), []);
+  cells.get(key(x, y)).push(t);
+}
+console.log(moved, overlaps, a.filter((t) => !Number.isFinite(t.x + t.y)).length);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_tag_places_dont_move_or_overlap():
+    got = subprocess.run(  # noqa: S603 - our own file and script
+        ["node", "--input-type=module", "-e", LAYOUT, str(WEB_DIR / "tagmap.js")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert got.stdout.split() == ["0", "0", "0"]

@@ -213,3 +213,15 @@ tag = "Animal/Dog"
 model = "yamnet-sounds"
 label = "Rain"
 tag = "Scene/Rain"
+
+# -- Second opinions -----------------------------------------------------------------
+# For a large picture model that checks your tags (docs/judge.md). It only
+# matters for tags that need two models: set min_sources = 2 for those.
+# How to ask about a tag, in plain words. Without an entry it is asked about
+# the tag itself.
+[questions]
+"Scene/Beach" = "a sandy beach by the sea or a lake"
+
+# Tags it may add with no other model behind them (off for every other tag).
+# [judge_alone]
+# "Object/Red Kite" = true

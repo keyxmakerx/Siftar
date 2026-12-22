@@ -298,10 +298,22 @@ def has_share(rules: Rules) -> bool:
 
 
 def wants_trash(
-    rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
+    rules: Rules,
+    tags: set[str],
+    asset_type: str,
+    shares: Mapping[str, float] | None = None,
+    *,
+    with_ai: set[str] | None = None,
 ) -> bool:
+    """Whether a trash rule matches. ``with_ai``: the tags with what AI apps
+    changed counted in. The same rule must match on those as well, so an AI
+    app's change can only keep an item out of the trash."""
     return any(
-        r.enabled and r.then.trash and r.when.matches(tags, asset_type, shares) for r in rules.rules
+        r.enabled
+        and r.then.trash
+        and r.when.matches(tags, asset_type, shares)
+        and (with_ai is None or r.when.matches(with_ai, asset_type, shares))
+        for r in rules.rules
     )
 
 

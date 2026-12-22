@@ -22,6 +22,10 @@ class Action(enum.StrEnum):
     TAG_ADD = "tag.add"
     TAG_REMOVE = "tag.remove"
     TAG_CREATE = "tag.create"
+    # A tag an AI app put on or took off (see ai/marks.py). Kept apart from
+    # tag.add/remove so the tag plan and the rules never act on it.
+    AI_TAG_ADD = "ai.tag_add"
+    AI_TAG_REMOVE = "ai.tag_remove"
     ALBUM_ADD = "album.add"
     ALBUM_REMOVE = "album.remove"
     ALBUM_CREATE = "album.create"
@@ -31,6 +35,18 @@ class Action(enum.StrEnum):
     # album.add/remove so the rules never later take it out of its new album.
     ALBUM_MERGE_IN = "album.merge_in"
     ALBUM_MERGE_OUT = "album.merge_out"
+    # An item an AI app put in a Siftar album or took out. The rules leave these
+    # alone too; the child-safety check takes them out of the album again.
+    AI_ALBUM_ADD = "ai.album_add"
+    AI_ALBUM_REMOVE = "ai.album_remove"
+    # The same on the operator's own tags and albums, if they opened those to an
+    # app. Apart, because what they had there themselves is never Siftar's to
+    # take off, and comes back on undo whatever Siftar thinks of the item.
+    AI_OWN_TAG_ADD = "ai.own_tag_add"
+    AI_OWN_TAG_REMOVE = "ai.own_tag_remove"
+    AI_OWN_ALBUM_ADD = "ai.own_album_add"
+    AI_OWN_ALBUM_REMOVE = "ai.own_album_remove"
+    AI_OWN_ALBUM_RENAME = "ai.own_album_rename"  # before/after: its names
     ASSET_UPDATE = "asset.update"  # archive, favourite, rating, visibility
     ASSET_TRASH = "asset.trash"
     ASSET_RESTORE = "asset.restore"
@@ -48,6 +64,8 @@ class Action(enum.StrEnum):
 _INVERSE: dict[Action, Action] = {
     Action.TAG_ADD: Action.TAG_REMOVE,
     Action.TAG_REMOVE: Action.TAG_ADD,
+    Action.AI_TAG_ADD: Action.AI_TAG_REMOVE,
+    Action.AI_TAG_REMOVE: Action.AI_TAG_ADD,
     Action.ALBUM_ADD: Action.ALBUM_REMOVE,
     Action.ALBUM_REMOVE: Action.ALBUM_ADD,
     Action.ASSET_UPDATE: Action.ASSET_UPDATE,
@@ -60,6 +78,13 @@ _INVERSE: dict[Action, Action] = {
     Action.DESCRIBE: Action.DESCRIBE,
     Action.ALBUM_MERGE_IN: Action.ALBUM_MERGE_OUT,
     Action.ALBUM_MERGE_OUT: Action.ALBUM_MERGE_IN,
+    Action.AI_ALBUM_ADD: Action.AI_ALBUM_REMOVE,
+    Action.AI_ALBUM_REMOVE: Action.AI_ALBUM_ADD,
+    Action.AI_OWN_TAG_ADD: Action.AI_OWN_TAG_REMOVE,
+    Action.AI_OWN_TAG_REMOVE: Action.AI_OWN_TAG_ADD,
+    Action.AI_OWN_ALBUM_ADD: Action.AI_OWN_ALBUM_REMOVE,
+    Action.AI_OWN_ALBUM_REMOVE: Action.AI_OWN_ALBUM_ADD,
+    Action.AI_OWN_ALBUM_RENAME: Action.AI_OWN_ALBUM_RENAME,
     # Created tags and albums are left in place on undo; emptying them is enough,
     # and a later cleanup removes empty Siftar-owned objects.
 }

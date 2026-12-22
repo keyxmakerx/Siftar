@@ -14,6 +14,7 @@ leave the database.
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import sqlite3
@@ -49,9 +50,9 @@ from ..rails import (
 )
 from ..safelog import Report
 from . import layer as tag_layer
-from . import registry, safety, scores, settle
+from . import registry, scores, settle
 from . import shares as tag_shares
-from .plan import Plan, family_of, plan_tags
+from .plan import ModelScores, Plan, family_of, plan_tags
 from .safety import held, indicates_minor
 from .vocab import LabelRule, Mapping, load_mapping
 from .writer import TagWriter
@@ -70,14 +71,15 @@ def tag_rules_version(
     conn: sqlite3.Connection, path: Path, instance: str, layer: tag_layer.Layer | None = None
 ) -> str:
     """What a tag dry run and its live run must share: the mapping file, the
-    changes to it saved from the web page, and the learned tags that are on
-    for this server (each with its version)."""
+    changes to it saved from the web page, and the learned tags and second-opinion
+    models that are on (each with its version)."""
+    from ..judge.state import fingerprint as judge_fingerprint
     from ..learned.store import fingerprint as learned_fingerprint
 
     base = mapping_version(path) if path.exists() else "map-inline"
     learned = learned_fingerprint(conn, instance)
     saved = tag_layer.version(tag_layer.load(conn) if layer is None else layer)
-    return "+".join(p for p in (base, saved, learned) if p is not None)
+    return "+".join(p for p in (base, saved, learned, judge_fingerprint(conn)) if p is not None)
 
 
 def models_version(versions: MappingT[str, str]) -> str:
@@ -122,11 +124,14 @@ def check_mapping(m: Mapping) -> dict[str, int]:
 
 
 def model_versions(conn: sqlite3.Connection, m: Mapping) -> dict[str, str]:
+    """The mapping's models that have an active version. A picture-describing
+    or speech model is never one: it has no labels to score, even if a rule
+    names it, and must not be taken for a model that checks for minors."""
     names = {r.model for r in m.labels} | {c.model for c in m.categories}
     out = {}
     for n in sorted(names):
         v = mstore.active_version(conn, n)
-        if v is not None:
+        if v is not None and not mstore.is_text_model(conn, n, v):
             out[n] = v
     return out
 
@@ -136,13 +141,17 @@ def safety_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     detector tag is planned only on items all of these have scored (see
     _Planner). A model whose labels can't be read counts as one, to err
     towards holding back."""
+    from ..models.manifest import Output
     from ..scoring.labels import model_labels
 
     store = mstore.ModelStore(cfg.models.dir)
     out: set[str] = set()
     for name, ver in versions.items():
         try:
-            labels, _ = model_labels(store, store.get_manifest(name, ver))
+            m = store.get_manifest(name, ver)
+            if m.output is Output.TEXT:
+                continue  # reads or writes text: it has no labels to check
+            labels, _ = model_labels(store, m)
         except (KeyError, OSError, ValueError, TypeError, SiftarError):
             out.add(name)
             continue
@@ -209,6 +218,15 @@ def model_categories(cfg: Config, versions: dict[str, str]) -> dict[str, dict[st
     return out
 
 
+class Look(enum.Enum):
+    """What the safety rules say about showing an item to another model."""
+
+    HELD = "held"
+    FLAGGED = "flagged"
+    NOT_CLEARED = "not_cleared"
+    CLEARED = "cleared"
+
+
 class _Planner:
     def __init__(
         self,
@@ -220,6 +238,9 @@ class _Planner:
         categories: MappingT[str, MappingT[str, str]] | None,
         layer: tag_layer.Layer | None = None,
     ) -> None:
+        from ..describe.state import key as describe_key
+        from ..judge import state as judge_state
+        from ..judge.questions import build as build_questions
         from ..learned import LABEL
         from ..learned.store import active
 
@@ -233,26 +254,40 @@ class _Planner:
         # Learned tags that are on: one rule each, scored like a one-label model.
         self.learned = active(conn, instance)
         self.all_versions = dict(versions)
-        if self.learned:
-            rules = [
-                LabelRule(model=a.model, label=LABEL, tag=a.tag, threshold=a.threshold)
-                for a in self.learned
+        rules = [
+            LabelRule(model=a.model, label=LABEL, tag=a.tag, threshold=a.threshold)
+            for a in self.learned
+        ]
+        self.all_versions.update({a.model: a.weights_version for a in self.learned})
+        # Second opinions that are on: one rule per question they were asked.
+        # A judge is never one of the ordinary models, whatever the mapping says.
+        self.judges = judge_state.active(conn)
+        self.versions = versions = {k: v for k, v in versions.items() if k not in self.judges}
+        if self.judges:
+            asked = build_questions(mapping, describe_key(conn))
+            rules += [
+                LabelRule(model=j, label=q.label, tag=q.tag, threshold=judge_state.THRESHOLD)
+                for j in self.judges
+                for q in asked
             ]
+            self.all_versions.update(self.judges)
+        if rules:
             mapping = Mapping(
                 families=dict(mapping.families),
                 labels=[*mapping.labels, *rules],
                 categories=list(mapping.categories),
                 min_sources=dict(mapping.min_sources),
                 min_share=dict(mapping.min_share),
+                questions=dict(mapping.questions),
+                judge_alone=dict(mapping.judge_alone),
             )
-            self.all_versions.update({a.model: a.weights_version for a in self.learned})
         # Detectors: their tags are held like learned tags (fail closed).
         self.detectors = detector_models(cfg, versions)
         self._cfg = cfg
         self._sets_read = False
         self.safety: frozenset[str] = frozenset()
         self.sound: frozenset[str] = frozenset()
-        if self.learned or self.detectors:
+        if self.learned or self.detectors or self.judges:
             self._read_sets()
         self.mapping = mapping
 
@@ -269,36 +304,64 @@ class _Planner:
         ).fetchone()
         return row is None or row["type"] != "image"  # unknown: the stricter case
 
+    def _cleared(self, asset_id: str, outs: list[ModelScores]) -> bool:
+        """Whether child-safety models have looked at this item: the one rule
+        that lets through a learned tag, a detector tag, a second opinion, and
+        a picture on its way to a second-opinion model.
+
+        Fails closed: no model with child-safety labels at all means "no"
+        everywhere, as does one that hasn't scored this item. (What they said
+        is checked first, by scores.safety_flagged.) A detector never counts as that
+        model, even one with safety labels, and neither does a learned tag or
+        a second opinion. A sound model never does either: it can't see a
+        picture. It must have heard a video, and only counts for videos.
+        """
+        from ..learned import is_learned
+
+        self._read_sets()
+        judged = {o.model for o in outs if o.judge} | set(self.judges)
+        own = {o.model for o in outs if not is_learned(o.model)} - judged
+        checks = self.safety - judged
+        boxes = self.detectors | {o.model for o in outs if o.detector}
+        need = checks if self._is_video(asset_id) else checks - self.sound
+        return bool(checks - boxes - self.sound) and need <= own
+
+    def has_safety_model(self) -> bool:
+        """Whether any model that can clear a picture is in use at all."""
+        self._read_sets()
+        return bool(self.safety - self.detectors - self.sound - set(self.judges))
+
+    def look(self, asset_id: str) -> tuple[Look, list[ModelScores]]:
+        """Whether a second-opinion model may see this item, and its scores.
+        The same checks, in the same order, as ``plan``."""
+        if held(self.conn, self.instance, asset_id):
+            return Look.HELD, []
+        outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
+            return Look.FLAGGED, outs
+        return (Look.CLEARED if self._cleared(asset_id, outs) else Look.NOT_CLEARED), outs
+
     def plan(self, asset_id: str) -> Plan:
         if held(self.conn, self.instance, asset_id):
             return Plan(frozenset(), safety_skip=True)
         outs = scores.get(self.conn, self.instance, asset_id, self.all_versions, self.categories)
-        # The safety check sees every output, gated ones too, before anything else.
-        # A switched-off model's flags still count, for this check only.
-        if any(safety.flagged(o.scores) for o in outs) or scores.off_flagged(
-            self.conn, self.instance, asset_id
-        ):
-            return Plan(frozenset(), safety_skip=True)
-        n_learned = n_detector = 0
-        gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}
-        if gated_det:
-            self._read_sets()
-        if self.learned or gated_det:
-            from ..learned import is_learned
+        return self.plan_outputs(asset_id, outs)
 
-            own = {o.model for o in outs if not is_learned(o.model)}
-            # Fails closed: no model with child-safety labels at all means no
-            # learned or detector tag anywhere, as does one that hasn't scored
-            # this item (a detector's own outputs are checked above). A
-            # detector never counts as that model, even one with safety labels.
-            # A sound model never does either: it can't see a picture. It must
-            # have heard a video, and only counts for videos.
-            seeing = self.safety - self.detectors - gated_det - self.sound
-            need = self.safety if self._is_video(asset_id) else self.safety - self.sound
-            if not seeing or not need <= own:
-                n_learned = sum(1 for o in outs if is_learned(o.model))
-                n_detector = sum(1 for o in outs if o.model in gated_det)
-                outs = [o for o in outs if not is_learned(o.model) and o.model not in gated_det]
+    def plan_outputs(self, asset_id: str, outs: list[ModelScores]) -> Plan:
+        from ..learned import is_learned
+
+        # The safety check sees every model's output, gated ones too, before anything else.
+        if scores.safety_flagged(self.conn, self.instance, asset_id):
+            return Plan(frozenset(), safety_skip=True)
+        n_learned = n_detector = n_judge = 0
+        gated_det = {o.model for o in outs if o.detector or o.model in self.detectors}
+        judged = {o.model for o in outs if o.judge or o.model in self.judges}
+        gated = gated_det | judged | {o.model for o in outs if is_learned(o.model)}
+        if gated and not self._cleared(asset_id, outs):
+            n_learned = sum(1 for o in outs if is_learned(o.model))
+            n_detector = sum(1 for o in outs if o.model in gated_det)
+            n_judge = sum(1 for o in outs if o.model in judged)
+            outs = [o for o in outs if o.model not in gated]
         p = plan_tags(
             outs,
             self.mapping,
@@ -306,8 +369,8 @@ class _Planner:
             max_per_asset=self.max_per_asset,
             layer=self.layer,
         )
-        if n_learned or n_detector:
-            p = replace(p, learned_held=n_learned, detector_held=n_detector)
+        if n_learned or n_detector or n_judge:
+            p = replace(p, learned_held=n_learned, detector_held=n_detector, judge_held=n_judge)
         return p
 
     def now_called(self, paths: Iterable[str]) -> set[str]:
@@ -418,7 +481,8 @@ def run_tag_job(
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer)
-    unreachable = tag_layer.unreachable_agreement(mapping, planner.layer)
+    # With learned tags and second opinions counted: they are sources too.
+    unreachable = tag_layer.unreachable_agreement(planner.mapping, planner.layer)
     if unreachable:
         # A warning, not a stop: those tags are simply never planned.
         runner.report.add("agreement_settings_unreachable", unreachable)
@@ -496,7 +560,9 @@ def run_tag_job(
         runner.report.add("tags_blocked_safety", p.blocked)
         runner.report.add("learned_held_for_safety", p.learned_held)
         runner.report.add("detector_held_for_safety", p.detector_held)
+        runner.report.add("judge_held_for_safety", p.judge_held)
         runner.report.add("tags_short_of_agreement", p.short_of_agreement)
+        runner.report.add("tags_only_second_opinion", p.judge_only)
         runner.report.add("tags_short_of_share", p.short_of_share)
         stop.observe(t for t in p.tags if t in taught or family_of(t, parent) not in exempt)
         had = writer.written(asset_id) if planner.layer.merges else set()
@@ -507,7 +573,7 @@ def run_tag_job(
                 "tags_moved_by_merge",
                 sum(1 for t in old if t not in p.tags and planner.now_called([t]) <= p.tags),
             )
-        writer.apply(asset_id, p.tags, batch)
+        writer.apply(asset_id, p.tags, batch, safety_skip=p.safety_skip)
         if live:
             tag_shares.keep(conn, instance, asset_id, p.shares, parent=parent, job_id=job_id)
 

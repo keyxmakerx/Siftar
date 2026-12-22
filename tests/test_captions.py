@@ -331,6 +331,7 @@ def test_supervisor_starts_tests_and_stops(sup_cfg, logbuf):
         assert args[args.index("--host") + 1] == str(run / L.SOCK)
         assert args[args.index("-m") + 1].startswith(str(c.models.dir))
         assert args[args.index("-np") + 1] == "1" and "--offline" in args
+        assert args[args.index("--cache-ram") + 1] == "0"
         with CaptionClient(run) as cl:
             assert cl.healthy()
         L.drop_lease(run)
@@ -546,6 +547,38 @@ def test_dry_run_any_time_counts_and_writes_nothing(env, conn, clock, logbuf):
         assert w not in out
     # The lease is dropped once the job ends.
     assert L.read_lease(c2.captions.run_dir) is None
+
+
+def test_one_unusable_answer_fails_only_that_picture(env, conn, clock):
+    c2, client, _ = env
+
+    class Odd(StandIn):
+        def caption(self, jpeg: bytes) -> str:
+            text = super().caption(jpeg)
+            if self.calls == 2:
+                raise CaptionError()
+            return text
+
+    set_on(conn, Kind.CAPTION, True)
+    cap = Odd()
+    _, res = go(conn, c2, client, clock, now=DAY, cap=cap)
+    assert res.state is JobState.DONE and cap.calls >= 6
+    assert res.report.counts()["assets_read"] == 5
+
+
+def test_unusable_answers_in_a_row_pause_the_run(env, conn, clock):
+    c2, client, _ = env
+
+    class Broken(StandIn):
+        def caption(self, jpeg: bytes) -> str:
+            super().caption(jpeg)
+            raise CaptionError()
+
+    set_on(conn, Kind.CAPTION, True)
+    cap = Broken()
+    _, res = go(conn, c2, client, clock, now=DAY, cap=cap)
+    assert res.state is JobState.PAUSED and res.reason is PauseReason.CAPTION_ANSWERS
+    assert cap.calls == 5
 
 
 def test_live_run_only_in_the_night(env, conn, clock):

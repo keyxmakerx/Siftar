@@ -26,7 +26,8 @@ roles = ["target"]
 The source key needs `asset.read`, `asset.download`, `album.read` and
 `tag.read`. The target key needs `asset.upload`, `asset.read`,
 `asset.update`, `asset.delete` (undo only moves copies to the trash),
-`album.create`, `album.read` and `albumAsset.create`. For moves, the source
+`album.create`, `album.read`, `albumAsset.create`, `albumAsset.delete` (undo
+takes the copies out of their album first) and `server.storage`. For moves, the source
 key also needs `asset.delete`, which covers sending originals to the trash
 and, for undo, taking them back out.
 

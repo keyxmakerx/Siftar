@@ -26,16 +26,21 @@ def put(
     *,
     detector: bool = False,
     frames: Frames | None = None,
+    asked: str | None = None,
 ) -> None:
     """Store one model's scores for one asset. Call inside a transaction.
 
     ``detector`` marks scores made from a detector's boxes, so the tag plan
     holds them back without needing the model's manifest (fail closed).
     ``frames`` (videos read frame by frame) keeps each label's frame scores,
-    for the share of the video a tag shows in."""
+    for the share of the video a tag shows in. ``asked`` marks a judge's
+    answers (see judge/) and says which set of questions it was asked."""
     doc: dict[str, object] = {"s": {k: round(float(v), 4) for k, v in scores.items()}}
     if detector:
         doc["k"] = "detect"
+    if asked is not None:
+        doc["k"] = "judge"
+        doc["q"] = asked
     if frames is not None:
         doc["n"] = int(frames.n)
         doc["f"] = {k: list(v) for k, v in frames.by_label.items()}
@@ -82,24 +87,44 @@ def get(
                 scores={str(k): float(v) for k, v in body.get("s", {}).items()},
                 categories=dict((categories or {}).get(model, {})),
                 detector=body.get("k") == "detect",
+                judge=body.get("k") == "judge",
                 frames=_frames(body),
             )
         )
     return out
 
 
-def off_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
-    """True if a model that is switched off had flagged this item for safety.
+def asked(
+    conn: sqlite3.Connection, instance: str, asset_id: str, model: str, version: str
+) -> tuple[str, dict[str, float]] | None:
+    """A judge's stored answers for one asset: which set of questions it was
+    asked, and what it said. None if it hasn't seen the asset."""
+    row = conn.execute(
+        "SELECT output FROM scores WHERE instance = ? AND asset_id = ? AND model = ?"
+        " AND model_version = ?",
+        (instance, asset_id, model, version),
+    ).fetchone()
+    if row is None:
+        return None
+    body = json.loads(zlib.decompress(row["output"]))
+    return str(body.get("q", "")), {str(k): float(v) for k, v in body.get("s", {}).items()}
 
-    Switching a model off must not let go of items it stopped. So for every
-    model with no active version, its latest stored scores for the item still
-    go through the minor-safety filter. They are used for nothing else.
+
+def safety_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    """True if any model's stored scores flag this item for safety.
+
+    The one check behind the tag plan and the text jobs. It reads every model
+    that has scored the item, on or off, in the tag mapping or not: the version
+    in use if that has scored the item, else the latest that did. So neither
+    switching a model off, nor changing its version, nor leaving it out of the
+    mapping lets go of an item it stopped.
     """
     seen: set[str] = set()
     for r in conn.execute(
-        "SELECT s.model, s.output FROM scores s WHERE s.instance = ? AND s.asset_id = ?"
-        " AND NOT EXISTS (SELECT 1 FROM models m WHERE m.name = s.model"
-        " AND m.status = 'active') ORDER BY s.created_at DESC, s.rowid DESC",
+        "SELECT s.model, s.output FROM scores s LEFT JOIN models m ON m.name = s.model"
+        " AND m.version = s.model_version AND m.status = 'active'"
+        " WHERE s.instance = ? AND s.asset_id = ?"
+        " ORDER BY m.name IS NULL, s.created_at DESC, s.rowid DESC",
         (instance, asset_id),
     ):
         if r["model"] in seen:

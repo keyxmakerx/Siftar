@@ -8,6 +8,8 @@ import sqlite3
 from typing import Any
 
 from .. import autotag
+from ..ai import changes as ai_changes
+from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
@@ -43,6 +45,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
     return {
         "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
         "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
+        # second opinions: which model
+        "model": params.get("model") if r["kind"] == JobKind.JUDGE.value else None,
         # the operator's own album title for the copies, as they typed it
         "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
@@ -136,6 +140,8 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         {"reason": r["pause_reason"], "jobs": r["n"]}
         for r in conn.execute(
             "SELECT pause_reason, COUNT(*) AS n FROM jobs WHERE state = 'paused'"
+            # Giving way to other jobs is not waiting for anybody.
+            " AND COALESCE(pause_reason, '') != 'judge_turn'"
             " GROUP BY pause_reason ORDER BY pause_reason"
         )
     ]
@@ -143,6 +149,9 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         at = autotag.load(conn, i.name)
         if at.get("on") and at.get("waiting"):
             waiting.append({"reason": f"autotag_{at['waiting']}", "instance": i.name, "servers": 1})
+    asks = ai_store.waiting(conn) + ai_changes.waiting(conn) * ai_store.enabled(conn)
+    if asks:
+        waiting.append({"reason": "ai_requests", "requests": asks})
     parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
     if parked:
         waiting.append({"reason": "parked_items", "items": parked})
@@ -165,7 +174,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
             " WHERE l.undone_by IS NULL"
-            " AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr', 'caption', 'speech')"
+            " AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr', 'caption', 'speech', 'judge')"
             " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }
@@ -307,6 +316,20 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
                     "silent": c.get("videos_silent", 0) + c.get("videos_no_sound", 0),
                 },
             )
+    if r["kind"] == JobKind.JUDGE.value:
+        checks = [
+            {"name": "judge_cleared", "state": "on", "value": c.get("pictures_not_cleared", 0)},
+            {
+                "name": "judge_holds",
+                "state": "tripped" if r["pause_reason"] == "judge_holds" else "on",
+                "value": c.get("pictures_held", 0),
+                "seen": c.get("pictures_held", 0) + c.get("pictures_judged", 0),
+                "live": r["mode"] == JobMode.LIVE.value,
+            },
+            {"name": "judge_not_alone", "state": "on"},
+            {"name": "safety_filter", "state": "on", "value": c.get("assets_safety_skipped", 0)},
+            checks[-1],
+        ]
     if r["kind"] == JobKind.REORGANIZE.value and any(
         c.get(k)
         for k in (
@@ -343,6 +366,7 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             JobKind.OCR.value,
             JobKind.CAPTION.value,
             JobKind.SPEECH.value,
+            JobKind.JUDGE.value,
         )
         and not (j["trash"] and not cfg.rules.allow_trash)
     )

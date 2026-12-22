@@ -39,7 +39,11 @@ class JobKind(enum.StrEnum):
     OCR = "ocr"  # read text in pictures into a Siftar block of the description
     CAPTION = "caption"  # describe pictures overnight into a Siftar block
     SPEECH = "speech"  # write down speech in videos overnight into a Siftar block
+    JUDGE = "judge"  # ask a large picture model which tags fit (see judge/)
+    TAG_MAP = "tag_map"  # count the items per tag for the Tag map page (reads the database only)
     LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
+    AI_CHANGE = "ai_change"  # a change an AI app asked for (see ai/changes.py)
+    CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):
@@ -278,6 +282,11 @@ class JobRunner:
         """Pause the job before it starts (a pre-flight check tripped)."""
         return self._pause(reason)
 
+    def check(self) -> None:
+        """For work on one item that takes minutes: stop here if asked to."""
+        self.kill.check()
+        self._check_stop()
+
     # -- internals --------------------------------------------------------
 
     def _ref(self) -> Ref:
@@ -344,7 +353,7 @@ class JobRunner:
             self._wait_for_breaker()
             try:
                 work(asset_id, batch)
-            except RailTripped:
+            except (RailTripped, _StopAsked):
                 raise
             except Exception as exc:  # noqa: BLE001
                 fault, code = classify(exc, asset_scoped=True)

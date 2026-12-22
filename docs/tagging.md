@@ -60,6 +60,19 @@ meet, because fewer models map to that tag or family than asked for
 (`agreement_settings_unreachable`). Those tags are never planned; nothing
 stops.
 
+A large picture model can be the second model for tags like these, see
+[Second opinions](judge.md). It counts towards `min_sources`, but a tag that
+only second opinions back is left out (`tags_only_second_opinion`) unless you
+allow it for that tag. Two optional tables belong to it:
+
+```toml
+[questions]                        # how to ask about a tag, in plain words
+"Scene/Beach" = "a sandy beach by the sea or a lake"
+
+[judge_alone]                      # tags it may add with no other model
+"Object/Red Kite" = true
+```
+
 ### How much of a video
 
 A video is scored from several frames (see
@@ -89,7 +102,8 @@ The dry run counts labels left out this way (`tags_short_of_share`).
 Models have their own words for things: one says "dog", another "canine". If
 your mapping gives them different tags, you can merge the tags without
 editing the file. Siftar keeps these changes in its database, on top of
-`mapping.toml`, which it never rewrites:
+`mapping.toml`, which it never rewrites. Merge and split on the web page's
+[Tag map](#the-tag-map); the other two are in the [control API](api.md) for now:
 
 - **Merge** tags into one. Every label keeps the threshold it had. The merged
   tag's own family decides the per-item limit, how many models must agree and
@@ -124,6 +138,48 @@ What happens next:
   it.
 - Tags and labels that suggest a minor can't be used here. The child-safety
   check reads the models' own labels before any of this applies.
+
+## The Tag map
+
+**Tag map** on the web page shows every tag your mapping can give, with the
+model labels behind it, as a mind map you can zoom: groups first, then their
+tags, then each tag's labels. It is made for thousands of tags.
+
+- Scroll or pinch to zoom, drag to move, click an area to fly into it. The
+  small overview shows where you are. A tag's place depends only on the tags
+  you have, so nothing moves when you merge.
+- **Find a tag or label** flies to it. The filter fades everything but merged
+  tags, tags with or without items, or one model's tags.
+- **To merge**, zoom in until tags show as pills and drag one onto the other
+  (on a phone, hold it first). For tags far apart, open one and press **Merge
+  with...**. For many at once, press **Select** and click them or drag a box
+  around them. You pick the name to keep, and see which of your rules use the
+  tags, before anything is saved.
+- **Take out** and **Split all** on the open tag take a merge apart. **Undo**
+  puts back the last change.
+- **List** shows the same as text, for small screens and screen readers. With
+  the keyboard, the map takes the arrow keys, `+`, `-`, `0` for the whole map,
+  `Enter`, `M` to merge and `/` to search.
+
+**Look the same** in the filter lists pairs of tags that may mean one thing,
+with a dashed line between them. They come from the last count: either the
+names are the same words and most items of the smaller tag have both, or two
+different models put them on nearly the same items (20 or more). They are only
+suggestions. Siftar never merges a pair unless you press **Merge** and
+confirm. **Not the same** stops a suggestion for good, on every server, and has
+an **Undo** right after.
+
+**Count items** starts a job that works out how many items each tag would be
+on, on the chosen server, from the scores Siftar already has. It applies the
+child-safety check, cutoffs and agreement like a tag run does, but not the
+limits on tags per item, and it changes nothing in Immich. Items the last
+library check no longer saw don't count. A merged tag says
+"up to" until the next count, because one item can have had both tags. A count
+that was stopped starts over.
+
+The worker keeps the list of labels current: after a change to the mapping
+file, a model or one of your own tags, the map follows within about a minute.
+Groups that are switched off, and names that suggest a minor, are never on it.
 
 ## Adding your own tags later
 
@@ -342,6 +398,32 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   batches into one row, with **Undo this day** (dry run first).
 - Polling is the only source. Siftar keeps the last check time, the cursor
   (an Immich time), counts and item ids; nothing else.
+
+## How good are the tags
+
+The **Accuracy** page measures it on your own pictures (videos aren't part of
+it yet). It writes nothing to Immich.
+
+- **Quick check**: 100 (picture, tag) pairs drawn at random from everything a
+  dry run would tag now, limits and agreement included. The share you mark
+  right is how often Siftar's tags are right. Per model, it counts every pair
+  the model backed.
+- **One tag**: for each model label that feeds the tag, 10 pictures from each
+  of four bands of scores above the cutoff and 10 from just under it (fewer
+  each when several labels feed it). Pictures are weighed by how likely they
+  were to be drawn, so the figure stands for all pictures with the tag. It is
+  shown at the cutoff in use now, so a cutoff changed later is judged from the
+  same answers.
+
+"Not sure" isn't counted. The range beside a figure is a 95% range: 82 right
+out of 100 means the true figure is most likely between 73 and 88. A half-done
+check gives a fair, wider range. An answer belongs to the picture and the tag,
+so it is used again in later checks, by other models too, and carried over
+when tags are merged.
+
+It is good at finding wrong tags. It says little about missing ones: scores
+under 0.05 are never kept, and only pictures just under the cutoff are asked
+about.
 
 ## Content that is never tagged
 

@@ -6,7 +6,10 @@ against the asset's other tags:
 * a planned tag Siftar has not written is added (unless the asset already
   has it, in which case it is left alone and not claimed),
 * a tag Siftar wrote that is no longer planned is removed,
-* tags the user added, or that other tools added, are never touched.
+* tags the user added, or that other tools added, are never touched,
+* a tag an AI app put on stays, and one it took off stays off (ai/marks.py),
+  except on an item the child-safety check stops: Siftar takes off both, and
+  takes the item out of the albums an AI app put it in.
 
 Each call to Immich runs in its own transaction with the ledger rows that
 describe it, so a failure halfway leaves the ledger matching the server.
@@ -18,6 +21,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 
+from ..ai import marks
 from ..db import tx
 from ..immich.client import ImmichClient
 from ..ledger import Action, Change, current_targets, record
@@ -55,6 +59,19 @@ class TagWriter:
             self.conn, self.instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE
         )
 
+    def touched(self, asset_id: str) -> bool:
+        """Whether a safety stop has anything to take back here: a tag from
+        Siftar, or a tag or album place from an AI app."""
+        return (
+            bool(self.written(asset_id))
+            or bool(marks.of(self.conn, self.instance, asset_id)[0])
+            or bool(marks.albums_of(self.conn, self.instance, asset_id))
+            or any(self._own(asset_id, k) for k in ("tag", "album"))
+        )
+
+    def _own(self, asset_id: str, kind: str) -> set[str]:
+        return marks.own_added(self.conn, self.instance, asset_id, kind)
+
     def _ids(self, paths: Iterable[str], batch: int) -> set[str]:
         paths = set(paths)
         if not paths:
@@ -78,20 +95,34 @@ class TagWriter:
                 out.add("new:" + p)
         return out
 
-    def apply(self, asset_id: str, want: Iterable[str], batch: int) -> None:
-        """Bring Siftar's tags on ``asset_id`` to ``want`` (full tag paths)."""
+    def apply(
+        self, asset_id: str, want: Iterable[str], batch: int, *, safety_skip: bool = False
+    ) -> None:
+        """Bring Siftar's tags on ``asset_id`` to ``want`` (full tag paths).
+        ``safety_skip``: the child-safety check stopped this item."""
         want_ids = self._ids(want, batch)
         have = self.written(asset_id)
         add = want_ids - have
         remove = have - want_ids
+        ai_on, ai_off = marks.of(self.conn, self.instance, asset_id)
+        self.report.add("tags_left_off_by_ai", len(add & ai_off))
+        add -= ai_off
+        remove -= ai_on
+        ai_strip = ai_on if safety_skip else set()
+        ai_albums = marks.albums_of(self.conn, self.instance, asset_id) if safety_skip else set()
+        own_tags = self._own(asset_id, "tag") if safety_skip else set()
+        own_albums = self._own(asset_id, "album") if safety_skip else set()
+        if safety_skip:
+            remove |= have & ai_on
         self.report.add("tags_kept", len(have & want_ids))
-        if not add and not remove:
+        if not add and not remove and not (ai_strip or ai_albums or own_tags or own_albums):
             self.report.add("assets_unchanged")
             return
         self.report.add("assets_changed")
         if not self.live:
             self.report.add("tags_added", len(add))
-            self.report.add("tags_removed", len(remove))
+            self.report.add("tags_removed", len(remove | ai_strip | own_tags))
+            self.report.add("album_removes", len(ai_albums | own_albums))
             return
 
         assert self.client is not None
@@ -105,19 +136,53 @@ class TagWriter:
                 for t in put:
                     record(self.conn, self.job_id, batch, self._change(asset_id, True, t))
             self.report.add("tags_added", len(put))
-        for t in sorted(remove):
+        for t in sorted(remove | ai_strip | own_tags):
             on = t in present
+            actions = [Action.TAG_REMOVE] if t in remove else []
+            if t in ai_strip:
+                actions.append(Action.AI_TAG_REMOVE)
+            if t in own_tags:
+                actions.append(Action.AI_OWN_TAG_REMOVE)
             with tx(self.conn):
                 if on:
                     self.client.remove_tag(asset_id, t)
                 # Recorded either way, so the ledger stops counting it as Siftar's.
-                record(
-                    self.conn,
-                    self.job_id,
-                    batch,
-                    Change(self.instance, asset_id, Action.TAG_REMOVE, t, before=on, after=False),
-                )
+                for action in actions:
+                    record(
+                        self.conn,
+                        self.job_id,
+                        batch,
+                        Change(self.instance, asset_id, action, t, before=on, after=False),
+                    )
             self.report.add("tags_removed" if on else "tags_gone_already")
+        if ai_albums or own_albums:
+            self._leave_albums(asset_id, ai_albums, own_albums, batch)
+
+    def _leave_albums(self, asset_id: str, ai: set[str], own: set[str], batch: int) -> None:
+        """Out of the albums an AI app put it in."""
+        assert self.client is not None
+        inside = self.client.album_ids(asset_id)
+        by_rule = current_targets(
+            self.conn, self.instance, asset_id, Action.ALBUM_ADD, Action.ALBUM_REMOVE
+        )
+        for aid in sorted(ai | own):
+            on = aid in inside
+            actions = [Action.AI_ALBUM_REMOVE] if aid in ai else []
+            if aid in own:
+                actions.append(Action.AI_OWN_ALBUM_REMOVE)
+            if aid in by_rule:  # so the rules don't take it for still being there
+                actions.append(Action.ALBUM_REMOVE)
+            with tx(self.conn):
+                if on:
+                    self.client.remove_from_album(aid, asset_id)
+                for action in actions:
+                    record(
+                        self.conn,
+                        self.job_id,
+                        batch,
+                        Change(self.instance, asset_id, action, aid, before=on, after=False),
+                    )
+            self.report.add("album_removes" if on else "album_gone_already")
 
     def _change(self, asset_id: str, add: bool, tag_id: str) -> Change:
         return Change(

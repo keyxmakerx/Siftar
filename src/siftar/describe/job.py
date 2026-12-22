@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -39,7 +38,6 @@ from ..jobs import (
     create_job,
     recent_dry_run,
 )
-from ..models import store as mstore
 from ..rails import KillSwitch, PauseReason, SameTagStop, WriteBudget, WriteLimits
 from ..safelog import Report
 from ..tagging import safety, scores
@@ -108,23 +106,6 @@ def version_of(kind: Kind, model_key: str, settings: dict[str, object]) -> str:
 
 def settings_version(p: Producer) -> str:
     return version_of(p.kind, p.model_key, p.settings)
-
-
-def image_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
-    """True if any active model's stored scores trip the minor-safety filter, or
-    the latest ones of a model that is switched off (as in the tag plan)."""
-    if scores.off_flagged(conn, instance, asset_id):
-        return True
-    for r in conn.execute(
-        "SELECT model, model_version, output FROM scores WHERE instance = ? AND asset_id = ?",
-        (instance, asset_id),
-    ):
-        if mstore.active_version(conn, r["model"]) != r["model_version"]:
-            continue
-        body = json.loads(zlib.decompress(r["output"]))
-        if safety.flagged({str(k): float(v) for k, v in body.get("s", {}).items()}):
-            return True
-    return False
 
 
 def run_describe_job(
@@ -213,9 +194,10 @@ def run_describe_job(
             return
         with tx(conn):
             safety.hold(conn, instance, asset_id, p.kind.value)
-        # Siftar's own block of this kind comes off, and so do its tags.
+        # Siftar's own block of this kind comes off, and so do its tags
+        # and what AI apps put on it.
         writer.apply(asset_id, before, "", batch)
-        tags.apply(asset_id, [], batch)
+        tags.apply(asset_id, [], batch, safety_skip=True)
 
     session = p if hasattr(p, "begin") else None
 
@@ -226,12 +208,16 @@ def run_describe_job(
             rep.add("assets_left_to_you")
             return
         before = client.description(asset_id)
-        if safety.held(conn, instance, asset_id) or image_flagged(conn, instance, asset_id):
+        if safety.held(conn, instance, asset_id) or scores.safety_flagged(conn, instance, asset_id):
             safety_stop(asset_id, before, batch)
             return
-        body = blocks.clean(p.read(asset_id, rep), max_chars=p.max_chars)
+        lines = p.read(asset_id, rep)
+        body = blocks.clean(lines, max_chars=p.max_chars)
         rep.add("assets_read")
-        if body and safety.text_flagged(body):
+        # All that was read is checked, not only the part short enough to write.
+        # The body is checked too: cutting a line can change what it says.
+        full = blocks.clean(lines, capped=False)
+        if any(safety.text_flagged(t) for t in ("\n".join(lines), full, body)):
             safety_stop(asset_id, before, batch)
             return
         if body:

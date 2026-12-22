@@ -15,6 +15,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..ai import marks
 from ..db import tx, utcnow
 from ..immich.client import ImmichClient
 from ..ledger import Action, Change, record
@@ -221,13 +222,21 @@ def move(
     the albums it is in on Immich, kept up to date here. Add first, then take
     out, so an item is never left in no album."""
     conn, instance, job_id = steps.conn, steps.instance, steps.job_id
+    by_ai = marks.albums_of(conn, instance, asset_id) if asset_id in steps.members else set()
     for sid, into in steps.members.get(asset_id, ()):
         if sid not in albums_now:
             continue  # gone already (an earlier, interrupted run)
         mine = sid in claimed
+        ai = not mine and sid in by_ai  # stays an AI app's in the new album
+        if mine:
+            put, take = Action.ALBUM_ADD, Action.ALBUM_REMOVE
+        elif ai:
+            put, take = Action.AI_ALBUM_ADD, Action.AI_ALBUM_REMOVE
+        else:
+            put, take = Action.ALBUM_MERGE_IN, Action.ALBUM_MERGE_OUT
         if not steps.live:
             steps.add("items_to_merge")
-            if not mine:
+            if not mine and not ai:
                 steps.add("merge_user_items")
             continue
         steps.cap.take()
@@ -242,7 +251,7 @@ def move(
                     Change(
                         instance,
                         asset_id,
-                        Action.ALBUM_ADD if mine else Action.ALBUM_MERGE_IN,
+                        put,
                         tid,
                         before=False,
                         after=True,
@@ -260,7 +269,7 @@ def move(
                 Change(
                     instance,
                     asset_id,
-                    Action.ALBUM_REMOVE if mine else Action.ALBUM_MERGE_OUT,
+                    take,
                     sid,
                     before=True,
                     after=False,
@@ -269,7 +278,7 @@ def move(
         albums_now.discard(sid)
         claimed.discard(sid)
         steps.add("items_merged")
-        if not mine:
+        if not mine and not ai:
             steps.add("merge_user_items")
 
 

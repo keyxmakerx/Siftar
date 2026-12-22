@@ -18,6 +18,8 @@ look through the library to organise it.
 - **Moves or copies** assets between Immich instances, verifying every byte
   before the source is touched.
 - **Undoes** any job, in whole or by batch, from its ledger.
+- **Connects** an AI app over MCP if you want: off by default, with a
+  permission for each thing it may see or change, and tags you can hide from it.
 
 It is not a gallery or viewer, and it never edits your originals or touches
 Immich's database directly. It uses the public Immich API only.
@@ -48,8 +50,9 @@ Images are published to the GitHub Container Registry for each release:
 ## The web page
 
 Siftar has its own web page, laid out like Immich's, in light and dark. It
-shows counts, states and job numbers only, never photos, file names or which
-item got which tag. From it you set and change your rules, start dry runs, write for real, copy
+shows counts, states and job numbers, never file names or which item got which
+tag. Only the accuracy check shows pictures: one at a time, from memory, so you
+can say whether a tag fits. From it you set and change your rules, start dry runs, write for real, copy
 albums to another server, switch to newer model versions, undo jobs and pause
 everything.
 
@@ -88,6 +91,8 @@ Radeon 780M) are a first-class target, through Vulkan or ROCm. See
 | [Rules](docs/rules.md) | Albums, archive, favourite, rating, stacks and trash |
 | [Transfers](docs/transfers.md) | Copying or moving items to another Immich server |
 | [Models](docs/models.md) | Manifests, fetching, self-tests and updates |
+| [Second opinions](docs/judge.md) | A large, slow model that checks your tags |
+| [AI access](docs/ai.md) | Connecting an AI app, its permissions, and hidden tags |
 | [Hardware](docs/hardware.md) | CPU, Vulkan and ROCm, and the speed test |
 | [Privacy](docs/privacy.md) | What Siftar records and what it never does |
 | [Architecture](docs/architecture.md) | How the parts fit together |

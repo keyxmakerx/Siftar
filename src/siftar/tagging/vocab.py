@@ -25,6 +25,14 @@ Share (videos only): a family's ``min_share`` (or a per-tag entry in the
 threshold in at least that fraction of a video's frames before it backs the
 tag there: 0.5 means "in at least half of the video". Pictures ignore it.
 The default, 0, changes nothing.
+
+Questions: an optional ``[questions]`` table words a tag for a second-opinion
+model (see judge/): tag path -> plain words. Without an entry it is asked
+about the tag path itself. A tag named only here is asked about too.
+
+A second opinion counts towards ``min_sources``, but never adds a tag that no
+other model backs, unless the optional ``[judge_alone]`` table says so for
+that tag (tag path -> true), for things the other models have no label for.
 """
 
 from __future__ import annotations
@@ -43,6 +51,7 @@ ModelName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 MAX_SOURCES = 16
 Sources = Annotated[int, Field(ge=1, le=MAX_SOURCES)]
 Share = Annotated[float, Field(ge=0, le=1)]
+Wording = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=200)]
 
 
 class _Strict(BaseModel):
@@ -79,6 +88,10 @@ class Mapping(_Strict):
     min_sources: dict[TagPath, Sources] = Field(default_factory=dict)
     # Per-tag share (videos): tag path -> fraction of frames the label must show in.
     min_share: dict[TagPath, Share] = Field(default_factory=dict)
+    # How to ask a second-opinion model about a tag: tag path -> plain words.
+    questions: dict[TagPath, Wording] = Field(default_factory=dict)
+    # Tags a second-opinion model may add with no other model behind it.
+    judge_alone: dict[TagPath, bool] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _families_known(self) -> Mapping:
@@ -86,6 +99,8 @@ class Mapping(_Strict):
             self.families.setdefault(r.tag.split("/", 1)[0], FamilyConfig())
         for c in self.categories:
             self.families.setdefault(c.family, FamilyConfig())
+        for t in [*self.questions, *self.judge_alone]:
+            self.families.setdefault(t.split("/", 1)[0], FamilyConfig())
         return self
 
     def family(self, name: str) -> FamilyConfig:

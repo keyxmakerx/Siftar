@@ -25,6 +25,8 @@ Face and are checked against those fingerprints like any other model.
 | `nudenet-320n` | Finds and counts body regions in pictures, for adult libraries, see [Detectors](#detectors). Its tags need a model with the child-safety labels switched on as well | photo, 3d | AGPL-3.0 (model card: Apache-2.0; the file's metadata: Ultralytics AGPL-3.0 for the YOLOv8 base) | NudeNet 320n, ONNX by deepghs/nudenet_onnx |
 | `yamnet-sounds` | Hears everyday sounds in videos (521 AudioSet sounds such as music, speech, dogs, rain), see [Sounds](#sounds). Videos only | videos | Apache-2.0 | Google YAMNet, ONNX export by zeropointnine/yamnet-onnx |
 | `smolvlm2-2b` | Writes a short description of each picture, overnight in the captioner service, see [captions.md](captions.md) | all | Apache-2.0 | HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF (Q4_K_M + Q8_0 projector) by ggml-org |
+| `joycaption` | A captioning model made for every kind of picture, that gives a second opinion on your tags one at a time, see [judge.md](judge.md). 9 GB, and needs about 12 GB of memory. Built with Llama | all | Llama-3.1 (Llama 3.1 Community License, with an acceptable use policy) | JoyCaption Beta One by fancyfeast, GGUF (Q8_0) by filvyb/llama-joycaption-beta-one-hf-llava-GGUF |
+| `qwen4-35b` | A large, slow picture model that gives a second opinion on your tags, in the captioner service, see [judge.md](judge.md). 37 GB, and needs about 30 GB of memory | all | Apache-2.0 | OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF (Q4_K_M + BF16 projector) |
 
 On the web page, **Models > Add from catalogue** asks the fetcher to add and
 download one. The worker then tests it, and it waits on the Models page until

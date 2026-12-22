@@ -13,6 +13,12 @@ connects out only to the SMTP host in `[mail]` and the notification URLs you
 set up, and a notification holds counts per event code and a link to the
 page, never a name or id of what is waiting.
 
+There is one exception, off until you turn it on: an AI app you connect in
+Settings > AI access can read tag names, counts per tag and album names, as
+far as you allow. What it reads goes to the company that runs the app. See
+[ai.md](ai.md). The names of tags and albums you made yourself are a permission
+of their own, denied until you change it. An app never learns which items a tag is on.
+
 ## Previews
 
 To score a photo, Siftar asks Immich for its preview, decodes it in memory,
@@ -24,6 +30,31 @@ Videos are the one exception to "never on disk": the playback file is held in
 a private temporary folder (a RAM disk in the example compose file) while a
 few frames are read, then deleted. ffmpeg runs with local files only and its
 output discarded.
+
+## Pictures in the accuracy check
+
+The marking screen of the accuracy check is the only place where Siftar shows
+a picture.
+
+- The worker fetches the previews of a check's sample from Immich, makes them
+  smaller, drops their metadata and puts them in a RAM disk (`tmpfs`) under
+  random names. A folder that isn't in memory is refused. The web service
+  reads them there; it still has no Immich key and no way to reach Immich.
+- One is served only to a fully signed-in session, only while its check is
+  open and it is not answered, and never cached.
+- A picture is deleted after the answer to the next one (so the last answer
+  can be undone), when the check ends, after 24 hours at the latest, and when
+  Siftar is stopped.
+- The child-safety check runs when the sample is drawn, when a picture is
+  fetched and each time it is served. A picture that any model ever flagged,
+  that is held, or that an active model with the child-safety labels hasn't
+  scored is never shown. Without such a model there are no checks at all.
+- Like any memory, a RAM disk can reach the swap file of a machine that is
+  short of memory. Encrypt or switch off swap if that matters to you.
+
+Your answers, with the item id and the tag, stay in the local database.
+**Forget all answers** deletes them, and those of an item that left Immich go
+by themselves.
 
 ## What logs, metrics and reports may hold
 
@@ -51,6 +82,10 @@ it re-encoded previews over a unix socket in a RAM disk only the two share.
 The captioner's own output goes to `/dev/null`, and Siftar logs only its exit
 codes and restart counts.
 
+Second opinions ([judge.md](judge.md)) use the same service. The model is also
+given the wording of your tags, over the same socket. Its answers are kept as
+scores under keyed hashes of the tags, never the tags' names.
+
 Speech in videos ([speech.md](speech.md)) works the same way too. The worker
 streams the video from Immich straight into ffmpeg's input; ffmpeg's sound
 output and whisper-cli's words come back through pipes into memory, and
@@ -60,8 +95,15 @@ Their messages go to `/dev/null`; only exit codes are logged.
 
 ## What the database holds
 
-Ids, scores, plans, the ledger and history. No table has a column for a file
-name, path, caption or description. Immich responses are parsed into models
+Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
+name, path, caption or description. With AI access on, it also keeps the
+names you gave your connections (their keys only as a hash), the tags you hid,
+the changes AI apps asked for with their reasons, and a list of their last calls.
+If you let an app use your own tags and albums, the database holds the names of
+those for an hour at most, and they are deleted at once when no app may see them
+any more. A change that uses such a name keeps it, and so does the ledger entry
+of a renamed album, so that you can see and undo it. None of these names are ever
+logged. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 

@@ -42,6 +42,20 @@ license = "Apache-2.0"
 upstream = "HuggingFaceTB/SmolVLM2-2.2B-Instruct, GGUF by ggml-org"
 
 [[models]]
+name = "qwen4-35b"
+title = "Second opinion (Qwen4 35B)"
+summary = "A large, slow picture model that checks your tags. It looks only at pictures a child-safety model has cleared, in the captioner service with no network. It can write descriptions too."
+license = "Apache-2.0"
+upstream = "Qwen4 35B A3B by Alibaba, uncensored version and GGUF by OpenUncensored"
+
+[[models]]
+name = "joycaption"
+title = "Second opinion (JoyCaption)"
+summary = "A captioning model made for every kind of picture, adult ones and drawings included, that checks your tags one at a time. Smaller than Qwen4. It looks only at pictures a child-safety model has cleared, in the captioner service with no network."
+license = "Llama-3.1"
+upstream = "JoyCaption Beta One by fancyfeast, built on Meta Llama 3.1, GGUF by filvyb"
+
+[[models]]
 name = "whisper-base"
 title = "Speech listener"
 summary = "Writes down what is said in videos (many languages) into a Siftar block of the description."

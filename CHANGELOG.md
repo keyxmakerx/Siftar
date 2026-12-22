@@ -7,11 +7,45 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
-Jobs are easier to follow. The database gets two new columns on its own at
-the next start (a backup is made first). No compose change.
+## [0.1.0-beta.7] - 2026-12-22
+
+The seventh public beta. Measure how good your tags are, merge tags on a map,
+let an AI app help with tags and albums, and get second opinions from a large
+picture model. Jobs are easier to follow, and the child-safety filter finds
+more.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start, and Siftar makes a backup of it first. Everything works with
+your old compose file, except:
+
+- **Accuracy** needs the `siftar-check` volume
+  ([docs/install.md](docs/install.md#accuracy-check)).
+- **Second opinions** need more memory for the captioner
+  ([docs/judge.md](docs/judge.md)). An older compose file also needs
+  `mem_limit: ${SIFTAR_CAPTIONER_MEMORY:-6g}` in the `captioner` service.
+
+Some features need more permissions on the Immich API key. The list is in
+[docs/install.md](docs/install.md#which-permissions-each-feature-needs).
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.7/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.7` (CPU),
+`0.1.0-beta.7-vulkan`, `0.1.0-beta.7-rocm`, and the model converter
+`0.1.0-beta.7-converter`.
 
 ### Added
 
+- **Accuracy**: a new page that shows how often each model is right, on your
+  own pictures. Siftar draws a sample, shows you one picture at a time and
+  asks whether the tag fits. Do a quick check of 100 random tags, or look
+  closer at one tag. This is the first and only screen that shows pictures.
+  They are held in memory only and deleted soon after you answer, and the
+  child-safety check runs again before each one. Nothing is written to Immich.
+  See [docs/tagging.md](docs/tagging.md#how-good-are-the-tags). Database
+  version 19.
+  **Compose change**: add the `siftar-check` volume to `siftar` and `web`
+  ([docs/install.md](docs/install.md#accuracy-check)).
 - Jobs show progress: a bar, items done and in all, about how long is left,
   and when the job last moved.
 - The sidebar and Overview say whether the worker is busy, idle or not
@@ -22,12 +56,20 @@ the next start (a backup is made first). No compose change.
   "Waiting for you", on Jobs and on Overview.
 - **Show older** on Jobs and on History, which stopped at 50 entries.
 - The page says so when it can't reach Siftar, instead of showing old numbers.
+- Every release is now tested against real Immich servers (v3 and v4) before
+  it is published: tags, rules and transfers are written to a throwaway
+  server and undone, and the model converter's hand-off runs for real.
 - Merge tags that mean the same, set a cutoff for one model label, and ask for
   several models to agree on a tag, without editing the mapping file. The
   changes are kept in Siftar's database on top of the file, are checked first,
-  can be undone, and need a new dry run before anything is written. This is
-  the control API only (`/api/mapping`); the page for it comes next. See
+  can be undone, and need a new dry run before anything is written. See
   "Merged tags" in [docs/tagging.md](docs/tagging.md). Database version 18.
+- **Tag map**, a new page: every tag and the model labels behind it as a mind
+  map you can zoom, made for thousands of tags. Drag one tag onto another to
+  merge them, or search, or pick several at once; split and undo at any time.
+  **Count items** shows how many items each tag would be on, and suggests pairs
+  that look the same; nothing is merged unless you say so. There is a list
+  view for small screens and screen readers. Database version 21.
 - **Switch off** on every active model in the Models table. Before, the only
   way to turn a model off was Switch back on its last switch, which went away
   as soon as another model was switched. It shows a dry run first, and
@@ -36,6 +78,38 @@ the next start (a backup is made first). No compose change.
 - Switching a model off never loosens the child-safety filter: an item it had
   stopped stays stopped, whichever models are on. If it is the last model with
   the child-safety labels, the page says so before you confirm.
+- **Second opinions** (off by default): a large, slow picture model, Qwen4 35B
+  from the catalogue, checks your tags in the background. It counts as one
+  more model for tags that need several to agree (`min_sources`), and never
+  adds a tag alone unless you allow it for that tag. It only sees pictures a
+  child-safety model has cleared. It needs about 30 GB of memory
+  (`SIFTAR_CAPTIONER_MEMORY=32g`) and `min_sources = 2` to have any effect.
+  See [docs/judge.md](docs/judge.md).
+- **JoyCaption**, a second model for second opinions: smaller (9 GB, about
+  12 GB of memory) and made for every kind of picture. It can be used beside
+  Qwen4 or instead of it.
+- **AI access** (Settings > AI access): connect an AI app to Siftar over MCP.
+  It is off until you turn it on. Each app gets its own key and permissions
+  (allowed, ask me or denied), which you can change at any time. It can see
+  tag names, how many items each tag has, and album names. Tags can be hidden
+  from every AI app. See [docs/ai.md](docs/ai.md). Database version 20.
+- AI apps can ask to change things: put Siftar's tags on items or take them
+  off, merge and rename tags, and make, rename and fill Siftar's albums. Siftar
+  counts what would change first, and you approve it unless you allowed that
+  kind of change. History can undo it. What an app changes never makes a rule
+  send anything to the trash. Database version 22.
+  A change that puts items in an album other people can see (shared, or with
+  a public link) always waits for you and says so. The Immich API key
+  permissions it needs are listed in
+  [docs/install.md](docs/install.md#which-permissions-each-feature-needs);
+  renaming an album needs `album.update`.
+- Settings > AI access works on many things at once: set all of an app's
+  permissions, answer all waiting requests or changes, and hide or stop hiding
+  many tags. [docs/ai.md](docs/ai.md) has examples of what to ask for, and how
+  to get real folders from albums.
+- You can let an AI app use the tags and albums you made yourself in Immich. It
+  is a permission of its own that starts as Denied, and every such change waits
+  for your approval. Database version 23.
 
 ### Changed
 
@@ -45,18 +119,42 @@ the next start (a backup is made first). No compose change.
   you can write it again.
 - Counts of a dry run say "Tags to add", not "Tags added".
 - History lists one line per job instead of one per batch.
+- Notifications no longer say that a job is waiting when it only waits for the
+  night window. It goes on by itself.
+- The captioner checks for enough memory before it loads a model, says so on
+  the page when there isn't, and waits up to 15 minutes (was 5) for a model to
+  load. Its memory limit can be set with `SIFTAR_CAPTIONER_MEMORY`.
 
 ### Fixed
 
+- One picture whose description couldn't be used stopped the whole run. Now only
+  that picture is skipped and tried again later; five in a row pause the run.
 - Finished dry runs of text, captions, speech, model tests and library checks
   had no button to open them.
 - A job that was running when the worker restarted stayed "Running" for ever,
   and held up tag new uploads. It now goes back in the queue.
 - **Continue** started a job's counts again from zero.
+- With Immich v3 or newer, videos could not be copied or moved to another
+  server, and using one of your own albums in rules (adopt) failed. Immich
+  changed how it reports a video's length and an album's owner.
+- The install guide left out a permission that undoing a transfer into an
+  album needs on the target server: `albumAsset.delete`. Without it the undo
+  pauses; make a new key with it and press **Continue**.
 - **Continue** showed on jobs that would only stop again (the runaway-tag
   check, or changed rules). They now say what to do, with **New dry run**.
 - Changes from jobs older than the last 50 had no **Undo** in History.
 - The page stopped refreshing while a button on it had the focus.
+- The child-safety filter now counts what every model found on an item. Before,
+  after a switch to a new version, what the old one had flagged stopped
+  counting until the new one had checked the item. And tagging didn't see
+  flags from a model that is on but not in your tag mapping.
+- The child-safety filter now also finds written ages under 18 in text read
+  from pictures, descriptions and speech, such as "15 years old" or "aged
+  fifteen". Before, it only knew words such as "child". Items already read are
+  checked for ages only when they are read again, for example after a switch
+  to another model for that text.
+- The child-safety filter checked only the part of a text that is short enough
+  to write. It now checks all the text that was read.
 
 ## [0.1.0-beta.6] - 2026-12-21
 
@@ -426,7 +524,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.6...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.7...HEAD
+[0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
 [0.1.0-beta.4]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.4

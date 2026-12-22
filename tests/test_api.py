@@ -184,7 +184,7 @@ def test_web_page_served_with_security_headers(api):
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert "app.js" in page.text
-    for path in ("/app.js", "/app.css", "/icon.svg", "/fonts/overpass-latin.woff2"):
+    for path in ("/app.js", "/accuracy.js", "/app.css", "/icon.svg", "/fonts/overpass-latin.woff2"):
         assert http.get(path).status_code == 200, path
     for r in (page, http.get("/api/status", headers=AUTH), http.get("/api/status")):
         assert "default-src 'self'" in r.headers["content-security-policy"]

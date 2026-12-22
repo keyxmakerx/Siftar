@@ -52,18 +52,21 @@ class Found:
     body: str
 
 
-def clean(lines: list[str], *, max_chars: int = MAX_BODY_CHARS) -> str:
-    """Model output -> a safe block body: printable text, no markers, capped."""
+def clean(lines: list[str], *, max_chars: int = MAX_BODY_CHARS, capped: bool = True) -> str:
+    """Model output -> a safe block body: printable text, no markers, capped.
+    ``capped=False`` keeps all of it, for the safety check and never to write."""
     out: list[str] = []
     total = 0
     for raw in lines:
         s = unicodedata.normalize("NFC", str(raw)).replace("\t", " ")
         s = "".join(c for c in s if c == " " or unicodedata.category(c)[0] != "C")
         s = _MARKER.sub("", s)
-        s = _SPACE.sub(" ", s).strip()[:MAX_LINE_CHARS]
+        s = _SPACE.sub(" ", s).strip()
+        if capped:
+            s = s[:MAX_LINE_CHARS]
         if not s:
             continue
-        if total + len(s) + 1 > max_chars:
+        if capped and total + len(s) + 1 > max_chars:
             break
         out.append(s)
         total += len(s) + 1

@@ -20,8 +20,10 @@ run by `siftar worker`. In the example compose file, `web` runs the API and
   before anything else happens; no answer, log line or audit row ever holds
   one.
 - The API reads only Siftar's database and config. It never talks to Immich,
-  so nothing from your library can reach an answer. Tag and album names show
-  up only in `/api/rules` and `/api/mapping`, which return what you wrote.
+  so file names, captions and places can't reach an answer. Tag and album
+  names show up only in `/api/rules` and `/api/mapping`, which return what you
+  wrote, and in `/api/ai/preview` and `/mcp`, which name only the tags and
+  albums Siftar made, without the ones you hid.
 
 ## Sign-in
 
@@ -75,6 +77,10 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
 | `GET /api/models` | Models, versions, status, self-test counts, backend in use, styles each is for (and `every_style`), the starter catalogue with each entry's state, and items per style (counts only) |
 | `GET /api/mapping` | Changes to the tag mapping saved on top of the file (merged tags, cutoffs, agreement), its version, trash rules waiting for an OK, and recent saves |
+| `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
+| `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
+| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. The only route that returns one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
@@ -86,13 +92,15 @@ the API itself, and always start as dry runs.
 
 | Path | What |
 |---|---|
-| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route", "instance": "main", "model": "..."}` | Queue a dry run. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
+| `POST /api/jobs` `{"kind": "inventory"\|"tag"\|"rules"\|"score"\|"route"\|"tag_map", "instance": "main", "model": "..."}` | Queue a dry run. `tag_map` (count items per tag) reads stored scores only. `route` (sort by style) writes nothing to Immich; 422 `ml_url_missing` without a machine-learning address |
 | `POST /api/models/switch-off` `{"name": "wd-vit-tagger", "live": false}` | Switch a model off, dry run first. `last_safety` is true when it is the last one in use with the child-safety labels. 409 `not_active`, `dry_run_first`, `paused`, `busy` or `changed_since` |
 | `POST /api/models/catalogue` `{"name": "wd-vit-tagger"}` | Ask the fetcher to add and download a starter model. 404 `not_in_catalogue`, 503 `fetcher_unreachable` |
 | `GET /api/text` | Text in pictures, describing pictures and speech in videos: switches, model, night window, the captioner's state, whether the speech tools are there, counts only |
 | `POST /api/text/ocr` `{"on": true}` | Switch reading text in pictures on or off; jobs use `"kind": "ocr"` (409 `ocr_off`) |
 | `POST /api/text/caption` `{"on": true, "nightly": true}` | Switch describing pictures, and every night, on or off; jobs use `"kind": "caption"` (409 `captions_off`). Live caption runs wait for the night window |
 | `POST /api/text/speech` `{"on": true, "nightly": true}` | Switch speech in videos, and every night, on or off; jobs use `"kind": "speech"` (409 `speech_off`, 422 `speech_model_missing`). Live speech runs wait for the night window |
+| `GET /api/judge` | Second opinions: each model's switch, version and how many pictures it has seen, how many tags are asked about, whether an answer can change any tag (`can_change_a_tag`), pictures held, and the captioner's state. Counts only |
+| `POST /api/judge` `{"model": "qwen4-35b", "on": true, "nightly": true, "allday": false}` | Switch a second-opinion model, every night, or all day on or off; jobs use `"kind": "judge"` with `model` (409 `judge_off`, `judge_needs_safety_model`; 422 `judge_unknown`, `judge_model_missing`, `judge_no_tags`, `mapping_missing`) |
 | `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run. 409 `already_written` if it has one that didn't fail or get stopped |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
@@ -102,10 +110,15 @@ the API itself, and always start as dry runs.
 | `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |
 | `POST /api/rules` `{"base": "<version>", "rules": [...], "instance": "main"}` | Save the rules file (backup first), then queue a dry run |
+| `POST /api/tag-map/apart` `{"tags": ["...", "..."], "apart": true}` | Stop suggesting that two tags look the same; `false` suggests them again. 404 if the pair was never suggested |
 | `POST /api/mapping/check` `{"changes": [...]}` | Check changes to the tag mapping without saving: problem codes per change, and counts of what would change, with the rules affected |
 | `POST /api/mapping` `{"base": "<version>", "changes": [...]}` | Save them. A change is `{"op": "merge", "tags": [...], "into": "..."}`, `{"op": "split", "tag": "..."}`, `{"op": "cutoff", "model": "...", "label": "...", "at": 0.6}` or `{"op": "agree", "tag": "...", "models": 2}` (`null` goes back to the mapping file's). 409 `mapping_changed` if something was saved since `base` |
 | `POST /api/mapping/saves/{id}/undo` | Put back what a save replaced, if nothing was saved after it |
 | `POST /api/mapping/trash-ok` `{"rule": 0, "fingerprint": "..."}` | Confirm a trash rule that names a merged tag, for exactly the merges it has now |
+| `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
+| `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |
+| `POST /api/check/rounds/{id}/back`, `.../pictures`, `.../end` | Take the last answer back; get pictures again after they expired; end the check early (answers stay) |
+| `POST /api/check/forget` | Delete all answers and checks |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |
@@ -120,6 +133,28 @@ Errors are `{"error": "<code>"}`; a bad request body also lists the field
 names that are wrong, never their values. A rules save that fails its checks
 answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 "needs_action", "field": "then"}]}`: rule numbers and fixed codes only.
+
+## AI access (Settings > AI access)
+
+What it is and how it is kept safe is in [ai.md](ai.md). All of these but
+`/mcp` need a signed-in session, like the rest of `/api`.
+
+| Path | What |
+|---|---|
+| `GET /api/ai` | The switch, connections with their permissions, requests and changes waiting for an answer, hidden tags, and the last calls |
+| `GET /api/ai/preview?instance=main` | The tag and album names an AI app could see at most |
+| `POST /api/ai` `{"on": true, "password"}` | Turn AI access on or off. Off needs no password |
+| `POST /api/ai/connections` `{"name", "instance", "permissions": {"see_tags": "ask"}, "password"}` | Add a connection; 201 with its key, once |
+| `POST /api/ai/connections/{id}/permissions` `{"permissions": {...}, "password"}` | Change permissions. The password is needed only to give more |
+| `POST /api/ai/connections/{id}/disconnect` | Remove it; its key stops working at once |
+| `POST /api/ai/requests/{id}` `{"answer": "once"\|"always"\|"deny", "password"}` | Answer a request. `always` needs the password |
+| `POST /api/ai/changes/{id}` `{"yes": true}` | Approve or deny a change an app asked for. 409 `ai_not_allowed` if the app may no longer do it |
+| `POST /api/ai/requests` `{"ids": [1, 2], "answer", "password"}`, `POST /api/ai/changes` `{"ids": [1, 2], "yes": true}` | The same answer to several at once. `done` and `left` say how many took it |
+| `POST /api/ai/changes/{id}/undo` | Take an approved merge back. Other changes are undone as jobs |
+| `POST /api/ai/hidden` `{"tags": ["Private", "Work"], "scope": "items"\|"name", "password"}` | Hide tags, all or none (`"tag"` for a single one). The password is needed only to go from `items` to `name` |
+| `POST /api/ai/hidden/{id}/show` `{"password"}` | Stop hiding it |
+| `POST /api/ai/hidden/show` `{"ids": [1, 2], "password"}` | Stop hiding several |
+| `POST /mcp` | The MCP address for AI apps. Takes only a connection's key, never a session. 404 while AI access is off |
 
 ## Notifications (Settings > Notifications)
 

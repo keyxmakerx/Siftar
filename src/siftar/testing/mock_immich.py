@@ -122,8 +122,20 @@ class MockImmich:
         }
         # Stacks: id -> asset ids, the first one on top.
         self.stacks: dict[str, list[str]] = {}
+        for a in self.assets:
+            if a["type"] == "VIDEO":
+                a["duration"] = 5000 if self.version[0] >= 3 else "0:00:05.00000"
         # Immich's own duplicate groups (lists of asset ids), set by tests.
         self.duplicate_groups: list[list[str]] = []
+
+    def _owner(self, user_id: str, people: bool = False) -> dict[str, Any]:
+        """How an album names its owner: v3 moved it into the album's users.
+        ``people``: it is shared with someone."""
+        other = {"user": {"id": str(uuid.uuid4()), "name": CANARY}, "role": "editor"}
+        others = [other] if people else []
+        if self.version[0] < 3:
+            return {"ownerId": user_id, "albumUsers": others}
+        return {"albumUsers": [{"user": {"id": user_id, "name": CANARY}, "role": "owner"}, *others]}
 
     def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
         """An album the user made (tests), named with the canary."""
@@ -388,7 +400,12 @@ class MockImmich:
         if path == "/api/albums" and method == "GET":
             aid = request.url.params.get("assetId")
             out = [
-                {"id": a["id"], "albumName": a["albumName"], "assetCount": len(a["assets"])}
+                {
+                    "id": a["id"],
+                    "albumName": a["albumName"],
+                    **self._owner(a.get("ownerId", self.owner_id)),
+                    "assetCount": len(a["assets"]),
+                }
                 for a in self.albums.values()
                 if aid is None or aid in a["assets"]
             ]
@@ -417,7 +434,10 @@ class MockImmich:
                 json={
                     "id": alb["id"],
                     "albumName": alb["albumName"],
-                    "ownerId": alb.get("ownerId", self.owner_id),
+                    **self._owner(alb.get("ownerId", self.owner_id), alb.get("people", False)),
+                    "shared": bool(alb.get("people") or alb.get("link")),
+                    "hasSharedLink": bool(alb.get("link")),
+                    **alb.get("says", {}),
                     "assetCount": len(alb["assets"]),
                 },
             )
@@ -620,7 +640,16 @@ class MockImmich:
             held = self.albums.get(album, {}).get("assets", set())
             pool = [a for a in pool if a["id"] in held]
         for tid in body.get("tagIds") or []:
-            pool = [a for a in pool if any(t["id"] == tid for t in a["tags"])]
+            # As in Immich: every tag asked for, and a tag below one counts as it.
+            top = self.tags.get(tid, {}).get("value", "")
+            pool = [
+                a
+                for a in pool
+                if any(
+                    t["id"] == tid or (top and t.get("value", "").startswith(f"{top}/"))
+                    for t in a["tags"]
+                )
+            ]
         items = [self._fill(a) for a in pool[start : start + size]]
         more = start + size < len(pool)
         page: dict[str, Any] = {"count": len(items), "items": items, "facets": []}

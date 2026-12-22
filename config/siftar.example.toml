@@ -129,8 +129,22 @@ max_chars = 600                         # per picture
 max_tokens = 120
 preview_px = 768
 run_dir = "/run/siftar-captioner"       # the RAM disk shared with the captioner
-start_timeout_s = 300
+start_timeout_s = 900                   # loading and checking a large model takes minutes
 threads = 4
+
+[judge]
+# Second opinions on your tags from a large, slow picture model, in the
+# captioner service. Switch it on on the web page (Models > Second opinion) or
+# with `siftar judge on`; off by default. See docs/judge.md. The night window
+# and time zone are the ones in [captions].
+models = ["qwen4-35b", "joycaption"]    # from the catalogue
+dry_run_sample = 20                     # a dry run asks about this many pictures
+dry_run_max_age_h = 720                 # runs that start by themselves need one this recent
+preview_px = 768
+tags_per_request = 120                  # more tags than this are asked in parts
+turn_minutes = 15                       # then other jobs go first
+start_timeout_s = 1800                  # loading the model
+request_timeout_s = 900                 # one picture
 
 [speech]
 # Write down speech in videos with whisper.cpp, in the worker. Switch it on on
