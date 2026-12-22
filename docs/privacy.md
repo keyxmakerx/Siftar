@@ -33,8 +33,9 @@ output discarded.
 
 ## Pictures in the accuracy check
 
-The marking screen of the accuracy check is the only place where Siftar shows
-a picture.
+The marking screen is the only place where Siftar shows a picture. The
+accuracy check uses it, and so does yes or no in Your own tags; the same rules
+hold for both.
 
 - The worker fetches the previews of a check's sample from Immich, makes them
   smaller, drops their metadata and puts them in a RAM disk (`tmpfs`) under
@@ -55,7 +56,9 @@ a picture.
 
 Your answers, with the item id and the tag, stay in the local database.
 **Forget all answers** deletes them, and those of an item that left Immich go
-by themselves.
+by themselves. Answers about your own tags are kept apart from those, with the
+item id and the tag's number. **Forget these answers** or removing the tag
+deletes them.
 
 ## What logs, metrics and reports may hold
 
@@ -96,7 +99,7 @@ Their messages go to `/dev/null`; only exit codes are logged.
 
 ## What the database holds
 
-Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
+Ids, scores, plans, the ledger, history and your answers in accuracy checks and about your own tags. No table has a column for a file
 name, path, caption or description. With AI access on, it also keeps the
 names you gave your connections (their keys and sign-in tokens only as a hash), the tags you hid,
 the changes AI apps asked for with their reasons, and a list of their last calls.

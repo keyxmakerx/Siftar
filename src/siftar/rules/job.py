@@ -56,6 +56,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..ai import marks
+from ..carry_on import was_continued
 from ..config import Config
 from ..db import tx, utcnow
 from ..failures import ErrorCode, SiftarError
@@ -68,7 +69,9 @@ from ..jobs import (
     JobRunner,
     JobState,
     RunnerLimits,
+    begun,
     create_job,
+    job_row,
     recent_dry_run,
 )
 from ..leave import guard as leave_guard
@@ -691,7 +694,8 @@ def run_rules_job(
     if scope is None:
         for i in facts.asks:
             rep.add(f"{SAYS_KEY}r{i}", 0)  # none at all is worth showing too
-    fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
+    row = job_row(conn, job_id)
+    fresh = row["batch"] == 0 or was_continued(row)
     if live and fresh:
         try:
             cached = runner.guard(lambda: client.album_ids())
@@ -1033,12 +1037,12 @@ def _note_tags(
     conn: sqlite3.Connection, cfg: Config, instance: str, job_id: int, layer: tag_layer.Layer
 ) -> None:
     """Which tag setup a full run started with, dry or real, so rules on new
-    uploads can tell whether it changed since. A run that goes on after its
-    first batch keeps its note; one written from the page has its dry run's
+    uploads can tell whether it changed since. A run that goes on with what
+    it began keeps its note; one written from the page has its dry run's
     until here."""
-    row = conn.execute("SELECT batch, params FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    row = job_row(conn, job_id)
     params = json.loads(row["params"] or "{}")
-    if row["batch"] > 0:
+    if begun(row):
         return
     params["tags"] = tag_rules_version(conn, cfg.tagging.mapping, instance, layer)
     with tx(conn):

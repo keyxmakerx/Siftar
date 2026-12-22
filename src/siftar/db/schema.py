@@ -794,6 +794,47 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id)
     ) WITHOUT ROWID
     """,
+    # 27: yes or no answers about the operator's own tags (see learned/answers.py).
+    # Per-asset results: they stay in this database, never in logs, reports, job
+    # params or audit rows. Not the accuracy check's: nothing there reads them.
+    # teach_items: what the open round asks (deleted when it closes); "token"
+    # names the picture's file in the RAM disk. "used_in" on an answer: the
+    # version that last learned from it (NULL: none yet).
+    """
+    CREATE TABLE teach_rounds (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        learned_id  INTEGER NOT NULL REFERENCES learned_tags(id),
+        instance    TEXT NOT NULL,
+        version     INTEGER NOT NULL,               -- whose scores picked the pictures
+        state       TEXT NOT NULL,                  -- sampling, fetching, ready, closed
+        code        TEXT,                           -- why it closed, when not finished
+        job_id      INTEGER REFERENCES jobs(id),
+        models      TEXT,                           -- as in check_rounds
+        safety      TEXT,                           -- as in check_rounds
+        answered    INTEGER,                        -- how many, once closed
+        created_at  TEXT NOT NULL,
+        ready_at    TEXT,
+        closed_at   TEXT
+    );
+    CREATE TABLE teach_items (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id    INTEGER NOT NULL REFERENCES teach_rounds(id),
+        asset_id    TEXT NOT NULL,
+        ord         INTEGER NOT NULL,
+        state       TEXT NOT NULL,                  -- wait, ready, done, dropped
+        token       TEXT
+    );
+    CREATE INDEX teach_items_round ON teach_items(round_id, ord);
+    CREATE TABLE teach_answers (
+        learned_id  INTEGER NOT NULL REFERENCES learned_tags(id),
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        answer      TEXT NOT NULL,                  -- yes, no, unsure
+        answered_at TEXT NOT NULL,
+        used_in     INTEGER,
+        PRIMARY KEY (learned_id, asset_id)
+    ) WITHOUT ROWID
+    """,
     # 28: rules on more than tags (see rules/facts.py). An item in the queue is
     # looked at again later (due_at) if a rule needs a person Immich may not have
     # recognised yet: "again" is set by its batch, "looks" counts the later ones.

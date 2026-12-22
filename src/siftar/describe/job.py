@@ -177,7 +177,7 @@ def run_describe_job(
     tags = TagWriter(conn, client, instance, job_id=job_id, live=live, budget=budget, report=rep)
     stop = SameTagStop(cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets)
     size = cfg.siftar.batch_size
-    seen = 0
+    seen = 0 if live else runner.items_saved()  # a dry run that goes on has read some
 
     def fetch(cursor: str | None) -> tuple[list[str], str | None]:
         nonlocal seen

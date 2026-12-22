@@ -222,6 +222,8 @@
     assets_sorted: "Items sorted by style",
     examples_used: "Examples learned from",
     others_used: "Other items compared",
+    answers_used: "Of your yes and no answers, learned from",
+    near_copies_passed_over: "Near copies of a picture, not asked about twice",
     seeded_by_words: "Versions started from your words",
     examples_not_checked_yet: "Examples the library check hasn't seen yet",
     embeddings_fetched: "Items read by Immich's picture model",
@@ -442,7 +444,12 @@
     not_a_finished_dry_run: "Only a finished dry run can be written for real.",
     already_written: "This dry run has already been written for real. Start a new dry run to write again.",
     cannot_undo: "Only a finished real run can be undone.",
-    not_paused: "That job isn't paused.",
+    not_paused: "That job isn't waiting to go on. It may have started again already.",
+    stopped_no_place: "Siftar didn't keep this job's place when it stopped, so it can't go on from there. Start a new one.",
+    stopped_replaced: "A newer job of the same kind took its place, so this one can't go on.",
+    stopped_undone: "What this job did was undone, so it can't go on.",
+    stopped_changed: "What it goes by changed since it was stopped (its settings, models, scores, tags or the Leave alone list). The rest wouldn't match the first part, so start a new one.",
+    stopped_too_old: "Its dry run is too long ago to go by. Start a new dry run.",
     not_stoppable: "That job can't be stopped now.",
     roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
     confirm_target: "The server name you typed doesn't match. Nothing was moved.",
@@ -523,6 +530,7 @@
     learned_name_taken: "You already have one of your own tags with that name on this server.",
     learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
     learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
+    teach_open: "You're still answering for one of your own tags. Finish that or end it first.",
     learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
@@ -756,7 +764,7 @@
       const moved = done - (Number.isInteger(p.since_done) ? p.since_done : 0);
       if (el !== null && el >= 20 && moved > 0 && done < total) text += `, about ${span(((total - done) * el) / moved)} left`;
     }
-    if (j.state === "paused" && done !== null) text = `Stopped part way: ${text}.`;
+    if ((j.state === "paused" || j.can_continue) && done !== null) text = `Stopped part way: ${text}.`;
     if (text) parts.push(h("p.prog.n", text));
     if (j.state === "running") {
       const quiet = secsSince(p.at || j.updated_at);
@@ -1020,7 +1028,7 @@
     document.documentElement.classList.toggle("halted", Boolean(st.paused));
 
     for (const a of sideEl.querySelectorAll("a[data-p]")) {
-      const on = a.dataset.p === page() || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
+      const on = a.dataset.p === page() || (page() === "teach" && a.dataset.p === "learned") || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
       a.classList.toggle("cur", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
@@ -1732,7 +1740,7 @@
   function tabName() {
     const [id] = routeArgs();
     if (page() === "plan" && /^\d+$/.test(id || "")) return `Job #${id} · Siftar`;
-    const nav = NAV.find((x) => x[0] === (page() === "dry-runs" ? "jobs" : page()));
+    const nav = NAV.find((x) => x[0] === ({ "dry-runs": "jobs", teach: "learned" }[page()] || page()));
     return nav ? `${nav[1]} · Siftar` : "Siftar";
   }
   function paintTitle() {
@@ -1750,7 +1758,7 @@
       // Don't pull the page out from under someone using it.
       if (document.querySelector("dialog[open]")) return;
       // The marking screen moves on by itself, picture by picture.
-      if (p === "accuracy" && routeArgs()[0] === "mark") return;
+      if (p === "teach" || (p === "accuracy" && routeArgs()[0] === "mark")) return;
       // Settings is mostly forms and changes only when you change it. The
       // tag map refreshes itself.
       if (p === "settings" || p === "tag-map") return;
@@ -1823,6 +1831,7 @@
   function jobTitle(j) {
     if (j.auto) return `${autoName(j.kind)} #${j.id}`;
     if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
+    if (j.asks) return `Get pictures for your own tag #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1841,6 +1850,7 @@
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
+  const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Answer yes or no in Your own tags." : LOOK_ONLY[j.kind]);
   const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
 
   // Nothing for a finished dry run to write.
@@ -1864,7 +1874,8 @@
 
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
-    if (j.reason === "rules_changed") return "The tag mapping, rules, models or Leave alone list changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "rules_changed") return j.mode === "dry_run" ? "What it goes by (its settings, models, scores, tags or the Leave alone list) changed after it began, so the rest wouldn't match the first part. Start a new dry run."
+      : "The tag mapping, rules, models or Leave alone list changed since its dry run, or that dry run is too long ago. Start a new dry run to see what they would do now.";
     if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
@@ -1897,6 +1908,32 @@
     });
   }
 
+  // A job you stopped, on from where it was. Moves and trash rules ask for the
+  // server's name again, as when they were written.
+  function carryOnButton(j, run) {
+    const killed = S.status?.paused;
+    return run("Continue", {
+      icon: "play", disabled: killed, title: killed ? "Resume Siftar first (Pause everything is on)." : undefined,
+    }, async () => {
+      const named = j.mode === "live" && (j.move || j.trash);
+      if (j.mode === "live") {
+        const yes = await confirmDialog({
+          title: `Continue ${jobTitle(j)}?`,
+          body: [`It writes the rest to ${j.instance}, from where you stopped it. You can undo all of it from History.`],
+          ok: "Continue",
+          danger: named,
+          typeToConfirm: named ? j.instance : undefined,
+        });
+        if (!yes) return;
+      }
+      await api(`jobs/${j.id}/continue`, named ? { confirm_target: j.instance } : {});
+    });
+  }
+
+  // Jobs that keep their place when you stop them (see carry_on.py).
+  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"];
+  const laterLine = (j) => (KEEPS_PLACE.includes(j.kind) && !j.auto ? " You can continue it later from where it was, also after an update." : "");
+
   // A new dry run of the same kind, on the same server (for a job that
   // waits because things changed since its own dry run).
   const AGAIN = { tag: "tag", reorganize: "rules", ocr: "ocr", caption: "caption", speech: "speech", judge: "judge" };
@@ -1920,8 +1957,8 @@
         const yes = await confirmDialog({
           title: `Stop ${jobTitle(j)}?`,
           body: [j.mode === "live"
-            ? "It stops after the item it is on. What it has written so far stays, and you can undo it from History."
-            : "It stops after the item it is on. Nothing has been written: it's a dry run."],
+            ? `It stops after the item it is on. What it has written so far stays, and you can undo it from History.${laterLine(j)}`
+            : `It stops after the item it is on. Nothing has been written: ${looksOnly(j) ? "it only looks" : "it's a dry run"}.${laterLine(j)}`],
           ok: "Stop it",
         });
         if (!yes) return;
@@ -1936,7 +1973,8 @@
       const w = j.written_as;
       if (w.state === "failed") {
         return h("p.note", "Its real run, ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`),
-          w.reason === "operator" ? ", was stopped by you part way." : ", didn't finish.", " You can write this dry run again.");
+          w.reason === "operator" ? ", was stopped by you part way." : ", didn't finish.",
+          w.can_continue ? " Open it to continue, or write this dry run again." : " You can write this dry run again.");
       }
       const st = w.state === "pending" ? "queued" : w.state;
       return h("p.note", "Written for real as ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`), ` (${st}).`);
@@ -1948,14 +1986,14 @@
   }
 
   // The progress line counts items; the saved counts lag behind it.
-  const keysFor = (j) => (j.progress && ["running", "paused"].includes(j.state) ? MAIN_COUNTS.filter((k) => k !== "assets_ok") : MAIN_COUNTS);
+  const keysFor = (j) => (j.progress && (["running", "paused"].includes(j.state) || j.can_continue) ? MAIN_COUNTS.filter((k) => k !== "assets_ok") : MAIN_COUNTS);
   // Jobs that only look have done what they count, whatever their mode says.
   const modeOf = (j) => (looksOnly(j) ? undefined : j.mode);
 
   // What happens next, in one line, for a finished job.
   function nextLine(j) {
     if (j.state !== "done") return null;
-    if (looksOnly(j)) return h("p.note", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write.");
+    if (looksOnly(j)) return h("p.note", lookOnly(j) || "This job only looks. There is nothing to write.");
     if (j.mode !== "dry_run") return null;
     if (j.kind === "ai_change") return h("p.note", "You answer it in ", h("a", { href: "#/settings/ai" }, "Settings > AI access"), ".");
     if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
@@ -1968,7 +2006,7 @@
 
   // Everything the buttons of a job act on or quote. Its counts and reason
   // stay as they are until it moves on, and then updated_at is new.
-  const jobNow = (j) => [j.state, j.reason || "", j.state === "running" ? "" : j.updated_at].join(" ");
+  const jobNow = (j) => [j.state, j.reason || "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at].join(" ");
 
   const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
 
@@ -2015,7 +2053,8 @@
       case "route": return `${items(c.assets_sorted || 0)} sorted by style`;
       case "judge": return `${one(c.pictures_judged || 0, "picture")} looked at`;
       case "check": return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
-      case "learn": return `learned from ${one(c.examples_used || 0, "example")}`;
+      case "learn": if (j.asks) return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
+        return `learned from ${one(c.examples_used || 0, "example")}`;
       case "tag_map": return `${items(c.assets_ok || 0)} counted`;
       case "undo": return undoParts(c);
       default: return changesOf(j) || "nothing to change";
@@ -2078,6 +2117,7 @@
       if (help) { const a = againButton(j, slot); if (a) acts.appendChild(a); }
       else acts.appendChild(continueButton(j, run));
     }
+    if (j.can_continue) acts.appendChild(carryOnButton(j, run));
     if (["pending", "running"].includes(j.state) || (j.state === "paused" && j.reason !== "operator")) {
       const s = stopButton(j, run);
       if (s) acts.appendChild(s);
@@ -2102,7 +2142,7 @@
       acts,
       h("p", desc),
       j.state === "pending" ? queueLine(j) : null,
-      ["running", "paused"].includes(j.state) ? progressBlock(j) : null,
+      ["running", "paused"].includes(j.state) || j.can_continue ? progressBlock(j) : null,
       countRow(c, keys, modeOf(j)),
       help ? h("p.note.warn", help) : null,
       pairLine(j),
@@ -2197,7 +2237,8 @@
     const nothing = previewed && !p.tags_added && !p.tags_removed;
     const wrote = previewed && !!w && w.state === "done" && !w.undone;
     const ok = [found, looked, previewed, wrote || nothing];
-    const at = v.run ? { inventory: 0, score: 1, tag: 2 }[v.run.kind] : v.next === "writing" ? 3 : ok.indexOf(false);
+    const on = v.run || (v.stopped || [])[0];
+    const at = on ? { inventory: 0, score: 1, tag: 2 }[on.kind] : v.next === "writing" ? 3 : ok.indexOf(false);
 
     const go = (label, kind) => {
       const b = btn(label, { kind, disabled: S.status.paused, title: S.status.paused ? "Resume Siftar first (Pause everything is on)." : undefined });
@@ -2223,7 +2264,7 @@
           stop.addEventListener("click", () => act(stop, slot, async () => {
             const yes = await confirmDialog({
               title: `Stop all ${num(runs.length)} models?`,
-              body: ["Each stops after the item it is on. Nothing has been written: these jobs only look."],
+              body: ["Each stops after the item it is on. Nothing has been written: these jobs only look. You can continue them later, also after an update."],
               ok: "Stop them",
             });
             if (!yes) return;
@@ -2246,6 +2287,19 @@
         say = `${reasonName(run ? run.reason : "siftar_fault")}. The steps after it wait.`;
         acts.push(go("Start again", "g"), linkBtn("Open", `#/plan/${v.run.job}`));
         break;
+      case "stopped": {
+        const held = v.stopped;
+        title = "You stopped this part way";
+        say = "Continue goes on from where it was. What is done already isn't done again.";
+        const more = btn("Continue", { icon: "play", disabled: S.status.paused, title: S.status.paused ? "Resume Siftar first (Pause everything is on)." : undefined });
+        more.addEventListener("click", () => act(more, slot, async () => {
+          // One that went on or ended meanwhile is fine.
+          for (const x of held) await api(`jobs/${x.job}/continue`, {}).catch((e) => { if (e.code !== "not_paused") throw e; });
+          await refresh();
+        }));
+        acts.push(more, go("Start again", "g"));
+        break;
+      }
       case "review":
         title = p.tags_added ? `${one(p.tags_added, "tag")} ready for you to check` : `${one(p.tags_removed, "tag")} to remove, for you to check`;
         say = `Worked out ${when(p.at)}, from ${items(p.checked)}. Nothing goes to Immich until you press Write for real.`;
@@ -2267,7 +2321,7 @@
         acts.push(go("Look and preview"));
     }
 
-    const halted = v.next === "paused" || (v.next === "writing" && w.state === "paused");
+    const halted = ["paused", "stopped"].includes(v.next) || (v.next === "writing" && w.state === "paused");
     const seen = v.models.filter(LOOKED).length;
     const under = [
       found ? items(total) : "Not yet",
@@ -2292,7 +2346,7 @@
       h("summary", `What each model has looked at (${num(seen)} of ${num(v.models.length)} done)`),
       h("div.looks", ...v.models.map((m) => lookLine(m)),
         v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null)) : null;
-    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${(several ? runs : run ? [run] : []).map((j) => `${j.id} ${jobNow(j)}${j.stopping ? " stopping" : ""}`).join(" ")}` },
+    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${(v.stopped || []).map((x) => x.job).join(" ")} ${(several ? runs : run ? [run] : []).map((j) => `${j.id} ${jobNow(j)}${j.stopping ? " stopping" : ""}`).join(" ")}` },
       h("div.head", h("div.lead", h("h2", title), h("p", say)), h("div.end", ...acts)),
       slot, track, moving, looks);
   }
@@ -2760,8 +2814,9 @@
     const now = list.filter((j) => j.state === "running" || j.state === "pending").sort((a, b) => (a.state === b.state ? a.id - b.id : a.state === "running" ? -1 : 1));
     const ready = list.filter(readyToWrite);
     const paused = list.filter((j) => j.state === "paused" && j.reason !== "operator");
+    const halted = list.filter((j) => j.can_continue);
     const yours = [...paused, ...ready];
-    const ids = new Set([...now, ...yours].map((j) => j.id));
+    const ids = new Set([...now, ...yours, ...halted].map((j) => j.id));
     const rest = list.filter((j) => !ids.has(j.id));
     const out = [
       steadyHead("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
@@ -2779,6 +2834,7 @@
     };
     section(now.some((j) => j.state === "running") ? "Running now" : "In the queue", now);
     section("Waiting for you", yours);
+    section("Stopped by you", halted);
     const past = rest.filter((j) => matches(jobTitle(j), j.instance, j.state, j.kind));
     if (past.length) out.push(h("h2.sub", "Earlier"), ...jobRows(past));
     if (S.q && out.length === 2) out.push(card(null, h("p.say", "Nothing matches your search.")));
@@ -2839,6 +2895,8 @@
       else actions.push(continueButton(j, run));
       actions.push(stopButton(j, run));
     }
+
+    if (j.can_continue) actions.push(carryOnButton(j, run));
 
     const tripped = p.checks.find((x) => x.state === "tripped");
     const written = j.written_as && j.written_as.state !== "failed" ? j.written_as : null;
@@ -2907,7 +2965,7 @@
     const out = [headBar(title, ...actions)];
     const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
     if (changes) { /* the result card below says it */ }
-    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
+    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", lookOnly(j) || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
       out.push(h("p.say", c.originals_restored && !c.copies_trashed
@@ -2919,9 +2977,10 @@
         : `If you undo job #${j.target}, Siftar ${undoParts(c)} on ${j.instance}. Anything you changed yourself since is left alone.`));
     }
     else if (j.state === "paused") out.push(h("p.say", `Paused: ${reasonOf(j)}.`));
-    else if (j.state === "failed") out.push(h("p.say", j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
+    else if (j.state === "failed") out.push(h("p.say", j.can_continue ? "You stopped this job. Continue goes on from where it was." : j.reason === "operator" ? "You stopped this job." : `This job stopped: ${reasonName(j.reason)}.`));
     else if (j.state === "done") out.push(h("p.say", isUndo ? `Done. Job #${j.target} is undone, except anything you changed yourself since.` : j.kind === "judge" ? "Done. Start a dry run of Tag photos to see what its answers change." : "Done. You can undo it from History."));
-    if (j.state === "paused") { const pb = progressBlock(j); if (pb) out.push(pb); }
+    if (j.no_continue) out.push(h("p.note", ERRORS[j.no_continue]));
+    if (j.state === "paused" || j.can_continue) { const pb = progressBlock(j); if (pb) out.push(pb); }
     if (help) out.push(h("p.note.warn", help));
     if (j.state === "paused" && j.reason === "rule_facts") {
       out.push(h("p.note.warn", "Nothing was changed for lack of an answer. If the rule names a person, Immich shows no photos of them: they may have been removed or merged into someone else, or Immich is recognising faces again. Put the person right on the Rules page, or wait until Immich is done, then continue."));
@@ -4125,6 +4184,95 @@
     ];
   }
 
+  // Why the last round of yes or no ended without its pictures.
+  const ASK_ENDED = {
+    stopped: "The last time, getting the pictures was stopped.",
+    failed: "The last time, Siftar couldn't get the pictures. Its job says more: look in Jobs.",
+    models_changed: "The last round was ended because a model was switched. Your answers still count.",
+    no_safety_model: "This needs an active model with the child-safety labels, so that nothing unsafe is ever shown here. Switch one on in Models and score your pictures with it, then try again.",
+    nothing_to_ask: "There is nothing left to ask about: every picture that may be shown was answered, or isn't scored yet.",
+    pictures_no_folder: "Siftar found no memory folder for the pictures. The Accuracy page says what to add.",
+    pictures_not_ram: "The folder for the pictures is on a disk, not in memory. The Accuracy page says what to add.",
+  };
+  const WAITS = "The next real tag run then needs a new dry run. Tag new uploads and Sort new uploads stop until you approve it.";
+
+  // Yes or no about the pictures a tag is least sure of, and learning from it.
+  function teachPart(t, data, running, learnNow, slot) {
+    const a = t.teach;
+    const o = a.open;
+    const fresh = a.new_yes + a.new_no;
+    const out = [h("h3.second", "Answer yes or no")];
+    if (o) {
+      const say = o.state === "ready"
+        ? (o.list_unread ? "No picture is shown until Siftar has read your Leave alone list. That takes a moment after you change it." : `${num(o.answered)} of ${num(o.total)} answered.`)
+        : o.job_state === "paused" ? "This is waiting: its job is paused. Look in Jobs to see why."
+          : o.job_state === "pending" ? "Waiting for Siftar's worker to start." : "Getting the pictures ready.";
+      const stop = btn(o.state === "ready" ? "End this round" : "Stop", { kind: "g" });
+      stop.addEventListener("click", () => act(stop, slot, async () => {
+        await api(o.state === "ready" ? `teach/rounds/${o.id}/end` : `jobs/${o.job}/stop`, {});
+        render(true);
+      }));
+      out.push(h("p.say", say), h("div.gate",
+        o.state === "ready" ? (o.list_unread ? null : h("a.btn", { href: `#/teach/${o.id}` }, o.answered ? "Carry on" : "Start answering"))
+          : h("a.btn.o", { href: `#/plan/${o.job}` }, `Job #${o.job}`), stop));
+    } else {
+      const ask = btn(`Get ${num(data.ask)} pictures to answer`, { kind: "o", icon: "target", disabled: running || Boolean(data.pictures) });
+      ask.addEventListener("click", () => act(ask, slot, async () => { await api(`learned/${t.id}/ask`, {}); render(true); }));
+      out.push(h("p.say", "Siftar shows you the pictures it is least sure about. Your answers become examples for the next version."));
+      if (data.pictures) out.push(checkLine("warn", "One thing to add first", ASK_ENDED[data.pictures]));
+      else if (ASK_ENDED[a.last_code]) out.push(h("p.note", ASK_ENDED[a.last_code]));
+      out.push(h("div.gate", ask));
+    }
+    if (fresh) {
+      const learn = btn("Learn from them", { icon: "spark", kind: o ? "o" : undefined, disabled: running || Boolean(o && o.state !== "ready") });
+      learn.addEventListener("click", () => learnNow(learn));
+      out.push(h("div.wait.airq", h("div.t", h("b", `${num(fresh)} new ${fresh === 1 ? "answer" : "answers"}: ${num(a.new_yes)} yes, ${num(a.new_no)} no`),
+        h("span", `Learning makes a new version. Nothing changes until you switch it on. ${WAITS}`)), learn));
+    }
+    if (a.answers && !(o && o.state !== "ready")) {
+      const forget = btn("Forget these answers…", { kind: "g", icon: "trash", disabled: running });
+      forget.addEventListener("click", () => act(forget, slot, async () => {
+        const yes = await confirmDialog({
+          title: `Forget your answers about ${t.name}?`, danger: true, ok: "Forget them",
+          body: `Siftar deletes ${num(a.answers)} ${a.answers === 1 ? "answer" : "answers"}. Versions that learned from them stay as they are. This can't be undone.`,
+        });
+        if (yes) { await api(`learned/${t.id}/forget`, {}); render(true); }
+      }));
+      out.push(h("div.gate", forget));
+    }
+    return out;
+  }
+
+  // How a version does at its own strictness, on items it didn't learn from.
+  function versionFigures(t, v) {
+    const s = v.curve.steps.find((x) => Math.abs(x.at - v.threshold) < 1e-9) || v.curve.steps[0];
+    const others = Math.max(0, t.library_items - v.examples);
+    const wrong = (s.wrong / Math.max(v.others, 1)) * Math.max(others, v.others);
+    return { found: s.found, of: s.found + s.missed, right: s.found ? s.found / (s.found + wrong) : 0 };
+  }
+
+  // A newer version than the one that is on: how they compare, and the switch.
+  function newerVersion(t, now, next, slot) {
+    const row = (v, label) => {
+      const f = versionFigures(t, v);
+      return h("tr", h("td", h("b", `Version ${v.version}`), h("div.note", label)),
+        h("td.n", `${num(f.found)} of ${num(f.of)}`), h("td.n", `${Math.round(100 * f.right)}%`));
+    };
+    const go = btn(`Switch to version ${next.version}…`, { icon: "play", disabled: !next.current_clip });
+    go.addEventListener("click", () => act(go, slot, async () => {
+      const yes = await confirmDialog({
+        title: `Switch ${t.name} to version ${next.version}?`, ok: `Switch to version ${next.version}`,
+        body: [WAITS, "You can switch back in History and undo."],
+      });
+      if (yes) { await api(`learned/${t.id}/switch`, { version: next.version }); render(true); }
+    }));
+    return [h("h3.second", `There is a newer version: ${next.version}`),
+      h("div.scroll", h("table",
+        h("thead", h("tr", h("th", "Version"), h("th", "Examples found"), h("th", "Right when it says yes"))),
+        h("tbody", row(now, "In use"), row(next, "New")))),
+      h("div.wait.airq", h("div.t", h("span", WAITS)), go)];
+  }
+
   function learnedCard(t, data) {
     const slot = h("div.slot");
     const on = t.active_version !== null;
@@ -4168,7 +4316,8 @@
 
     const acts = [];
     const learn = btn(latest ? "Learn again" : "Learn", { icon: "spark", disabled: running || !ml || t.check.state !== "passed" });
-    learn.addEventListener("click", () => act(learn, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); }));
+    const learnNow = (b) => act(b, slot, async () => { await api(`learned/${t.id}/learn`, {}); render(true); });
+    learn.addEventListener("click", () => learnNow(learn));
     acts.push(learn);
     const wordsBtn = btn(t.phrase ? "Change words…" : "Add words…", { kind: "g", disabled: running });
     wordsBtn.addEventListener("click", () => act(wordsBtn, slot, async () => { if (await learnedWordsDialog(t, data)) render(true); }));
@@ -4222,12 +4371,16 @@
     const parts = [h("h2", t.name, state), h("div.act", ...acts), ...lines];
     const wide = h("div.wide");
     if (shown && !running) {
-      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.`)]);
+      if (on && latest.version > shown.version) add(wide, newerVersion(t, shown, latest, slot));
+      const said = shown.curve.answers;
+      const yn = said ? ` That includes your ${num(said.yes)} yes and ${num(said.no)} no answers. They aren't in the counts below, because they were picked for being hard.` : "";
+      add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.${yn}`)]);
       if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
       if (shown.words_changed) add(wide, [checkLine("warn", "Your words changed since this version", "Learn again to use the new words. It makes a new version; this one stays as it is.")]);
       add(wide, learnedVersion(t, shown, slot));
       if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
+    if (shown) add(wide, teachPart(t, data, running || !ml || t.check.state !== "passed", learnNow, slot));
     add(wide, [slot]);
     parts.push(wide);
     return h("section.card.job.lt", ...parts);

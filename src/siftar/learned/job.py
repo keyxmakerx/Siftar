@@ -36,12 +36,13 @@ from ..failures import AssetFault, ErrorCode, SiftarError
 from ..immich.client import AssetType, ImmichClient
 from ..instances import ensure_row, verify
 from ..jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
+from ..leave import guard as leave_guard
 from ..rails import KillSwitch
 from ..routing.clip import MlClient
 from ..safelog import Event, Level, Ref, Report
 from ..tagging import scores
 from ..tagging.plan import FRAME_FLOOR, Frames
-from . import LABEL, model_name, probe
+from . import LABEL, answers, model_name, probe
 from . import store as lstore
 from .embed import Embeddings, ml_for, tidy
 
@@ -73,7 +74,7 @@ def _source_ids(client: ImmichClient, kind: str, name: str) -> list[str]:
     return client.album_ids_named(name)
 
 
-def _example_ids(
+def example_ids(
     client: ImmichClient, kind: str, source_id: str, types: tuple[str, ...]
 ) -> list[str]:
     kw: dict[str, Any] = (
@@ -129,7 +130,7 @@ def _check_one(
                 code = lstore.CheckCode.AMBIGUOUS
             else:
                 sid = found[0]
-                count = len(_example_ids(client, r["source_kind"], sid, _types(cfg)))
+                count = len(example_ids(client, r["source_kind"], sid, _types(cfg)))
                 if count < MIN_EXAMPLES:
                     code = lstore.CheckCode.TOO_FEW
                 else:
@@ -381,6 +382,10 @@ def run_learn_job(
     t = lstore.row(conn, lid)
     if t["instance"] != instance:
         raise SiftarError(ErrorCode.INVARIANT)
+    if step == answers.STEP:
+        from .ask import run_ask_job
+
+        return run_ask_job(conn, cfg, instance, client, job_id, sleep=sleep, clock=clock)
     own = ml is None
     ml = ml or ml_for(cfg, instance)
     try:
@@ -437,12 +442,24 @@ def _run(
     weights: int | None = None
     items: list[str] = []
     examples: set[str] = set()
+    # What the held-out figures are counted on: the operator's examples and
+    # the random sample. Yes or no answers are learned from and not counted:
+    # they were picked for being hard (see probe.learn).
+    counted: set[str] = set()
+    said: tuple[set[str], set[str]] = (set(), set())  # answers learned from: yes, no
+    settled: set[str] = set()  # answers about items that are examples by now
     if step == "train":
         weights = _trained_by(conn, lid, job_id)
+        if weights is None and answers.any_given(conn, lid):
+            # Answers about items on the leave-alone list aren't learned from,
+            # so that list has to be read first.
+            reason = leave_guard.begin(conn, instance, client, runner, whole=False)
+            if reason is not None:
+                return job_id, runner.pause(reason)
         if weights is None:
             t = lstore.row(conn, lid)
             listed = runner.guard(
-                lambda: _example_ids(client, t["source_kind"], t["source_id"], types)
+                lambda: example_ids(client, t["source_kind"], t["source_id"], types)
             )
             known = _known(conn, instance, listed)
             if len(known) > MAX_EXAMPLES:
@@ -458,8 +475,17 @@ def _run(
                 raise TooFewExamples()
             n_others = min(MAX_OTHERS, max(MIN_OTHERS, OTHERS_PER_EXAMPLE * len(known)))
             seed = lid * 1000 + lstore.next_version(conn, lid)
-            others = _sample_others(conn, instance, types, examples, n_others, seed)
-            items = sorted(examples) + others
+            yes, no = answers.usable(conn, lid)
+            # An item in the operator's own tag or album is an example, whatever
+            # was answered. Any other yes becomes one. This version takes both
+            # into account, so neither is a new answer after it.
+            settled = (yes | no) & set(listed)
+            yes, no = yes - settled, no - settled
+            others = _sample_others(conn, instance, types, examples | yes, n_others, seed)
+            counted = examples | set(others)
+            examples = examples | yes
+            said = (yes, no)
+            items = sorted(examples) + others + sorted(no - set(others))
             runner.report.add("examples_listed", len(listed))
             runner.report.add("examples_not_checked_yet", len(listed) - len(known))
     else:
@@ -475,9 +501,13 @@ def _run(
         vecs = emb.many(items)
         ids = [a for a in items if a in vecs]
         y = np.array([1.0 if a in examples else 0.0 for a in ids])
-        n_pos, n_neg = int(y.sum()), int(len(y) - y.sum())
+        measured = np.array([a in counted for a in ids])
+        n_pos, n_neg = int(y.sum()), int(np.sum(measured & (y == 0)))
+        read = (len(said[0] & vecs.keys()), len(said[1] & vecs.keys()))
         runner.report.add("examples_used", n_pos)
         runner.report.add("others_used", n_neg)
+        if any(read):
+            runner.report.add("answers_used", sum(read))
         if n_pos < MIN_EXAMPLES or n_neg < MIN_EXAMPLES:
             _fail_counts(conn, job_id, {**runner.report.counts(), "examples": n_pos})
             raise TooFewExamples()
@@ -497,6 +527,7 @@ def _run(
             t=text,
             frames=frames,
             min_agree=emb.min_agree,
+            counted=measured,
         )
         v = lstore.next_version(conn, lid)
         # Raw held-out counts; the page scales the wrong picks to the library.
@@ -508,6 +539,8 @@ def _run(
         }
         if result.words is not None:
             curve["words"] = result.words
+        if any(read):
+            curve["answers"] = {"yes": read[0], "no": read[1]}
         with tx(conn):
             conn.execute(
                 "INSERT INTO learned_versions(learned_id, version, weights, job_id, clip, probe,"
@@ -528,6 +561,7 @@ def _run(
                     utcnow(),
                 ),
             )
+            answers.mark_used(conn, lid, v, said[0] | said[1] | settled)
         runner.report.add("versions_made")
         if text is not None:
             runner.report.add("seeded_by_words")

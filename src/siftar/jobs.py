@@ -5,7 +5,9 @@ own: a fault on one asset fails only that asset; a service fault waits on the
 circuit breaker and retries the same asset; a missing key or a changed
 identity pauses the job; a Siftar fault stops it with its state kept. The
 resume cursor is saved after every batch, so a restart repeats at most one
-batch, and every write is idempotent, so a repeat changes nothing.
+batch, and every write is idempotent, so a repeat changes nothing. A job
+stopped from the page also keeps the ids it covered in the batch it was in, so
+continuing it repeats nothing (see carry_on.py for when it may go on).
 """
 
 from __future__ import annotations
@@ -100,6 +102,9 @@ MODEL_KINDS = frozenset(
 # noticed during it.
 REST_STEP_S = 1.0
 
+# In a job's saved progress: ids it covered in a batch it didn't finish.
+COVERED = "covered"
+
 # A LIMIT big enough for "all of them", for counting what a job has left.
 ALL = 1_000_000_000
 
@@ -121,6 +126,45 @@ def stop_asked(conn: sqlite3.Connection, job_id: int) -> bool:
     return kv_get(conn, _stop_key(job_id)) == "1"
 
 
+def covered(row: sqlite3.Row) -> list[str] | None:
+    """The items a job looked at after its last saved batch, noted when it was
+    stopped. None if there is no such note: it wasn't stopped, or a version of
+    Siftar stopped it that kept none."""
+    try:
+        ids = json.loads(row["progress"] or "{}").get(COVERED)
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        return None
+    return ids
+
+
+def begun(row: sqlite3.Row) -> bool:
+    """Whether a job looked at any items yet, so that going on adds to them."""
+    return row["batch"] > 0 or bool(covered(row))
+
+
+def stop_now(conn: sqlite3.Connection, row: sqlite3.Row, *, keep: bool) -> None:
+    """End a job no worker is running. ``keep``: it may be continued later.
+    Call inside a transaction."""
+    progress = json.loads(row["progress"] or "{}")
+    if keep:
+        progress[COVERED] = covered(row) or []
+    else:
+        progress.pop(COVERED, None)
+    conn.execute(
+        "UPDATE jobs SET state = ?, pause_reason = ?, progress = ?, updated_at = ? WHERE id = ?",
+        (
+            JobState.FAILED.value,
+            PauseReason.OPERATOR.value,
+            json.dumps(progress, sort_keys=True) if progress else None,
+            utcnow(),
+            row["id"],
+        ),
+    )
+    kv_set(conn, _stop_key(row["id"]), None)
+
+
 def create_job(
     conn: sqlite3.Connection,
     kind: JobKind,
@@ -131,10 +175,14 @@ def create_job(
     rules_version: str | None = None,
     params: dict[str, str | int] | None = None,
     from_job: int | None = None,
+    check: Callable[[], None] | None = None,
 ) -> int:
-    """Queue a job. ``from_job``: for a live job, the dry run it was written from."""
+    """Queue a job. ``from_job``: for a live job, the dry run it was written from.
+    ``check``: called in the same transaction; it raises to call the job off."""
     now = utcnow()
     with tx(conn):
+        if check is not None:
+            check()
         cur = conn.execute(
             "INSERT INTO jobs(kind, instance, mode, state, rules_version, caps, params,"
             " from_job, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -250,10 +298,17 @@ class JobRunner:
         self._clock = clock
         self._sleep = sleep
         self.report = Report(self.kind)
-        if row["batch"] > 0:
+        # Items of the batch it was stopped in that need no second look.
+        self._covered = frozenset(covered(row) or ())
+        self._before: dict[str, int] | None = None
+        if begun(row):
             # Resuming (Continue, or a restart): the saved counts cover the
-            # batches already done, and this run adds to them.
+            # items already done, and this run adds to them.
             self.report.merge(_saved(self.kind, row["counters"]))
+            self._before = self.report.counts()
+        self._batch_ids: list[str] = []
+        self._dry = row["mode"] == JobMode.DRY_RUN.value
+        self._clean: dict[str, int] | None = None
         self._last_beat = clock()
         self._last_progress = clock()
         self._outage_since: float | None = None
@@ -278,6 +333,12 @@ class JobRunner:
         cursor: str | None = row["cursor"]
         batch: int = row["batch"]
         set_state(self.conn, self.job_id, JobState.RUNNING)
+        if self._before is not None:
+            # What a job counts while it gets ready was counted the first time too.
+            was, now = self._before, self.report.counts()
+            self.report.set_counts(
+                {k: max(was.get(k, 0), n - was.get(k, 0)) for k, n in now.items()}
+            )
         self._start_progress(cursor, remaining)
         safelog.emit(JOB_STARTED, job=self._ref(), kind=self.kind, resume_batch=batch)
         try:
@@ -285,16 +346,25 @@ class JobRunner:
                 self.kill.check()
                 if self.before_batch is not None:
                     self._guard(self.before_batch)
+                had = self.report.counts()
                 ids, next_cursor = self._guard(lambda c=cursor: fetch(c))
+                if self._covered:
+                    # The batch it was stopped in, again: only the rest of it.
+                    self.report.set_counts(had)
+                    ids = self._skip_covered(ids)
                 batch += 1
                 batch_report = Report(self.kind)
                 self._batch_report = batch_report
+                self._batch_ids = []
+                self._clean = self._merged().counts()
                 for asset_id in ids:
                     self.kill.check()
                     self._check_stop()
                     with self._turn():
                         began, self._waited = self._clock(), 0.0
                         self._one(asset_id, batch, work, batch_report)
+                        self._batch_ids.append(asset_id)
+                        self._clean = self._merged().counts()
                         if asset_id != ids[-1] or next_cursor is not None:
                             self._rest(self._clock() - began - self._waited)
                 self._batch_report = None
@@ -349,7 +419,20 @@ class JobRunner:
         self.kill.check()
         self._check_stop()
 
+    def items_saved(self) -> int:
+        """Items looked at up to the saved cursor, for a job with a limit."""
+        return _items(self.report) - len(self._covered)
+
     # -- internals --------------------------------------------------------
+
+    def _skip_covered(self, ids: list[str]) -> list[str]:
+        rest = [i for i in ids if i not in self._covered]
+        total = self._progress.get("total")
+        if isinstance(total, int):
+            # They were counted as done and as left.
+            self._progress["total"] = total - (len(ids) - len(rest))
+            self._write_progress()
+        return rest
 
     def _ref(self) -> Ref:
         return Ref(f"job-{self.job_id}")
@@ -557,6 +640,9 @@ class JobRunner:
             "since_done": done,
             "at": now,
         }
+        if self._covered:
+            # Kept until the batch is finished, in case this run is cut off.
+            self._progress[COVERED] = sorted(self._covered)
         self._write_progress()
 
     def _new_pace(self) -> None:
@@ -595,7 +681,10 @@ class JobRunner:
                 self.conn.execute(sql, args)
 
     def _checkpoint(self, cursor: str | None, batch: int, rep: Report) -> None:
+        self._covered = frozenset()
+        self._batch_ids = []
         if self._progress:
+            self._progress.pop(COVERED, None)
             self._progress["done"] = self._done()
             self._progress["at"] = utcnow()
             self._progress.pop("waiting", None)
@@ -629,7 +718,13 @@ class JobRunner:
 
     def _stopped(self) -> JobResult:
         """Stopped from the page while running: kept as it is, like a stop when paused.
-        What it wrote so far stays in the ledger, so History can undo it."""
+        What it wrote so far stays in the ledger, so History can undo it. The
+        ids covered since the last saved batch are kept, so it can go on."""
+        counts = self._merged().counts()
+        if self._dry and self._clean is not None:
+            # An item it was in the middle of comes again, and counts then. (In a
+            # real run, what it wrote for that item isn't written again.)
+            counts = self._clean
         with tx(self.conn):
             self.conn.execute(
                 "UPDATE jobs SET state = ?, pause_reason = ?, counters = ?, updated_at = ?"
@@ -637,7 +732,7 @@ class JobRunner:
                 (
                     JobState.FAILED.value,
                     PauseReason.OPERATOR.value,
-                    json.dumps(self._merged().counts()),
+                    json.dumps(counts),
                     utcnow(),
                     self.job_id,
                 ),
@@ -646,6 +741,7 @@ class JobRunner:
             if self._progress:
                 self._progress["done"] = self._done()
                 self._progress["at"] = utcnow()
+                self._progress[COVERED] = sorted(self._covered.union(self._batch_ids))
                 self._write_progress(in_tx=True)
         safelog.emit(JOB_STOPPED, job=self._ref(), **self._summary())
         return JobResult(JobState.FAILED, PauseReason.OPERATOR, self.report)

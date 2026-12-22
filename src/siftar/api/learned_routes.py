@@ -11,21 +11,28 @@ operator's own settings: returned here to the signed-in page, never logged
 or audited. Changing the words of a tag that has learned before queues a new
 learn at once, so they make a new version (off until switched on, which then
 needs a new dry run, as a strictness change does).
+
+``/api/teach/...`` asks yes or no about the pictures a tag is least sure of
+(see learned/answers.py). ``GET /api/teach/items/{id}/picture`` returns a
+picture under the same rules as the accuracy check's route: a full session,
+an unanswered item of the open round, and the child-safety check on every
+request. Answers change nothing until the tag learns again.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from ..check import pictures
 from ..config import Config
 from ..db import tx
 from ..instances import ensure_row
-from ..learned import embed
+from ..learned import answers, embed
 from ..learned import job as ljob
 from ..learned import store as lstore
 
@@ -53,6 +60,10 @@ class SourceBody(_Body):
 
 class SwitchBody(_Body):
     version: int | None = Field(None, ge=1)
+
+
+class AnswerBody(_Body):
+    answer: Literal["yes", "no", "unsure"]
 
 
 class ThresholdBody(_Body):
@@ -99,12 +110,14 @@ def _has_safety_model(conn: Any, cfg: Config) -> bool:
 
 
 def view(conn: Any, cfg: Config) -> dict[str, Any]:
+    answers.tidy(conn, cfg)
     types = ("image", "video") if cfg.video.enabled else ("image",)
     key = embed.clip_key(cfg.routing.clip_model)
     items = lstore.listing(conn)
     for it in items:
         lib = _library(conn, it["instance"], types)
         it["library_items"] = lib
+        it["teach"] = answers.view(conn, it["id"])
         for v in it["versions"]:
             v["current_clip"] = (
                 conn.execute(
@@ -126,6 +139,8 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
         "min_examples": ljob.MIN_EXAMPLES,
         "phrase_max": lstore.PHRASE_MAX,
         "target_precision": 0.9,
+        "pictures": pictures.problem(cfg.check.pictures_dir),
+        "ask": answers.ASK,
     }
 
 
@@ -187,6 +202,7 @@ def routes(
         ):
             try:
                 jid = ljob.queue(conn, lid, "train")
+                answers.close_for(conn, cfg, lid)
             except lstore.LearnedRefused:
                 jid = None
         return JSONResponse({"id": lid, "changed": changed, "job": jid}, status_code=200)
@@ -204,6 +220,8 @@ def routes(
             jid = ljob.queue(conn, lid, step)
         except lstore.LearnedRefused as exc:
             return refused(exc)
+        if step == "train":
+            answers.close_for(conn, cfg, lid)  # what was answered is learned from now
         return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
 
     def post_learn(conn, request, body):  # noqa: ANN001, ANN202
@@ -241,7 +259,59 @@ def routes(
             lstore.remove(conn, _id(request), actor="api")
         except lstore.LearnedRefused as exc:
             return refused(exc)
+        answers.sweep(conn, cfg)
         return JSONResponse({"removed": _id(request)})
+
+    # -- yes or no ----------------------------------------------------------------
+
+    def asking(fn: Callable[..., Any]) -> Any:
+        def run(conn, request, body):  # noqa: ANN001, ANN202
+            try:
+                return fn(conn, request, body)
+            except answers.AnswersRefused as exc:
+                return JSONResponse({"error": exc.code}, status_code=409)
+            except lstore.LearnedRefused as exc:
+                return refused(exc)
+
+        return endpoint(run)
+
+    def post_ask(conn, request, body):  # noqa: ANN001, ANN202
+        rid, jid = answers.start(conn, eff(conn), _id(request))
+        return JSONResponse({"round": rid, "job": jid}, status_code=201)
+
+    def post_forget(conn, request, body):  # noqa: ANN001, ANN202
+        answers.forget(conn, cfg, _id(request))
+        return JSONResponse({"forgotten": True})
+
+    def get_next(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse(answers.next_item(conn, cfg, _id(request)))
+
+    def get_picture(conn, request, body):  # noqa: ANN001, ANN202
+        return Response(
+            answers.picture(conn, cfg, _id(request)),
+            media_type="image/jpeg",
+            headers={
+                "cross-origin-resource-policy": "same-origin",
+                "content-disposition": "inline",
+            },
+        )
+
+    def post_answer(conn, request, body):  # noqa: ANN001, ANN202
+        ab = AnswerBody.model_validate(body)
+        rid = answers.item_row(conn, _id(request))["round_id"]
+        answers.answer(conn, cfg, _id(request), ab.answer)
+        return JSONResponse(answers.next_item(conn, cfg, rid))
+
+    def post_back(conn, request, body):  # noqa: ANN001, ANN202
+        answers.back(conn, cfg, _id(request))
+        return JSONResponse(answers.next_item(conn, cfg, _id(request)))
+
+    def post_pictures(conn, request, body):  # noqa: ANN001, ANN202
+        return JSONResponse({"job": answers.fetch_again(conn, cfg, _id(request))}, status_code=201)
+
+    def post_end(conn, request, body):  # noqa: ANN001, ANN202
+        answers.end(conn, cfg, _id(request))
+        return JSONResponse({"ended": _id(request)})
 
     return [
         Route("/api/learned", endpoint(get_all)),
@@ -254,4 +324,12 @@ def routes(
         Route("/api/learned/{id}/switch", endpoint(post_switch), methods=["POST"]),
         Route("/api/learned/{id}/threshold", endpoint(post_threshold), methods=["POST"]),
         Route("/api/learned/{id}/remove", endpoint(post_remove), methods=["POST"]),
+        Route("/api/learned/{id}/ask", asking(post_ask), methods=["POST"]),
+        Route("/api/learned/{id}/forget", asking(post_forget), methods=["POST"]),
+        Route("/api/teach/rounds/{id}/next", asking(get_next)),
+        Route("/api/teach/rounds/{id}/back", asking(post_back), methods=["POST"]),
+        Route("/api/teach/rounds/{id}/pictures", asking(post_pictures), methods=["POST"]),
+        Route("/api/teach/rounds/{id}/end", asking(post_end), methods=["POST"]),
+        Route("/api/teach/items/{id}/picture", asking(get_picture)),
+        Route("/api/teach/items/{id}/answer", asking(post_answer), methods=["POST"]),
     ]

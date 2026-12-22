@@ -8,8 +8,9 @@ own pages, in Siftar's teal, with light and dark themes.
 
 Counts, states and job numbers only. It never shows file names, captions or
 which item got which tag. There are two exceptions: the Rules page shows the
-rules you wrote yourself, and the marking screen of the accuracy check shows
-one picture at a time, so you can say whether a tag fits it. No other screen
+rules you wrote yourself, and the marking screen (Accuracy, and
+yes or no in Your own tags) shows one picture at a time, so you can say whether
+a tag fits it. No other screen
 shows a picture.
 
 | Screen | What you can do |
@@ -18,6 +19,7 @@ shows a picture.
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads or of sorting them (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; under **More conditions**, ask for people, places, days, cameras or "in none of my albums"; save (always followed by a dry run); undo a save |
+| Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; compare versions and switch |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
@@ -67,7 +69,17 @@ photos, look at photos, sort by style) have nothing to write.
 
 A running job shows how many items it has done, how many in all and about how
 long is left when that is known, and when it last moved. **Stop** ends it
-after the item it is on. The sidebar says whether the **worker** (the service
+after the item it is on. Most jobs keep their place, so you can **Continue**
+one later, on its page, under **Stopped by you** on Jobs or on Overview. It
+goes on with the first item it hadn't covered, also after you updated Siftar
+in between. If something it goes by changed (the tag mapping, rules, models,
+scores or the Leave alone list), if a newer job took its place or if it was
+undone, it can't go on, and its page says why. The dry run also has to be
+recent, as for any real run. Finding photos and undoing can't be continued
+either: just start them again. Items of a batch for new uploads that you stop
+are left for a run you start yourself.
+
+The sidebar says whether the **worker** (the service
 that runs jobs) is busy, idle or not running. If the worker restarts during a
 job, the job carries on from its last finished batch.
 

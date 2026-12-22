@@ -18,8 +18,10 @@ In a dry run nothing is sent; the same counts are produced.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterable
+from typing import Any
 
 from ..ai import marks
 from ..db import tx
@@ -28,6 +30,9 @@ from ..ledger import Action, Change, current_targets, record
 from ..rails import WriteBudget
 from ..safelog import Report
 from . import registry
+
+# In a dry run's params: tags it would create.
+NEW_TAGS = "new_tags"
 
 
 class TagWriter:
@@ -54,7 +59,7 @@ class TagWriter:
         self.budget = budget
         self.report = report
         self.group = group
-        self._new_paths: set[str] = set()
+        self._new_paths: set[str] | None = None  # read when first needed
 
     def written(self, asset_id: str) -> set[str]:
         """Tag ids Siftar has on this asset, by the ledger."""
@@ -88,16 +93,43 @@ class TagWriter:
             self.report.add("tags_created", made)
             return {p: ids[p] for p in paths}
         have = registry.cached(self.conn, self.instance)
+        new = self._new()
         out: dict[str, str] = {}
         for p in paths:
             if p in have:
                 out[p] = have[p]
             else:
-                if p not in self._new_paths:
-                    self._new_paths.add(p)
+                if p not in new:
+                    new.add(p)
+                    self._note_new(new)
                     self.report.add("tags_created")
                 out[p] = "new:" + p
         return out
+
+    def _new(self) -> set[str]:
+        """The new tags a dry run came across. They are the operator's names, so
+        they stay in the job's own settings, for a run that goes on later."""
+        if self._new_paths is None:
+            self._new_paths = set(self._params().get(NEW_TAGS) or ())
+            # One noted after the counts were last saved is counted here.
+            self.report.add(
+                "tags_created", max(0, len(self._new_paths) - self.report["tags_created"])
+            )
+        return self._new_paths
+
+    def _params(self) -> dict[str, Any]:
+        row = self.conn.execute("SELECT params FROM jobs WHERE id = ?", (self.job_id,)).fetchone()
+        return json.loads(row["params"] or "{}") if row is not None else {}
+
+    def _note_new(self, new: set[str]) -> None:
+        with tx(self.conn):
+            self.conn.execute(
+                "UPDATE jobs SET params = ? WHERE id = ?",
+                (
+                    json.dumps({**self._params(), NEW_TAGS: sorted(new)}, sort_keys=True),
+                    self.job_id,
+                ),
+            )
 
     def _count_groups(self, ids: dict[str, str], added: Iterable[str]) -> None:
         added = set(added)
