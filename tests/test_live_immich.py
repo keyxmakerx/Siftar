@@ -602,6 +602,7 @@ def test_new_uploads_are_tagged_and_sorted_by_themselves(live):
             ),
             "previews",
         )
+    main.ids["New"] = list(new.values())  # so that snapshots cover them
     fresh = {i: v for i, v in main.snapshot().items() if i in new.values()}
 
     # The worker's idle step and its jobs, until both batches are through.
@@ -634,6 +635,6 @@ def test_new_uploads_are_tagged_and_sorted_by_themselves(live):
     s("autorules", "off", "main")
     s("autotag", "off", "main")
     s.undo("rules", full, *where)
-    main.call("DELETE", "/assets", json={"ids": list(new.values()), "force": True})
+    main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
     s.undo("tag", tag_job, *where)
     settles_at(main, before)
