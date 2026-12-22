@@ -23,6 +23,11 @@ shows a picture.
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), server load, AI access, safety limits, theme |
 
+The page keeps itself up to date: every 5 seconds, or every 2 while a job runs
+or waits. It changes only what is different, and it waits while you type, press
+something or have a dialog open. Movement is short, and there is none if your
+device asks for less motion.
+
 ## Tag your library
 
 Tags take four steps, and Overview shows them in order for the server you

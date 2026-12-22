@@ -108,7 +108,7 @@
   }
 
   function tagsCard(list, start, busy, inst, canBack) {
-    const slot = h("div");
+    const slot = h("div.slot");
     const rows = list.flatMap((t) => t.sources.map((s, i) => {
       const again = i ? null : btn("Check again", { kind: "g", disabled: busy });
       again?.addEventListener("click", () => start(again, "tag", t.tag));
@@ -126,7 +126,7 @@
     const use = useButton(list, inst, slot);
     return card(null,
       h("div.gate.top-r", h("h2", "Tags you checked"), canBack ? backButton(inst, slot) : null, use), slot,
-      h("div.scroll.acc.tg", h("table",
+      h("div.scroll.acc.tg", { tabindex: "0", role: "region", "aria-label": "Tags you checked" }, h("table",
         h("thead", h("tr", h("th", "Tag"), h("th", "Model"), h("th", "Right"), h("th", "Out of 100"), h("th", "Cutoff"), h("th", "Suggestion"), h("th.r", h("span.vh", "Again")))),
         h("tbody", ...rows))),
       h("p.note", "A suggested cutoff is the lowest one that is right 9 times in 10 in your answers. \"Right\" is how often a model is right about the tag at the cutoff in use now. This finds wrong tags well. It says little about pictures that should have the tag and don't."));
@@ -153,7 +153,7 @@
       return h("section.card.stack", h("h2", what + where),
         h("p.say", o.answered ? `${num(o.answered)} of ${num(o.total)} answered.` : `${pictures(o.total)} ready.`,
           o.carried ? ` ${o.carried === 1 ? "One more was" : `${num(o.carried)} more were`} answered before, so Siftar doesn't ask again.` : ""),
-        bar(o.answered, o.total), h("div.gate", go, end), slot);
+        bar(o.answered, o.total, "Answered"), h("div.gate", go, end), slot);
     }
     const stop = btn("Stop", { kind: "g", icon: "stop" });
     stop.addEventListener("click", () => act(stop, slot, async () => { await api(`jobs/${o.job}/stop`, {}); render(true); }));
@@ -175,7 +175,7 @@
 
   function tagDialog(tags, start) {
     const pick = h("select.in", { id: "chk-tag" }, ...tags.map((t) => h("option", { value: t }, t)));
-    const slot = h("div");
+    const slot = h("div.slot");
     const d = h("dialog", { "aria-labelledby": "chk-t" });
     const close = () => { d.close(); d.remove(); };
     const go = btn("Check this tag");
@@ -193,7 +193,7 @@
     const inst = instanceId();
     if (!inst) return [head("Accuracy"), h("p.say", "Add an Immich server first, in Settings.")];
     const v = await api(`check?instance=${encodeURIComponent(inst)}`);
-    const slot = h("div");
+    const slot = h("div.slot");
     const busy = Boolean(v.open) || Boolean(v.pictures) || !v.mapping;
 
     const start = (button, kind, tag, at, after) => act(button, at || slot, async () => {
@@ -250,7 +250,7 @@
     }
     const rid = v.open.id;
     const root = h("div.mark");
-    const slot = h("div");
+    const slot = h("div.slot");
     let busy = false;
     let cur = null;
     let from = null; // when the first answer of this visit was given, for the time left
@@ -323,7 +323,7 @@
         return;
       }
       const top = head(q.kind === "tag" ? `Checking ${q.tag}` : "Quick check", btn("Stop for now", { kind: "g", onclick: leave }));
-      const prog = [h("p.note.line", "Answered ", h("b.n", `${num(q.answered)} of ${num(q.total)}`), h("span", left(q))), bar(q.answered, q.total)];
+      const prog = [h("p.note.line", "Answered ", h("b.n", `${num(q.answered)} of ${num(q.total)}`), h("span", left(q))), bar(q.answered, q.total, "Answered")];
       if (q.state === "needs_pictures") {
         const again = btn("Get the pictures again");
         again.addEventListener("click", () => step(async () => { await api(`check/rounds/${rid}/pictures`, {}); return { state: "waiting" }; }));

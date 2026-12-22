@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -15,7 +16,8 @@ APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
 AI_JS = (WEB_DIR / "ai.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + MAP
+MOTION = (WEB_DIR / "motion.js").read_text()
+JS = APP_JS + ACCURACY_JS + AI_JS + MAP + MOTION
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
@@ -156,3 +158,41 @@ def test_tag_places_dont_move_or_overlap():
         check=True,
     )
     assert got.stdout.split() == ["0", "0", "0"]
+
+
+def test_every_progress_bar_has_a_name():
+    # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
+    for js in (APP_JS, ACCURACY_JS, AI_JS):
+        for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
+            assert call[-1] in '`"', call
+
+
+def test_message_slots_are_marked():
+    # The quiet refresh keeps a button and the slot for its messages together.
+    # It knows a slot by its class.
+    for js in (APP_JS, ACCURACY_JS):
+        for name in set(re.findall(r"\bact\([\w.]+(?:\([^)]*\))?, (\w+),", js)):
+            made = re.findall(rf"const {name} = h\(\"([\w.]+)\"", js)
+            assert made and all(m.endswith(".slot") or m == "span" for m in made), name
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_refresh_keeps_what_moves_and_never_an_old_button():
+    got = subprocess.run(  # noqa: S603 - our own file and script
+        ["node", str(Path(__file__).parent / "refresh.mjs"), str(WEB_DIR / "motion.js")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert got.returncode == 0, got.stderr
+    assert json.loads(got.stdout) == {
+        "glides": True,
+        "kept": True,
+        "order": "Job 8,Job 7",
+        "state": True,
+        "alike": True,
+        "together": True,
+        "box": True,
+        "around": True,
+    }
