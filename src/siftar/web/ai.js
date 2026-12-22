@@ -166,10 +166,11 @@
     const every = (b, yes) => act(b, slot, async () => {
       const large = wait.filter((c) => c.large).length;
       const merges = wait.filter((c) => c.body.op === "merge").length;
+      const apart = wait.filter((c) => c.apart).length;
       const own = wait.filter((c) => c.own).length;
       const shared = wait.filter(sharedWith).length;
       if (yes && (large || merges || own || shared)) {
-        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : "", own ? `${num(own)} that ${own === 1 ? "uses" : "use"} your own tags or albums` : "", shared ? `${num(shared)} that ${shared === 1 ? "puts" : "put"} items in an album other people can see` : ""].filter(Boolean);
+        const what = [large ? `${num(large)} large ${large === 1 ? "change" : "changes"}` : "", merges ? `${num(merges)} tag ${merges === 1 ? "merge" : "merges"} for all your servers` : "", apart ? `${num(apart)} that ${apart === 1 ? "joins" : "join"} tags you marked "Not the same"` : "", own ? `${num(own)} that ${own === 1 ? "uses" : "use"} your own tags or albums` : "", shared ? `${num(shared)} that ${shared === 1 ? "puts" : "put"} items in an album other people can see` : ""].filter(Boolean);
         if (!(await confirmDialog({ title: `Approve all ${num(wait.length)}?`, body: `This includes ${list(what, "and")}. Each one is in the list.`, ok: "Approve all" }))) return;
       }
       const r = await api("ai/changes", { ids: wait.map((c) => c.id), yes });
@@ -185,6 +186,7 @@
         return h("div.wait.airq", h("span.dot.warn"),
           h("div.t", h("b", `${sentence(c.body)}.`, c.large ? [" ", pill("Large change", "warn")] : null, c.own ? [" ", pill("Uses your own tags or albums", "warn")] : null),
             h("span", `${c.connection} asks, ${when(c.at)}. ${byItem(c.body) ? `${num(c.items)} ${c.items === 1 ? "item changes" : "items change"} on ${c.instance}.` : c.body.op === "merge" ? "For all your servers." : `On ${c.instance}.`}`),
+            c.apart ? h("span.meta.warn", "You marked two of these tags as \"Not the same\" on the Tag map.") : null,
             sharedWith(c) ? h("span.meta.warn", sharedWith(c)) : null,
             c.reason ? h("span.meta", "Reason, written by the AI: ", h("q", c.reason)) : null),
           h("div.acts", yes, no));

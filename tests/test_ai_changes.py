@@ -434,6 +434,33 @@ def test_merging_saves_the_merge_and_queues_a_dry_run_only(sky):
     assert layer.load(sky.conn).merges == {} and last(sky)["state"] == "undone"
 
 
+@pytest.mark.parametrize("how", ["direct", "into", "merged before", "other pair"])
+def test_a_merge_of_tags_marked_not_the_same_always_waits(sky, how):
+    pair = {"other pair": ("Scene/Sky", "Scene/Fog")}.get(how, ("Scene/Sky", "Scene/Sun"))
+    with tx(sky.conn):
+        sky.conn.execute("INSERT INTO tag_map_apart VALUES (?, ?, ?)", (*pair, utcnow()))
+    sky.tag(sky.ids[0], SUN)
+    into = "Scene/Heaven"
+    if how == "merged before":  # Sun is part of Star now
+        base = layer.version(layer.load(sky.conn))
+        change = {"op": "merge", "tags": ["Scene/Sun"], "into": "Scene/Star"}
+        layer.save(sky.conn, sky.cfg, {"base": base, "changes": [change]})
+        into = "Scene/Star"
+    tags = ["Scene/Sky", "Scene/Sun"] if how in ("direct", "other pair") else ["Scene/Sky"]
+    if how == "into":
+        into = "Scene/Sun"
+    before = layer.load(sky.conn).merges
+    _, sky.key = sky.connect(ALL_CHANGES)
+    got = sky.call(sky.key, "merge_tags", tags=tags, into=into)
+    if how == "other pair":
+        assert last(sky)["state"] == "done" and not last(sky)["apart"]
+        return
+    assert got["status"] == "waiting" and last(sky)["apart"]
+    assert layer.load(sky.conn).merges == before
+    yes(sky)
+    assert last(sky)["state"] == "done" and layer.load(sky.conn).merges != before
+
+
 def test_a_merge_undone_on_the_tag_map_shows_as_undone(sky):
     sky.call(sky.key, "merge_tags", tags=["Scene/Sky"], into="Scene/Heaven")
     yes(sky)
