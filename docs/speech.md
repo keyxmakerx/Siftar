@@ -11,9 +11,9 @@ worker. The model is the catalogue's **Speech listener** (`whisper-base`, about
 
 ## Switching it on
 
-1. **Models > Add from catalogue > Speech listener**. The fetcher downloads
+1. **Models > Add models > Speech listener**. The fetcher downloads
    and checks it, and you switch it on in the models list.
-2. **Models > Speech in videos**: switch on **Write down speech in videos**,
+2. **Models > Text, speech and more**: switch on **Write down speech in videos**,
    then **Dry run**. A dry run listens to 10 videos, at any time of day, and
    counts what would change. **Write for real** on its page then waits for the
    night window.

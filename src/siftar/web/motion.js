@@ -68,9 +68,11 @@ window.SiftarMotion = (() => {
   // replaced, except in a keyed part. data-k says which thing such a part is
   // about, and data-v holds everything its buttons act on or quote that can
   // change. While both are the same, and each button, field and slot in the
-  // part is the same and in the same place, they stay.
+  // part is the same and in the same place, they stay. A keyed part without
+  // data-v keeps none: its key only says which thing it is. A key on a button,
+  // field or slot itself does nothing, as nothing would check what it acts on.
   const CODED = "button, input, select, textarea, .slot";
-  const keyed = (n) => n instanceof Element && n.hasAttribute("data-k");
+  const keyed = (n) => n instanceof Element && n.hasAttribute("data-k") && !n.matches(CODED);
   const coded = (n) => n instanceof Element && (n.matches(CODED) || [...n.children].some((x) => !keyed(x) && coded(x)));
   const loose = (n) => !keyed(n) && coded(n);
   const kindOf = (n) => (!(n instanceof Element) ? String(n.nodeType)
@@ -97,7 +99,7 @@ window.SiftarMotion = (() => {
     if (!(now instanceof Element)) { was.data = now.data; return was; }
     if (was.matches("button")) return was; // fits() made sure of it
     if (was.matches("svg, input, select, textarea")) return now;
-    const keep = !keyed(now) || (was.getAttribute("data-v") === now.getAttribute("data-v") && fits(was, now));
+    const keep = !keyed(now) || (now.hasAttribute("data-v") && was.getAttribute("data-v") === now.getAttribute("data-v") && fits(was, now));
     const from = Number(was.getAttribute("data-n"));
     for (const { name } of [...was.attributes]) if (!now.hasAttribute(name) && name !== "style") was.removeAttribute(name);
     // The page's own rules forbid setting a style attribute as text.
@@ -143,7 +145,14 @@ window.SiftarMotion = (() => {
   }
 
   // Bring el up to date with next, an element that holds what el should hold.
+  // What you folded open or shut stays so; data-fold says which part it is.
   function update(el, next) {
+    const folds = new Map([...el.querySelectorAll("details")].map((x) => [x.getAttribute("data-fold"), x]));
+    for (const x of next.querySelectorAll("details")) {
+      const was = x.hasAttribute("data-fold") && folds.get(x.getAttribute("data-fold"));
+      if (was && was.hasAttribute("open")) x.setAttribute("open", "");
+      else if (was) x.removeAttribute("open");
+    }
     const old = [...el.childNodes];
     const kids = [...next.childNodes];
     if (old.length !== kids.length || !old.every((x, i) => same(x, kids[i]))) patch(el, kids, false);

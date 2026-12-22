@@ -124,6 +124,29 @@ const [add] = find(p, "button"), [note] = find(p, ".slot");
 for (const l of [["b"], [], ["c", "d", "e"]]) update(p, mixed(...l));
 say.around = p.textContent === "Newcde" && find(p, "button")[0] === add && find(p, ".slot")[0] === note;
 
+// A keyed part that doesn't say what its buttons act on keeps none of them.
+const bare = (n) => page(h("section.card", { "data-k": "bare" }, h("p", {}, n), h("button", {}, "Open")));
+p = bare("1");
+const [bareBtn] = find(p, "button"), [bareCard] = find(p, ".card");
+update(p, bare("2"));
+say.unnamed = find(p, "button")[0] !== bareBtn && find(p, ".card")[0] === bareCard;
+
+// A key on a button, field or slot itself keeps nothing either.
+const self = (n) => page(h("p", {}, n), ...["button", "select", "div.slot"].map((x) => h(x, { "data-k": x, "data-v": "" }, "Open")));
+p = self("1");
+const selves = [...find(p, "button"), ...find(p, "select"), ...find(p, ".slot")];
+update(p, self("2"));
+say.itself = selves.length === 3 && ![...find(p, "button"), ...find(p, "select"), ...find(p, ".slot")].some((x) => selves.includes(x));
+
+// What you folded open or shut stays so, also next to a change.
+const fold = (name, open, text) => h("details", { "data-fold": name, ...(open ? { open: "" } : {}) }, h("summary", {}, "More"), h("p", {}, text));
+const folds = (text, bad) => page(h("p", {}, text), fold("counts", false, text), fold("steps", true, text), fold(bad ? "health-bad" : "health", bad, text));
+p = folds("a", false);
+find(p, "details")[0].setAttribute("open", "");
+find(p, "details")[1].removeAttribute("open");
+update(p, folds("b", true));
+say.folds = find(p, "details").map((x) => x.hasAttribute("open")).join();
+
 // A quiet refresh never overtakes a page that is still opening. It comes after.
 const turn = turns();
 const quiet = turn.take(false), open = turn.take(true);

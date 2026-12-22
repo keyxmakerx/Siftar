@@ -763,6 +763,6 @@ def ask_for_check(conn: sqlite3.Connection, cfg: Config, *, actor: str) -> str:
 
 
 def audit_add(conn: sqlite3.Connection, actor: str, *, cancel: bool = False) -> None:
-    """Note an "Add from catalogue" request or its cancel (audit holds codes only)."""
+    """Note an "Add models" request or its cancel (audit holds codes only)."""
     with tx(conn):
         _audit(conn, actor, "models.catalogue.cancel" if cancel else "models.catalogue.add", None)

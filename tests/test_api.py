@@ -95,12 +95,16 @@ def test_full_flow(api, conn):
     work()
     plan = http.get(f"/api/jobs/{dry}/plan", headers=AUTH).json()
     assert plan["can_write"] and plan["job"]["counts"]["tags_added"] == 6
+    # By group, named as in the mapping; the job's own counts hold no names.
+    assert plan["groups"] == [["Scene", 6]]
+    assert not [k for k in plan["job"]["counts"] if k.startswith("tags_added.")]
     assert {c["name"] for c in plan["checks"]} >= {"safety_filter", "same_tag"}
     assert immich.writes == 0
 
     live = http.post(f"/api/jobs/{dry}/write", headers=AUTH).json()["job"]
     work()
     assert http.get(f"/api/jobs/{live}", headers=AUTH).json()["state"] == "done"
+    assert http.get(f"/api/jobs/{live}/plan", headers=AUTH).json()["groups"] == [["Scene", 6]]
     assert all("Siftar/Scene/Sky" in immich.tag_values(a) for a in immich.asset_ids())
 
     hist = http.get("/api/history", headers=AUTH).json()["batches"]

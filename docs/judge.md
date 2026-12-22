@@ -80,9 +80,9 @@ minutes.
 
    With too little memory the captioner refuses to load the model and says so
    on the page; nothing else is affected.
-2. **Models > Add from catalogue**, one of the two **Second opinion** models. The fetcher downloads and
+2. **Models > Add models**, one of the two **Second opinion** models. The fetcher downloads and
    checks it. Switch it on in the models list like any other model.
-3. **Models > Second opinion**: switch it on, then **Dry run**. It looks at
+3. **Models > Text, speech and more** > Second opinion: switch it on, then **Dry run**. It looks at
    20 random pictures and keeps only counts.
 4. **Write for real** on the dry run's page. This stores the answers; it adds
    no tag. It waits for the night window, unless **All day** is on.

@@ -23,11 +23,11 @@ and stops it when the work is done or the night ends.
    back to the CPU when there is no GPU. For AMD's ROCm, set
    `SIFTAR_CAPTIONER_IMAGE=ghcr.io/keyxmakerx/siftar:rocm`, and use
    `compose.gpu.yaml` to give it the GPU (see [install.md](install.md)).
-2. **Models > Add from catalogue > Picture describer** (`smolvlm2-2b`, about
+2. **Models > Add models > Picture describer** (`smolvlm2-2b`, about
    1.7 GB, Apache-2.0). The fetcher downloads and checks it, and you switch it
    on in the models list. The captioner tests it on pictures it draws itself
    every time it starts it, and refuses it if that test fails.
-3. **Models > Describe pictures**: switch on **Describe pictures**, then
+3. **Models > Text, speech and more**: switch on **Describe pictures**, then
    **Dry run**. A dry run describes 20 pictures, at any time of day, and
    counts what would change. **Write for real** on its page then waits for the
    night window.

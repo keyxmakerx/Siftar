@@ -14,6 +14,7 @@ from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
 from ..rails import PAUSE_KV, KillSwitch
+from ..tagging.job import GROUP_KEY, group_counts
 
 PAGE = 50
 # The worker notes it is alive every 15 s; after this long without a note
@@ -42,6 +43,7 @@ def _progress(r: sqlite3.Row) -> dict[str, Any] | None:
 
 def _job(r: sqlite3.Row) -> dict[str, Any]:
     params = json.loads(r["params"] or "{}")
+    counts = json.loads(r["counters"] or "{}")
     return {
         "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
         "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
@@ -63,7 +65,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "state": r["state"],
         "reason": r["pause_reason"],
         "batch": r["batch"],
-        "counts": json.loads(r["counters"] or "{}"),
+        # counts by tag group are in the plan, with the groups' names
+        "counts": {k: n for k, n in counts.items() if not k.startswith(GROUP_KEY)},
         "progress": _progress(r),
         # a live job: the dry run it was written from (None: from before, or not one)
         "from_job": r["from_job"],
@@ -373,7 +376,9 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
         )
         and not (j["trash"] and not cfg.rules.allow_trash)
     )
-    return {"job": j, "checks": checks, "can_write": writable}
+    # Tags added by group, named as in the operator's mapping. No single tags.
+    groups = group_counts(json.loads(r["params"] or "{}"), json.loads(r["counters"] or "{}"))
+    return {"job": j, "checks": checks, "can_write": writable, "groups": groups}
 
 
 def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:

@@ -19,9 +19,27 @@ notes on the GitHub releases page.
   turns amber when Siftar is paused.
 - When a real run ends while you are on another page, a short message at the
   bottom says what it did, with a link to undo it. It goes away by itself.
+- After a dry run of the tags, the page shows how many tags go to each group
+  of your tag mapping. Runs from before this version don't have it.
 
 ### Changed
 
+- **Overview** starts with the one thing to do next, with the four steps on one
+  line under it. Below are the latest changes, each with its way back, and how
+  much of the library has tags. Health is one line that opens by itself when
+  something is wrong.
+- **Jobs** lists earlier jobs a line each, by day, with what each came to. A
+  dry run and the real run made from it are one line.
+- A finished dry run shows the result in large numbers. The safety checks and
+  the full list of counts fold away, and open by themselves if a check stopped
+  something.
+- **Models** has three tabs: your models, models to add, and text, speech and
+  more. Long explanations are behind "How it works".
+- Rules show what each one does under its name. The tag map draws small groups
+  closer together, and the Accuracy page lists four tags to check next, with
+  the rest one click away.
+- On a phone, the menu slides in, there is a search button, tables read as
+  cards, and the button for the next step stays under your thumb.
 - The web page is calmer. While a job runs, only what changed is redrawn, so
   progress bars glide, numbers count up, and text you selected stays selected.
   Opening another page keeps the one before until the new one is ready,
