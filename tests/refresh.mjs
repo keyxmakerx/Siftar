@@ -69,9 +69,12 @@ say.glides = find(p, ".bar")[1] === bar && bar.children[0].style.cssText === "wi
 say.kept = find(p, "button")[1] === stop && find(p, ".slot")[1] === slot && slot.textContent === "";
 say.order = find(p, "h3").map((x) => x.textContent).join();
 
-// Another state means other buttons, even when they look the same.
-update(p, page(job(7, "paused", 20)));
+// Another state means other buttons, even when they look the same. The rest
+// of the card is still the same card, so its bar goes on from where it was.
+const card = find(p, ".card")[1];
+update(p, page(job(7, "paused", 25)));
 say.state = find(p, "button").length === 1 && find(p, "button")[0] !== stop && find(p, ".slot")[0] !== slot;
+say.goes_on = find(p, ".card")[0] === card && find(p, ".bar")[0] === bar && bar.children[0].style.cssText === "width: 25%";
 
 // The same state again, but the job moved on in between: its question quotes
 // new counts, and the button looks as it did.

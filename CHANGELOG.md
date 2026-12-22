@@ -14,6 +14,11 @@ notes on the GitHub releases page.
   videos to keep to it, on the processor and the graphics card alike. It
   applies right away, also to a job that is running, and changes only how long
   jobs take, not the tags.
+- The browser tab shows the page you are on and how far a job is, so you can
+  follow it from another tab. The sieve at the top sifts while a job runs, and
+  turns amber when Siftar is paused.
+- When a real run ends while you are on another page, a short message at the
+  bottom says what it did, with a link to undo it. It goes away by itself.
 
 ### Changed
 
@@ -21,7 +26,12 @@ notes on the GitHub releases page.
   progress bars glide, numbers count up, and text you selected stays selected.
   Opening another page keeps the one before until the new one is ready,
   without a flash of grey blocks, and Back returns to where you had scrolled.
-  Nothing moves when your device asks for less motion.
+  Windows and menus open softly, switches slide, and a finished step draws its
+  tick. Nothing moves when your device asks for less motion.
+- Rules slide to their new place when you move one, and the arrow you pressed
+  keeps the focus, so you can press it again.
+- In the accuracy check, the picture leaves to the right for yes, to the left
+  for no and down for not sure, so a slip is easy to notice.
 
 ### Fixed
 

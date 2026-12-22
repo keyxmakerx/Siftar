@@ -11,10 +11,27 @@ window.SiftarMotion = (() => {
   // the system asks for less motion.
   const CALM = matchMedia("(prefers-reduced-motion: reduce)");
 
-  function move(el, frames, ms = 200) {
-    if (!CALM.matches && el.animate) el.animate(frames, { duration: ms, easing: "cubic-bezier(.2,.7,.2,1)" });
+  // Resolves once it is over (at once when there is no movement).
+  async function move(el, frames, ms = 200, more = {}) {
+    if (CALM.matches || !el.animate) return;
+    await el.animate(frames, { duration: ms, easing: "cubic-bezier(.2,.7,.2,1)", ...more }).finished.catch(() => {});
   }
   const riseIn = (el, by = 8, ms = 220) => move(el, [{ opacity: 0, transform: `translateY(${by}px)` }, { opacity: 1, transform: "none" }], ms);
+  const fadeOut = (el) => move(el, [{ opacity: 1 }, { opacity: 0 }], 200, { fill: "forwards" });
+
+  // Rows that change places slide there. Each row has its place in data-at.
+  // rows() gives them, before and after change(), and goes(place) says where
+  // the row at that place ends up.
+  function slideRows(rows, goes, change) {
+    const at = (x) => Number(x.dataset.at);
+    const top = (x) => x.getBoundingClientRect().top;
+    const from = new Map(rows().map((x) => [goes(at(x)), top(x)]));
+    change();
+    for (const x of rows()) {
+      const by = from.has(at(x)) ? from.get(at(x)) - top(x) : 0;
+      if (by) move(x, [{ transform: `translateY(${by}px)` }, { transform: "none" }], 220);
+    }
+  }
 
   // A number that changed counts to its new value.
   const counting = new WeakMap();
@@ -80,7 +97,7 @@ window.SiftarMotion = (() => {
     if (!(now instanceof Element)) { was.data = now.data; return was; }
     if (was.matches("button")) return was; // fits() made sure of it
     if (was.matches("svg, input, select, textarea")) return now;
-    if (keyed(now) && (was.getAttribute("data-v") !== now.getAttribute("data-v") || !fits(was, now))) return now;
+    const keep = !keyed(now) || (was.getAttribute("data-v") === now.getAttribute("data-v") && fits(was, now));
     const from = Number(was.getAttribute("data-n"));
     for (const { name } of [...was.attributes]) if (!now.hasAttribute(name) && name !== "style") was.removeAttribute(name);
     // The page's own rules forbid setting a style attribute as text.
@@ -91,7 +108,7 @@ window.SiftarMotion = (() => {
       if (from !== to) countTo(was, from, to);
       return was;
     }
-    patch(was, [...now.childNodes], true);
+    patch(was, [...now.childNodes], keep);
     return was;
   }
 
@@ -155,5 +172,5 @@ window.SiftarMotion = (() => {
     };
   }
 
-  return { riseIn, update, turns };
+  return { move, riseIn, fadeOut, slideRows, update, turns };
 })();

@@ -10,7 +10,7 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 :focus-visible{outline:2px solid var(--pr);outline-offset:2px}
 .n{font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){*,::before,::after,::backdrop{transition:none!important;animation:none!important}}
 
 /* shell */
 .top{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
@@ -23,7 +23,7 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pillbtn{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:0 10px 0 12px;height:36px;background:var(--bg);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
 .pillbtn:hover,.pillbtn[aria-expanded="true"]{background:var(--gray)}
 .pillbtn .nm{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pillbtn svg{width:16px;height:16px;color:var(--muted)}
+.pillbtn svg{width:16px;height:16px;color:var(--muted);transition:transform .14s}
 .pillbtn[aria-expanded="true"] svg{transform:rotate(180deg)}
 .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:max(100%,260px);background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px rgb(0 0 0 / .18);padding:6px;z-index:10;display:flex;flex-direction:column}
 .menu .mh{font-size:12px;font-weight:600;color:var(--muted);padding:6px 10px 4px}
@@ -86,7 +86,6 @@ main{padding:14px 20px 28px 8px;display:flex;flex-direction:column;gap:14px;min-
 .stat b{display:block;font-size:24px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
 .bar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,var(--gray));overflow:hidden;min-width:60px}
 .bar div{height:100%;background:var(--pr);border-radius:99px;transition:width 2s linear}
-.mark .bar div{transition-duration:.25s}
 /* a job that moves, but whose total isn't known */
 .bar.busy div{width:30%;animation:slide 1.6s ease-in-out infinite alternate}
 @keyframes slide{from{margin-left:0}to{margin-left:70%}}
@@ -249,7 +248,7 @@ label.cb .note{display:block}
 .sw .track{width:34px;height:20px;border-radius:99px;background:color-mix(in srgb,var(--muted) 40%,var(--gray));position:relative;flex:none}
 .sw .track::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--bg)}
 .sw input:checked+.track{background:var(--pr)}
-.sw input:checked+.track::after{left:auto;right:3px;background:var(--op)}
+.sw input:checked+.track::after{transform:translateX(14px);background:var(--op)}
 .sw input:focus-visible+.track{outline:2px solid var(--pr);outline-offset:2px}
 .sw input:disabled+.track{opacity:.45}
 .sw input:disabled~.lbl{color:var(--muted)}
@@ -315,3 +314,38 @@ dialog .qr-box{width:fit-content;margin:10px auto}
 td.tick{width:1%}
 #ai-tag{border:1px solid var(--line);resize:vertical}
 @media (max-width:720px){.perm{grid-template-columns:minmax(0,1fr)}}
+
+/* ------------------------------------------------------------- motion
+   120 to 350 ms, only where something changed. The rule at the top turns all
+   of it off when the system asks for less motion. */
+.btn,.icon-btn,.chip,.side a,.pillbtn,.tabs a{transition:background-color .14s,border-color .14s,color .14s,transform .12s}
+.btn:active:not(:disabled),.icon-btn:active:not(:disabled){transform:scale(.96)}
+.btn:hover:not(:disabled){background:color-mix(in srgb,var(--pr) 88%,var(--ink))}
+.btn.o:hover:not(:disabled),.btn.g:hover:not(:disabled){background:var(--ps)}
+.btn.x:hover:not(:disabled){background:color-mix(in srgb,var(--err) 10%,var(--bg))}
+.sw .track{transition:background-color .16s}
+.sw .track::after{transition:transform .16s cubic-bezier(.2,.7,.2,1),background-color .16s}
+dialog[open]{animation:pop .18s cubic-bezier(.2,.7,.2,1)}
+dialog[open]::backdrop{animation:fade .18s}
+.menu:not([hidden]){animation:drop .14s cubic-bezier(.2,.7,.2,1);transform-origin:top right}
+.flow .nr{transition:background-color .25s,border-color .25s,color .25s}
+.flow .nr.ok path{stroke-dasharray:26;animation:draw .35s ease-out backwards}
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px) scale(.98)}}
+@keyframes fade{from{opacity:0}}
+@keyframes draw{from{stroke-dashoffset:26}}
+/* The dots in the sieve fall through while a job runs, and stop on a pause. */
+.sifting .logo path:nth-child(n+2):nth-child(-n+6){transform-box:view-box;animation:sift 1.5s cubic-bezier(.5,0,.8,.5) infinite}
+.sifting .logo path:nth-child(3){animation-delay:.25s!important}
+.sifting .logo path:nth-child(4){animation-delay:.5s!important}
+.sifting .logo path:nth-child(5){animation-delay:.75s!important}
+.sifting .logo path:nth-child(6){animation-delay:1s!important}
+@keyframes sift{0%{transform:translateY(-3px);opacity:0}25%{opacity:1}70%{transform:none;opacity:1}100%{transform:translateY(6px);opacity:0}}
+.halted .logo svg{color:var(--warn)}
+.halted .progress .bar div{transition:none;background:var(--warn)}
+.halted .bar.busy div{animation-play-state:paused}
+/* A short message, for something that ended on another page. */
+.toasts{position:fixed;right:20px;bottom:20px;z-index:20;max-width:calc(100vw - 32px)}
+.toast{display:flex;align-items:center;gap:12px;background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px rgb(0 0 0 / .2);padding:10px 8px 10px 16px;font-weight:600}
+.toast>svg{color:var(--ok)}
+@media (max-width:720px){.toasts{left:12px;right:12px;bottom:12px}.mark{overflow-x:clip}}

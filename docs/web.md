@@ -28,6 +28,9 @@ or waits. It changes only what is different, and it waits while you type, press
 something or have a dialog open. Movement is short, and there is none if your
 device asks for less motion.
 
+The browser tab shows how far a job is. When a real run ends while you are on
+another page, a short message at the bottom says so, with a link to undo it.
+
 ## Tag your library
 
 Tags take four steps, and Overview shows them in order for the server you

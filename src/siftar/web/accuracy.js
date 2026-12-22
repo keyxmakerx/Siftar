@@ -8,7 +8,7 @@
 "use strict";
 
 (window.siftarPages = window.siftarPages || []).push((app) => {
-  const { h, icon, btn, pill, card, head, bar, busyBar, num, when, span, api, act, confirmDialog, switchBox, errorLine, instanceId, render, SCREENS, S } = app;
+  const { h, icon, btn, pill, card, head, bar, busyBar, num, when, span, api, act, confirmDialog, switchBox, errorLine, instanceId, render, move, SCREENS, S } = app;
   const BLUR = "siftar.check.blur"; // localStorage: "1" when pictures start blurred
 
   const leaf = (tag) => tag.split("/").pop();
@@ -258,17 +258,28 @@
 
     const leave = () => { location.hash = "#/accuracy"; };
 
+    // The picture leaves the way you answered: yes to the right, no to the
+    // left, so a slip is easy to notice.
+    const AWAY = { yes: "translateX(46px) rotate(2deg)", no: "translateX(-46px) rotate(-2deg)", unsure: "translateY(26px)" };
+    const filled = () => root.querySelector(".bar div");
+
     // One request at a time: a second key press waits for the next picture.
-    async function step(fn) {
+    async function step(fn, answer) {
       if (busy) return;
       busy = true;
       S.acting += 1;
       S.actingAt = Date.now();
       slot.replaceChildren();
       for (const b of root.querySelectorAll("button")) b.disabled = true;
+      const shot = answer ? root.querySelector(".shot") : null;
+      const width = filled()?.style.width;
       try {
-        paint(await fn());
+        const [next] = await Promise.all([fn(), shot
+          ? move(shot, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: AWAY[answer] }], 150, { easing: "ease-in", fill: "forwards" }) : null]);
+        paint(next);
+        if (width && filled()) move(filled(), [{ width }, { width: filled().style.width }], 260);
       } catch (e) {
+        for (const x of shot ? shot.getAnimations() : []) x.cancel();
         for (const b of root.querySelectorAll("button")) b.disabled = false;
         slot.replaceChildren(errorLine(e, () => step(() => api(`check/rounds/${rid}/next`))));
       } finally {
@@ -285,7 +296,7 @@
         given += 1;
         from = from || Date.now();
         return next;
-      });
+      }, answer);
     }
 
     const back = () => step(() => api(`check/rounds/${rid}/back`, {}));
@@ -305,6 +316,7 @@
         show.addEventListener("click", () => { img.classList.remove("blur"); show.remove(); });
         box.append(show);
       }
+      img.addEventListener("load", () => move(img, [{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], 170));
       img.addEventListener("error", () => {
         if (cur !== q) return;
         box.replaceChildren(h("p.say", "This picture isn't there any more."), btn("Go on", { kind: "o", onclick: () => step(() => api(`check/rounds/${rid}/next`)) }));
