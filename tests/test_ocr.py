@@ -745,3 +745,67 @@ def test_live_job_waits_when_settings_changed(env, conn, clock):
     worker.run_one(conn, c3, client_factory=lambda c, i: client)
     row = conn.execute("SELECT state, pause_reason FROM jobs WHERE id = ?", (job,)).fetchone()
     assert row["state"] == "paused" and row["pause_reason"] == "rules_changed"
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_a_stopped_run_goes_on_where_it_was(env, conn, clock, monkeypatch, live):
+    import siftar.ocr.job as oj
+    from siftar import carry_on, worker
+    from siftar.jobs import JobRunner, ask_stop, job_row
+
+    c2, client, _ = env
+    raw = c2.model_dump(mode="json")
+    raw["siftar"]["batch_size"] = 2
+    raw["ocr"]["dry_run_sample"] = 5
+    c2 = Config.model_validate(raw)
+    monkeypatch.setattr(oj, "OcrReader", StandIn)
+    set_on(conn, Kind.OCR, True)
+    whole, res = run(conn, c2, client, clock)
+    assert res.state is JobState.DONE and res.report["assets_ok"] == 5
+    if live:
+        whole = None
+
+    seen = []
+    one = JobRunner._one
+
+    def watched(self, asset_id, *a):  # noqa: ANN001, ANN002, ANN202
+        one(self, asset_id, *a)
+        seen.append(asset_id)
+        if len(seen) == 3:
+            with tx(conn):
+                ask_stop(conn, self.job_id)
+
+    monkeypatch.setattr(JobRunner, "_one", watched)
+    version = oj.version(conn, c2)
+    job = create_job(
+        conn,
+        JobKind.OCR,
+        JobMode.LIVE if live else JobMode.DRY_RUN,
+        instance="main",
+        rules_version=version,
+    )
+
+    class Ctx:
+        def __enter__(self):  # noqa: ANN204
+            return client
+
+        def __exit__(self, *a):  # noqa: ANN002, ANN204
+            return False
+
+    def work() -> None:
+        worker.run_one(conn, c2, client_factory=lambda c, i: Ctx(), sleep=clock.sleep, clock=clock)
+
+    work()
+    assert len(seen) == 3
+    with tx(conn):  # asked and queued in one transaction, as the page does
+        assert carry_on.refusal(conn, c2, job_row(conn, job)) is None
+        carry_on.go_on(conn, job_row(conn, job))
+    work()
+    row = job_row(conn, job)
+    assert row["state"] == "done" and len(seen) == len(set(seen))
+    counts = json.loads(row["counters"])
+    if live:
+        assert counts["blocks_added"] == 4 and counts["assets_ok"] == len(TEXTS)
+    else:  # it reads the rest of its sample, not a new one
+        assert counts == json.loads(job_row(conn, whole)["counters"])
+    set_on(conn, Kind.OCR, False)

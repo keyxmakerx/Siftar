@@ -26,7 +26,7 @@ import sqlite3
 import time
 from typing import Any
 
-from . import effort, safelog
+from . import carry_on, effort, safelog
 from .config import Config
 from .db import kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -115,6 +115,17 @@ def _open_runs(conn: sqlite3.Connection, instance: str) -> list[sqlite3.Row]:
         ),
     )
     return [r for r in rows if _params(r).get("steps")]
+
+
+def _stopped_runs(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[sqlite3.Row]:
+    """The steps' jobs the operator stopped that can go on from where they were."""
+    rows = conn.execute(
+        "SELECT * FROM jobs WHERE instance = ? AND mode = ? AND state = 'failed'"
+        " AND pause_reason = 'operator' AND kind IN (?, ?) ORDER BY id DESC LIMIT 20",
+        (instance, JobMode.DRY_RUN.value, JobKind.SCORE.value, JobKind.TAG.value),
+    ).fetchall()
+    mine = [r for r in rows if _params(r).get("steps") and carry_on.refusal(conn, cfg, r) is None]
+    return mine[::-1]
 
 
 def _queue(
@@ -356,8 +367,9 @@ def _preview(
     )
     # New scores since then would change it.
     for r in conn.execute(
-        "SELECT counters FROM jobs WHERE kind = ? AND instance = ? AND id > ?",
-        (JobKind.SCORE.value, instance, row["id"]),
+        # (an older job counts too, if it was stopped then and went on later)
+        "SELECT counters FROM jobs WHERE kind = ? AND instance = ? AND (id > ? OR updated_at > ?)",
+        (JobKind.SCORE.value, instance, row["id"], row["updated_at"]),
     ):
         current = current and not json.loads(r["counters"] or "{}").get("assets_scored")
     w = conn.execute(
@@ -390,7 +402,8 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     """Where a server is, as counts and states. ``next`` is the one thing to do:
 
     ``blocked`` (see ``blocked``), ``running``, ``paused``, ``start`` (something
-    is missing or out of date), ``review`` (a preview waits), ``writing``, or
+    is missing or out of date), ``stopped`` (the same, but the operator stopped
+    a step that can go on), ``review`` (a preview waits), ``writing``, or
     ``done``.
     """
     m = _mapping(cfg)
@@ -425,15 +438,19 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         nxt = "start" if written["undone"] else "done"
     else:
         nxt = "review"
-    run_docs = [
-        {
+    halted = _stopped_runs(conn, cfg, instance) if nxt == "start" else []
+    if halted:
+        nxt = "stopped"
+
+    def doc(r: sqlite3.Row) -> dict[str, Any]:
+        return {
             "job": int(r["id"]),
             "kind": r["kind"],
             "state": r["state"],
             "model": _params(r).get("model"),
         }
-        for r in runs
-    ]
+
+    run_docs = [doc(r) for r in runs]
     return {
         "instance": instance,
         "next": nxt,
@@ -444,4 +461,5 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         "preview": preview,
         "run": run_docs[0] if run_docs else None,
         "runs": run_docs,  # more than one while several models look at once
+        "stopped": [doc(r) for r in halted],  # by the operator, and can go on
     }

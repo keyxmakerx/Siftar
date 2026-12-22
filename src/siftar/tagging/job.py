@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..carry_on import was_continued
 from ..config import Config
 from ..db import tx
 from ..failures import ErrorCode, SiftarError
@@ -37,6 +38,7 @@ from ..jobs import (
     JobState,
     RunnerLimits,
     create_job,
+    job_row,
     recent_dry_run,
 )
 from ..leave import guard as leave_guard
@@ -547,7 +549,8 @@ def run_tag_job(
     if reason is not None:
         return job_id, runner.pause(reason)
 
-    fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
+    row = job_row(conn, job_id)
+    fresh = row["batch"] == 0 or was_continued(row)
     if live and fresh:
         try:
             runner.guard(lambda: registry.sync(conn, client, instance, parent))

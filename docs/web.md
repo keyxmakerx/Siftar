@@ -69,7 +69,17 @@ photos, look at photos, sort by style) have nothing to write.
 
 A running job shows how many items it has done, how many in all and about how
 long is left when that is known, and when it last moved. **Stop** ends it
-after the item it is on. The sidebar says whether the **worker** (the service
+after the item it is on. Most jobs keep their place, so you can **Continue**
+one later, on its page, under **Stopped by you** on Jobs or on Overview. It
+goes on with the first item it hadn't covered, also after you updated Siftar
+in between. If something it goes by changed (the tag mapping, rules, models,
+scores or the Leave alone list), if a newer job took its place or if it was
+undone, it can't go on, and its page says why. The dry run also has to be
+recent, as for any real run. Finding photos and undoing can't be continued
+either: just start them again. Items of a batch for new uploads that you stop
+are left for a run you start yourself.
+
+The sidebar says whether the **worker** (the service
 that runs jobs) is busy, idle or not running. If the worker restarts during a
 job, the job carries on from its last finished batch.
 

@@ -7,7 +7,7 @@ import json
 import sqlite3
 from typing import Any
 
-from .. import autorules, autotag, effort
+from .. import autorules, autotag, carry_on, effort
 from ..ai import changes as ai_changes
 from ..ai import store as ai_store
 from ..config import Config
@@ -83,13 +83,28 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _more(conn: sqlite3.Connection, out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _more(
+    conn: sqlite3.Connection, rows: list[sqlite3.Row], cfg: Config | None
+) -> list[dict[str, Any]]:
     """What a job's own row can't say: the real run written from a dry run,
-    and whether a running job was asked to stop."""
+    whether a running job was asked to stop, and (with ``cfg``) whether a
+    stopped one can go on from where it was, or why not."""
     from ..jobs import stop_asked
 
+    out = [_job(r) for r in rows]
     written = _written(conn, [j["id"] for j in out if j["mode"] == JobMode.DRY_RUN.value])
-    for j in out:
+    if cfg is not None and any(carry_on.stopped(r) for r in rows):
+        from ..server_settings import effective
+
+        cfg = effective(cfg, conn)
+    for r, j in zip(rows, out, strict=True):
+        j["can_continue"], j["no_continue"] = False, None
+        if cfg is not None and carry_on.stopped(r):
+            j["no_continue"] = carry_on.refusal(conn, cfg, r)
+            j["can_continue"] = j["no_continue"] is None
+        w = written.get(j["id"])
+        if cfg is not None and w is not None and w["state"] == JobState.FAILED.value:
+            w["can_continue"] = carry_on.refusal(conn, cfg, job_row(conn, w["id"])) is None
         j["written_as"] = written.get(j["id"])
         j["stopping"] = j["state"] == JobState.RUNNING.value and stop_asked(conn, j["id"])
     return out
@@ -109,6 +124,10 @@ def _written(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict[str, An
         r["from_job"]: {"id": r["id"], "state": r["state"], "reason": r["pause_reason"]}
         for r in rows
     }
+
+
+def written_as(conn: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
+    return _written(conn, [job_id]).get(job_id)
 
 
 def worker(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -229,7 +248,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     }
 
 
-def jobs(conn: sqlite3.Connection, *, page: int = 0) -> dict[str, Any]:
+def jobs(conn: sqlite3.Connection, cfg: Config | None = None, *, page: int = 0) -> dict[str, Any]:
     rows = conn.execute(
         "SELECT * FROM jobs ORDER BY id DESC LIMIT ? OFFSET ?", (PAGE + 1, page * PAGE)
     ).fetchall()
@@ -241,17 +260,17 @@ def jobs(conn: sqlite3.Connection, *, page: int = 0) -> dict[str, Any]:
             " ORDER BY id DESC",
             (rows[-1]["id"],),
         ).fetchall()
-    return {"page": page, "more": more, "jobs": _more(conn, [_job(r) for r in rows])}
+    return {"page": page, "more": more, "jobs": _more(conn, rows, cfg)}
 
 
-def job(conn: sqlite3.Connection, job_id: int) -> dict[str, Any]:
-    return _more(conn, [_job(job_row(conn, job_id))])[0]
+def job(conn: sqlite3.Connection, job_id: int, cfg: Config | None = None) -> dict[str, Any]:
+    return _more(conn, [job_row(conn, job_id)], cfg)[0]
 
 
 def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     """A dry run's result, with the checks the web page shows before writing."""
     r = job_row(conn, job_id)
-    j = _more(conn, [_job(r)])[0]
+    j = _more(conn, [r], cfg)[0]
     c = j["counts"]
     checks = [
         {

@@ -821,3 +821,40 @@ def test_cli(on, capsys):
     for verb, state in (("off", False), ("on", True), ("status", True)):
         assert cmd_autotag(on.cfg, p.parse_args(["autorules", verb, "main"])) == 0
         assert json.loads(capsys.readouterr().out)["on"] is state
+
+
+def test_a_stopped_batch_lets_its_items_go_and_cannot_be_continued(on):
+    """As with tag new uploads: a rules run you start yourself still sorts them."""
+    from siftar import carry_on
+    from siftar.jobs import job_row, stop_now
+
+    first = on.upload(2)
+    on.tend()
+    on.work()
+    on.tend()
+    (job,) = on.sorters()
+    assert job["state"] == "pending"
+    with tx(on.conn):
+        stop_now(on.conn, job, keep=carry_on.keeps_place(job))
+    assert carry_on.refusal(on.conn, on.cfg, job_row(on.conn, job["id"])) == "stopped_no_place"
+    later = on.upload(1, 3)
+    on.go()
+    assert len(on.sorters()) == 2 and on.sorting()["waiting"] == 0
+    assert set(later) <= on.album("New")["assets"]
+    assert not set(first) & on.album("New")["assets"]
+    on.full()
+    assert set(first) <= on.album("New")["assets"]
+
+
+def test_a_batch_whose_tags_changed_still_waits(on):
+    on.upload(1)
+    on.tend()
+    on.work()
+    on.tend()
+    (job,) = on.sorters()
+    with tx(on.conn):
+        params = {**json.loads(job["params"]), "tags": "map-other"}
+        on.conn.execute("UPDATE jobs SET params = ? WHERE id = ?", (json.dumps(params), job["id"]))
+    on.work()
+    (job,) = on.sorters()
+    assert (job["state"], job["pause_reason"]) == ("paused", "rules_changed")

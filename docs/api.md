@@ -106,8 +106,8 @@ the API itself, and always start as dry runs.
 | `POST /api/steps` `{"instance": "main"}` | Start the steps: a library check, then a score job for each mapped model and each other active one with child-safety labels, then a tag dry run, each queued when the one before is done (or up to `models_at_once` score jobs together). 409 `steps_running`; 422 `mapping_missing`, `mapping_invalid`, `no_models` or `models_not_mapped`. A paused run is given up for the new one |
 | `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run. 409 `already_written` if it has one that didn't fail or get stopped |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
-| `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
-| `POST /api/jobs/{id}/stop` | Stop a queued, paused or running job. A running one answers `stopping` and ends after the item it is on; what it wrote can be undone |
+| `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause. Also a job you stopped, from where it was: `confirm_target` (the server's name) is needed for a move or trash rules. 409 with the reason if it can't go on: `stopped_no_place`, `stopped_replaced`, `stopped_undone`, `stopped_changed` or `stopped_too_old`. A job says so beforehand in `can_continue` and `no_continue` |
+| `POST /api/jobs/{id}/stop` | Stop a queued, paused or running job. A running one answers `stopping` and ends after the item it is on; what it wrote can be undone. Most jobs keep their place, so they can be continued |
 | `POST /api/pause`, `POST /api/resume` | Pause everything, and resume |
 | `POST /api/effort` `{"level": "full"\|"half"\|"quarter"}` | Set how much of the time model jobs keep the server busy. `GET /api/status` has it as `effort` |
 | `POST /api/models-at-once` `{"models": 1}` | Set how many models may look at photos at the same time, 1 to 4. `GET /api/status` has it as `models_at_once`, and `models_lowered_at` if the worker went back to one by itself |
