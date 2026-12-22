@@ -201,7 +201,9 @@ Know this before you turn it on:
 - Undo in Siftar takes items out of the album, not out of the folder. Run the
   migration job again after an undo.
 
-## Connecting an app
+## Connecting an app with a key
+
+For Claude Code, and other apps that can send a key.
 
 1. In **Settings > AI access**, press **Turn on**.
 2. Under **Connect an AI app**, give it a name, choose the Immich server it may
@@ -216,14 +218,80 @@ claude mcp add --transport http siftar https://siftar.example.com/mcp \
   --header "Authorization: Bearer YOUR_KEY"
 ```
 
-The Claude web and phone apps sign in another way, which Siftar doesn't have
-yet.
-
 Use an https address if the app is on another computer. Without it, others on
 the network could read the key.
 
-**Disconnect** stops a key at once. **Turn off** stops every key, and keeps the
-connections for later.
+**Disconnect** stops a key or a link at once. **Turn off** stops all of them, and
+keeps the connections for later.
+
+## Connecting Claude on the web or phone
+
+These can't be given a key, so they sign in instead. This follows Claude's
+published rules for connectors, but it hasn't been tried with the real Claude
+apps yet.
+
+Claude's servers must be able to reach Siftar over https from the internet. See
+[below](#reaching-siftar-from-the-internet) for opening as little as possible.
+In Siftar's settings file, `public_url` must be the https address:
+
+```toml
+[api]
+public_url = "https://siftar.example.com"
+```
+
+1. In **Settings > AI access**, under **Connect an AI app**, choose **By signing
+   in: Claude on the web or phone**, set the permissions, and press **Add
+   connection**. You get an address and a client ID.
+2. In Claude, open **Customize > Connectors** and press **Add custom
+   connector**. Enter the address, and the client ID as the OAuth client ID (it
+   may be under **Advanced settings**). Leave the secret empty.
+3. Press **Connect** in Claude. Your browser opens Siftar. Sign in if it asks,
+   check what is shown, and press **Allow** with your password. On a phone this
+   happens in the phone's browser.
+
+You have an hour for this, and each connection can be linked once in that time.
+To do it again, press **Link again** at the connection. The link you have keeps
+working until the new one is made. A link that isn't used for 60 days ends.
+
+Only press **Allow** if you just pressed **Connect** in Claude yourself. A link
+someone sends you could tie your Siftar to their Claude.
+
+### Reaching Siftar from the internet
+
+Claude's servers need only these addresses:
+
+- `/mcp`
+- `/.well-known/oauth-protected-resource`, also with `/mcp` after it
+- `/.well-known/oauth-authorization-server`
+- `/oauth/token`
+
+Everything else, the page with the **Allow** button included, only has to open
+in your own browser. So let your reverse proxy answer other addresses only for
+your home network or VPN. In nginx, inside the `server` block for
+`siftar.example.com`:
+
+```nginx
+location ~ ^/(mcp|oauth/token|\.well-known/oauth-(protected-resource(/mcp)?|authorization-server))$ {
+    proxy_pass http://127.0.0.1:8780;
+    proxy_set_header Host $host;
+}
+location / {
+    allow 192.168.0.0/16;  # your home network or VPN
+    deny all;
+    proxy_pass http://127.0.0.1:8780;
+    proxy_set_header Host $host;
+}
+```
+
+- The same `https://siftar.example.com` must open Siftar in your own browser at
+  home or on the VPN, because Claude sends your browser there to press
+  **Allow**.
+- Anthropic publishes the addresses its servers call from
+  ([list](https://platform.claude.com/docs/en/api/ip-addresses)). You can allow
+  only those for the first block.
+- Siftar logs none of what is passed around while signing in. Your proxy may:
+  the address `/oauth/authorize` holds a one-time value from Claude, and an
+  access log keeps whole addresses. Add `access_log off;` if you don't want that.
 
 ## Hiding tags
 
@@ -265,9 +333,13 @@ Siftar's tags until the next check.
 
 ## How it is kept safe
 
-- A connection's key works only at `/mcp`. It can't open the web page or its
-  API, and signing in to the page doesn't open `/mcp`.
-- Siftar keeps only a hash of a key.
+- A connection's key or link works only at `/mcp`. It can't open the web page or
+  its API, and signing in to the page doesn't open `/mcp`.
+- Siftar keeps only a hash of a key, and of the tokens an app gets by signing in.
+- Nobody can register an app with Siftar. Only a connection you made can be
+  linked, within an hour, with your password, and the answer goes to Claude's own
+  address only. A token lasts an hour, and one that turns up a second time ends
+  the link.
 - A call from another website is refused, and calls are limited to 60 a minute
   for each connection.
 - A permission Siftar doesn't know, or can't read, counts as denied.

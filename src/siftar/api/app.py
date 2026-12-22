@@ -4,8 +4,8 @@ Auth: every ``/api`` request outside ``/api/auth`` needs a signed-in session
 (the ``siftar_session`` cookie, HttpOnly and SameSite=Strict), made by
 first-run setup or sign-in (see ``auth_routes``). A POST whose Origin doesn't
 match the address it was sent to is refused. The one other way in is ``/mcp``,
-for AI apps the operator connected, with keys that work only there (see
-``mcp``); it is off by default. The app binds to localhost by
+for AI apps the operator connected, with keys or tokens that work only there
+(see ``mcp`` and ``oauth``); it is off by default. The app binds to localhost by
 default. No CORS headers are sent, so other sites can't read responses.
 
 Actions never run a job here. They queue a pending job (always a dry run
@@ -120,7 +120,7 @@ class SecurityHeaders:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        api = scope["path"].startswith("/api") or scope["path"] == "/mcp"
+        api = scope["path"].startswith(("/api", "/oauth/", "/.well-known/", "/mcp"))
 
         async def wrapped(message: Any) -> None:
             if message["type"] == "http.response.start":

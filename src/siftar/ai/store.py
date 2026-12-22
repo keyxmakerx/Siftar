@@ -126,9 +126,18 @@ def _get(conn: sqlite3.Connection, cid: int) -> sqlite3.Row:
 
 
 def create(
-    conn: sqlite3.Connection, name: str, instance: str, permissions: Mapping[Permission, Setting]
+    conn: sqlite3.Connection,
+    name: str,
+    instance: str,
+    permissions: Mapping[Permission, Setting],
+    *,
+    signs_in: bool = False,
 ) -> tuple[int, str]:
-    """A new connection and its key. The key is returned once and kept as a hash."""
+    """A new connection and its key. The key is returned once and kept as a
+    hash. With ``signs_in`` it gets a client id instead (see ``oauth``), and
+    the key returned is one nobody should be given."""
+    from . import oauth
+
     name = plain(name, 60)
     if not name:
         raise AiRefused("ai_name")
@@ -141,9 +150,17 @@ def create(
             raise AiRefused("ai_too_many")
         ensure_row(conn, instance)
         cur = conn.execute(
-            "INSERT INTO ai_connections(name, instance, key_hash, permissions, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (name, instance, sha(key), dump({**read(None), **permissions}), utcnow()),
+            "INSERT INTO ai_connections(name, instance, key_hash, permissions, created_at,"
+            " client_id, link_until) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                name,
+                instance,
+                sha(key),
+                dump({**read(None), **permissions}),
+                utcnow(),
+                oauth.new_client_id() if signs_in else None,
+                oauth.window_end() if signs_in else None,
+            ),
         )
         audit(conn, "ai.connect")
     return int(cur.lastrowid or 0), key
@@ -154,7 +171,9 @@ def by_key(conn: sqlite3.Connection, key: str) -> Connection | None:
     if not enabled(conn) or not key.startswith(KEY_PREFIX) or len(key) > 200:
         return None
     r = conn.execute(
-        "SELECT * FROM ai_connections WHERE key_hash = ? AND revoked_at IS NULL", (sha(key),)
+        "SELECT * FROM ai_connections WHERE key_hash = ? AND client_id IS NULL"
+        " AND revoked_at IS NULL",
+        (sha(key),),
     ).fetchone()
     if r is None:
         return None
@@ -192,10 +211,13 @@ def set_permissions(
 
 
 def revoke(conn: sqlite3.Connection, cid: int) -> None:
+    from . import oauth
+
     with tx(conn):
         _get(conn, cid)
         conn.execute("UPDATE ai_connections SET revoked_at = ? WHERE id = ?", (utcnow(), cid))
         conn.execute("DELETE FROM ai_requests WHERE conn_id = ?", (cid,))
+        oauth.forget(conn, cid)
         own.prune(conn)
         audit(conn, "ai.disconnect")
 
@@ -387,6 +409,8 @@ def log(conn: sqlite3.Connection, c: Connection, tool: str, outcome: Outcome, n:
 
 def view(conn: sqlite3.Connection) -> dict[str, Any]:
     """Everything Settings > AI access shows. Never a key or its hash."""
+    from . import oauth
+
     now = _iso(_now())
     return {
         "enabled": enabled(conn),
@@ -399,6 +423,7 @@ def view(conn: sqlite3.Connection) -> dict[str, Any]:
                 "permissions": {p.value: s.value for p, s in read(r["permissions"]).items()},
                 "created_at": r["created_at"],
                 "last_used": r["last_used"],
+                "link": oauth.view(conn, r),
             }
             for r in conn.execute(
                 "SELECT * FROM ai_connections WHERE revoked_at IS NULL ORDER BY id"

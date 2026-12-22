@@ -139,14 +139,16 @@ answers `{"error": "rule_invalid", "problems": [{"rule": 2, "code":
 ## AI access (Settings > AI access)
 
 What it is and how it is kept safe is in [ai.md](ai.md). All of these but
-`/mcp` need a signed-in session, like the rest of `/api`.
+`/mcp` and the last row need a signed-in session, like the rest of `/api`.
 
 | Path | What |
 |---|---|
 | `GET /api/ai` | The switch, connections with their permissions, requests and changes waiting for an answer, hidden tags, and the last calls |
 | `GET /api/ai/preview?instance=main` | The tag and album names an AI app could see at most |
 | `POST /api/ai` `{"on": true, "password"}` | Turn AI access on or off. Off needs no password |
-| `POST /api/ai/connections` `{"name", "instance", "permissions": {"see_tags": "ask"}, "password"}` | Add a connection; 201 with its key, once |
+| `POST /api/ai/connections` `{"name", "instance", "permissions": {"see_tags": "ask"}, "password"}` | Add a connection; 201 with its key, once. With `"signs_in": true` it gets a client id instead, in its `link`; 409 `ai_needs_https` without an https `public_url` |
+| `POST /api/ai/connections/{id}/link` `{"password"}` | Let a connection that signs in be linked (again) within the hour |
+| `POST /api/ai/oauth/look`, `.../allow` `{..., "password"}`, `.../deny` | For the page an app sends you to, with what the app asked for. `look` says which connection it is; the others answer `{"go"}`, the address to return to. 409 `ai_link_closed` if it can't be linked now |
 | `POST /api/ai/connections/{id}/permissions` `{"permissions": {...}, "password"}` | Change permissions. The password is needed only to give more |
 | `POST /api/ai/connections/{id}/disconnect` | Remove it; its key stops working at once |
 | `POST /api/ai/requests/{id}` `{"answer": "once"\|"always"\|"deny", "password"}` | Answer a request. `always` needs the password |
@@ -156,7 +158,8 @@ What it is and how it is kept safe is in [ai.md](ai.md). All of these but
 | `POST /api/ai/hidden` `{"tags": ["Private", "Work"], "scope": "items"\|"name", "password"}` | Hide tags, all or none (`"tag"` for a single one). The password is needed only to go from `items` to `name` |
 | `POST /api/ai/hidden/{id}/show` `{"password"}` | Stop hiding it |
 | `POST /api/ai/hidden/show` `{"ids": [1, 2], "password"}` | Stop hiding several |
-| `POST /mcp` | The MCP address for AI apps. Takes only a connection's key, never a session. 404 while AI access is off |
+| `POST /mcp` | The MCP address for AI apps. Takes only a connection's key or token, never a session. 404 while AI access is off |
+| `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `GET /oauth/authorize`, `POST /oauth/token` | Sign-in for apps without a key (OAuth 2.1 with PKCE, no registration). No session needed. 404 while AI access is off or `public_url` isn't https |
 
 ## Notifications (Settings > Notifications)
 

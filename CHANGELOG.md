@@ -15,6 +15,12 @@ notes on the GitHub releases page.
   keep it. One button saves the suggestions and starts a dry run; another
   switches back. When no cutoff is good enough, or there are too few answers,
   the page says so.
+- Claude on the web and phone can connect to **AI access** by signing in,
+  without a key. You make the connection in Siftar, enter its client ID in
+  Claude, and press Allow. Siftar must have an https address that can be reached
+  from the internet; [docs/ai.md](docs/ai.md#connecting-claude-on-the-web-or-phone)
+  shows how to open only what Claude needs. It follows Claude's published rules,
+  but hasn't been tried with the real Claude apps yet. Database version 24.
 
 ### Changed
 
