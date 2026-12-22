@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import safelog
+from . import effort, safelog
 from .db import kv_get, kv_set, tx, utcnow
 from .failures import FaultClass, classify, next_retry
 from .health import CircuitBreaker
@@ -79,6 +79,24 @@ HEARTBEAT_S = 600.0
 # How often a running job writes its progress for the page (items looked at
 # so far, and when). The counts themselves are saved once a batch.
 PROGRESS_S = 2.0
+
+# Jobs where a model works on each item: these rest between items when the
+# operator lowered the server load (see effort.py). A batch of tag new
+# uploads counts too, because it scores its own items.
+MODEL_KINDS = frozenset(
+    {
+        JobKind.SCORE,
+        JobKind.ROUTE,
+        JobKind.LEARN,
+        JobKind.OCR,
+        JobKind.CAPTION,
+        JobKind.SPEECH,
+        JobKind.JUDGE,
+    }
+)
+# A rest is slept in steps this long, so Stop, Pause and a new setting are
+# noticed during it.
+REST_STEP_S = 1.0
 
 # A LIMIT big enough for "all of them", for counting what a job has left.
 ALL = 1_000_000_000
@@ -207,6 +225,11 @@ class JobRunner:
         row = job_row(conn, job_id)
         self.kind = JobKind(row["kind"])
         self.instance = row["instance"]
+        self._rests = self.kind in MODEL_KINDS or (
+            self.kind is JobKind.TAG and bool(json.loads(row["params"] or "{}").get("auto"))
+        )
+        self._effort: effort.Effort | None = None
+        self._waited = 0.0  # time spent waiting for a service, which is no work
         self.kill = kill
         self.breaker = breaker
         self.limits = limits or RunnerLimits()
@@ -257,7 +280,10 @@ class JobRunner:
                 for asset_id in ids:
                     self.kill.check()
                     self._check_stop()
+                    began, self._waited = self._clock(), 0.0
                     self._one(asset_id, batch, work, batch_report)
+                    if asset_id != ids[-1] or next_cursor is not None:
+                        self._rest(self._clock() - began - self._waited)
                 self._batch_report = None
                 self.report.merge(batch_report)
                 self._checkpoint(next_cursor, batch, batch_report)
@@ -312,10 +338,31 @@ class JobRunner:
             ):
                 raise RailTripped(PauseReason.BREAKER)
             self._tick(waiting=True)
+            asleep = self._clock()
             self._sleep(max(1.0, self.breaker.seconds_until_probe()))
+            self._waited += self._clock() - asleep
             self.kill.check()
             self._check_stop()
             self._beat()
+
+    def _rest(self, worked_s: float) -> None:
+        """Leave the server alone for a while after an item, as set on the page."""
+        if not self._rests:
+            return
+        began = self._clock()
+        while True:
+            level = effort.level(self.conn)
+            if self._effort is not None and level is not self._effort:
+                self._new_pace()
+            self._effort = level
+            left = effort.rest_s(level, worked_s) - (self._clock() - began)
+            if left <= 0:
+                return
+            self._sleep(min(REST_STEP_S, left))
+            self.kill.check()
+            self._check_stop()
+            self._beat()
+            self._tick()
 
     def _guard[T](self, fn: Callable[[], T]) -> T:
         """Run a whole-job call (fetch, identity check), retrying service faults."""
@@ -435,6 +482,12 @@ class JobRunner:
             "at": now,
         }
         self._write_progress()
+
+    def _new_pace(self) -> None:
+        """The speed changed: measure the time left from here on."""
+        if self._progress:
+            self._progress["since"] = utcnow()
+            self._progress["since_done"] = self._done()
 
     def _tick(self, *, waiting: bool = False) -> None:
         """Note progress every few seconds, so the page can show it's moving."""

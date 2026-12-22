@@ -108,6 +108,7 @@ the API itself, and always start as dry runs.
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |
 | `POST /api/jobs/{id}/stop` | Stop a queued, paused or running job. A running one answers `stopping` and ends after the item it is on; what it wrote can be undone |
 | `POST /api/pause`, `POST /api/resume` | Pause everything, and resume |
+| `POST /api/effort` `{"level": "full"\|"half"\|"quarter"}` | Set how much of the time model jobs keep the server busy. `GET /api/status` has it as `effort` |
 | `POST /api/autotag/{server}` `{"on": true}` | Switch tag new uploads on (or approve again after a change), or off. 409 `dry_run_required`, `needs_backfill`, `no_models` or `mapping_missing` when it can't go on yet |
 | `POST /api/autotag/{server}/undo-day` `{"day": "YYYY-MM-DD", "live": false}` | Queue an undo of each of that day's tag new uploads batches, newest first. `live` needs a finished undo dry run of each |
 | `POST /api/rules/check` `{"rules": [...]}` | Check rules without saving: problem codes per rule and counts of what would change |

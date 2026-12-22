@@ -701,6 +701,16 @@
     return h("div.bar.busy", { role: "progressbar", "aria-label": label || "Working" }, h("div"));
   }
 
+  // Settings > Server load: how much of the time the model jobs work. They
+  // rest after each item for the remainder (see effort.py).
+  const EFFORT = [
+    ["full", "Full speed", "Siftar works without breaks, so jobs finish soonest."],
+    ["half", "About half", "After each photo or video, Siftar rests for as long as it worked. Jobs take about twice as long."],
+    ["quarter", "About a quarter", "After each photo or video, Siftar rests for three times as long as it worked. Jobs take about four times as long."],
+  ];
+  // The jobs it applies to: the ones where a model looks at each item.
+  const LOOKS = ["score", "route", "learn", "ocr", "caption", "speech", "judge"];
+
   // Where a running job is: a bar, "340 of 2,000 items", time left, and
   // whether it is still moving. Counts and times only.
   function progressBlock(j) {
@@ -730,6 +740,10 @@
       else if (quiet !== null && quiet > 180) line = ["warn", `No progress for ${span(quiet)}. It may be on a big item, or loading a model.`];
       else if (quiet !== null) line = [null, quiet < 5 ? "Moving: last step just now." : `Moving: last step ${span(quiet)} ago.`];
       if (line) parts.push(h(line[0] ? "p.note.warn" : "p.note", line[1]));
+      const load = EFFORT.find(([k]) => k === S.status?.effort);
+      if (load && load[0] !== "full" && (LOOKS.includes(j.kind) || j.auto)) {
+        parts.push(h("p.note", `Rests between items, so it works ${load[1].toLowerCase()} of the time. `, h("a", { href: "#/settings" }, "Change server load")));
+      }
     }
     return parts.length ? h("div.progress", ...parts) : null;
   }
@@ -4297,22 +4311,52 @@
 
   function themeChips() {
     const theme = localStorage.getItem(THEME) || "system";
-    return h("div.chips", { role: "group", "aria-label": "Theme" },
+    const box = h("div.chips", { role: "group", "aria-label": "Theme" },
       ...[["system", "Match device"], ["light", "Light"], ["dark", "Dark"]].map(([k, label]) =>
         h(theme === k ? "button.chip.cur" : "button.chip", {
           type: "button", "aria-pressed": theme === k ? "true" : "false",
           onclick: () => {
             if (k === "system") localStorage.removeItem(THEME); else localStorage.setItem(THEME, k);
             applyTheme();
-            render(false);
+            const next = themeChips();
+            box.replaceWith(next);
+            next.querySelector(".chip.cur").focus();
           },
         }, label)));
+    return box;
+  }
+
+  function loadCard(now) {
+    // Settings doesn't redraw by itself, so the card replaces itself.
+    const slot = h("div", { role: "status" });
+    const cur = EFFORT.find(([k]) => k === now) || EFFORT[0];
+    const chips = EFFORT.map(([k, label]) => {
+      const b = h(k === cur[0] ? "button.chip.cur" : "button.chip", {
+        type: "button", "aria-pressed": k === cur[0] ? "true" : "false",
+        onclick: () => act(b, slot, async () => {
+          const r = await api("effort", { level: k });
+          if (S.status) S.status.effort = r.effort;
+          const next = loadCard(r.effort);
+          box.replaceWith(next);
+          next.querySelector(".chip.cur").focus();
+        }),
+      }, label);
+      return b;
+    });
+    const box = card("Server load",
+      h("p", "How much of the time Siftar keeps your server busy while models look at your photos and videos."),
+      h("div.chips", { role: "group", "aria-label": "Server load" }, ...chips),
+      h("p", cur[2]),
+      slot,
+      h("p.note", "A change takes effect right away, also for a job that is running. The tags come out the same. It doesn't change how much memory a model needs, and it doesn't slow down copying between servers or writing tags."));
+    return box;
   }
 
   async function generalSection() {
     const st = S.status;
     return [
       card("Look", themeChips()),
+      loadCard(st.effort),
       card("Safety",
         checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
         checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),
