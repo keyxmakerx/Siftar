@@ -362,9 +362,12 @@ docker compose run --rm siftar tag check-mapping
 
 ## 6. First run
 
-1. On the web page, start **Tag photos as a dry run**. It counts what would
-   change and writes nothing.
-2. Open the dry run's result. If the counts look right, press **Write for
+1. On the web page's **Overview**, press **Look and preview** in **Tag your
+   library**. Siftar finds your photos, lets every model in your mapping look
+   at them, and then counts the tags it would add. Nothing is written. The
+   first time can take hours on a large library; after that, models only look
+   at new items.
+2. Press **Review the preview**. If the counts look right, press **Write for
    real**. Writes come in capped batches and pause themselves when something
    looks off.
 3. Do the same for your rules on the **Rules** page.

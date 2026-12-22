@@ -83,6 +83,21 @@ def test_every_reason_an_accuracy_check_ends_has_plain_words():
         assert f"\n    {code}: " in errors, code
 
 
+def test_every_reason_the_steps_cannot_start_has_plain_words():
+    from siftar import steps
+
+    src = Path(steps.__file__).read_text()
+    codes = set(
+        re.findall(
+            r'"((?:mapping|models|no|steps)_(?:missing|invalid|models|\w*mapped|running))"', src
+        )
+    )
+    assert codes >= {"mapping_missing", "no_models", "models_not_mapped", "steps_running"}
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    for code in codes:
+        assert f"\n    {code}: " in errors, code
+
+
 def test_only_the_marking_screen_shows_a_picture():
     assert 'h("img"' not in APP_JS
     assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS

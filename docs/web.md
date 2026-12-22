@@ -14,7 +14,7 @@ shows a picture.
 
 | Screen | What you can do |
 |---|---|
-| Overview | See what is running, what waits for you, health and totals; switch **Tag new uploads** on or off and see its last check and counts |
+| Overview | Tag your library step by step; see what is running, what waits for you, health and totals; switch **Tag new uploads** on or off and see its last check and counts |
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
@@ -23,13 +23,33 @@ shows a picture.
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), AI access, safety limits, theme |
 
+## Tag your library
+
+Tags take four steps, and Overview shows them in order for the server you
+picked:
+
+1. **Find your photos.** Siftar lists the items in Immich.
+2. **Models look at them.** Each model that your mapping file uses scores every
+   item once. The page shows how many items each one has looked at.
+3. **Preview the tags.** A dry run turns those scores into tags and counts them.
+4. **Write the tags to Immich.** You review the preview and press Write for real.
+
+**Look and preview** does steps 1 to 3, one job after the other. Items a model
+has already looked at are skipped. If a job pauses, fails or is stopped, the
+ones after it don't start. Step 4 is always yours to start. A preview is out of
+date when the mapping, the models or the scores changed after it.
+
+A model that is switched on but has no lines in the mapping file is named there
+too: it adds no tags until you add some. Items a model couldn't read are counted
+and left out for now.
+
 ## Dry runs and real runs
 
 A **dry run** works out what would change and writes nothing. When it is
 done, **Review** shows its counts and safety checks, with **Write for real**.
 That starts a **real run**, which makes the changes. The two link to each
-other, and a dry run is written once. Jobs marked **Reads only** (check
-library, test a model, sort by style) have nothing to write.
+other, and a dry run is written once. Jobs marked **Reads only** (find
+photos, look at photos, sort by style) have nothing to write.
 
 A running job shows how many items it has done, how many in all and about how
 long is left when that is known, and when it last moved. **Stop** ends it

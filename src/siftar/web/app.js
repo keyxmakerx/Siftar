@@ -117,12 +117,12 @@
   // ------------------------------------------------------------ plain words
 
   const KINDS = {
-    inventory: "Check library",
+    inventory: "Find photos",
     tag: "Tag photos",
     reorganize: "Apply rules",
     transfer: "Copy to another server",
     undo: "Undo",
-    score: "Test a model",
+    score: "Look at photos",
     route: "Sort by style",
     model_switch: "Switch model version",
     ocr: "Read text in pictures",
@@ -388,7 +388,11 @@
     unauthorised: "That key didn't work.",
     not_found: "That isn't there any more.",
     invalid: "Some of the choices aren't valid.",
-    model_required: "Pick a model to test.",
+    model_required: "Pick a model first. It has to be switched on in Models.",
+    steps_running: "Siftar is already working through these steps.",
+    mapping_invalid: "Siftar can't read your tag mapping file. Run siftar tag check-mapping on the server to see where the mistake is.",
+    no_models: "No model is switched on yet. Add one in Models and switch it on.",
+    models_not_mapped: "Your tag mapping file has no lines for the models you switched on, so they can't add tags. Add their labels to mapping.toml.",
     ml_url_missing: "This server has no machine-learning address set, so Siftar can't sort by style. Add it in Settings > Immich servers.",
     ocr_off: "Reading text in pictures is switched off. Switch it on in Models > Text in pictures first.",
     ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
@@ -1644,6 +1648,7 @@
 
   function jobTitle(j) {
     if (j.auto) return `Tag new uploads #${j.id}`;
+    if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1654,8 +1659,8 @@
   // results in Siftar and change nothing in Immich.
   const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"]);
   const LOOK_ONLY = {
-    inventory: "Checking the library only reads it. Siftar now knows which items are there, for the other jobs.",
-    score: "Testing a model keeps its scores in Siftar's own database and changes nothing in Immich. Tag photos uses them next.",
+    inventory: "Finding photos only reads the library. Siftar now knows which items are there, for the other jobs.",
+    score: "What the model saw is kept in Siftar's own database. Nothing changes in Immich. The preview of the tags uses it next.",
     route: "Sorting by style is kept in Siftar's own database and changes nothing in Immich. Models and rules can use the styles.",
     tag_map: "Counting reads the scores Siftar already has and changes nothing in Immich. The Tag map page shows the numbers.",
     learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
@@ -1884,12 +1889,135 @@
     }
   }
 
+  // ---------------------------------------------------- tag your library
+  //
+  // The four steps to tags, in order, with how far each one is and one button
+  // for whatever comes next (see steps.py). Counts only.
+
+  const LOOKED = (m) => m.seen + m.failed >= m.total;
+
+  // "run" is the job, while this model is the one looking.
+  function lookLine(m, run) {
+    const things = m.videos_only ? " videos" : "";
+    const line = h("div.look",
+      h("b", m.name), h("span.n", `${num(m.seen)} of ${num(m.total)}${things}`),
+      run ? progressBlock(run) : m.total ? bar(m.seen, m.total) : null);
+    if (run) add(line, [h("span.note", "Looking now.")]);
+    else if (m.total && !m.seen && !m.failed) add(line, [h("span.note.warn", "Hasn't looked at anything yet.")]);
+    if (m.failed) add(line, [h("span.note", `${items(m.failed)} couldn't be read, so ${m.failed === 1 ? "it is" : "they are"} left out for now.`)]);
+    return line;
+  }
+
+  function stepsCard(v, list) {
+    const slot = h("div");
+    const run = v.run && list.find((j) => j.id === v.run.job);
+    const busy = (kind) => v.run && v.run.kind === kind;
+    const p = v.preview;
+    const w = p && p.written;
+    const found = !!v.found.at;
+    const looked = found && v.models.every(LOOKED) && v.blocked === null;
+    const previewed = looked && !!p && p.current;
+    const nothing = previewed && !p.tags_added && !p.tags_removed;
+    const wrote = previewed && !!w && w.state === "done" && !w.undone;
+    const ok = [found, looked, previewed, wrote || nothing];
+    const at = v.run ? { inventory: 0, score: 1, tag: 2 }[v.run.kind] : v.next === "writing" ? 3 : ok.indexOf(false);
+
+    const go = (label, kind) => {
+      const b = btn(label, { kind, disabled: S.status.paused, title: S.status.paused ? "Resume Siftar first (Pause everything is on)." : undefined });
+      b.addEventListener("click", () => act(b, slot, async () => { await api("steps", { instance: v.instance }); await refresh(); }));
+      return b;
+    };
+    const acts = [];
+    let say;
+    switch (v.next) {
+      case "blocked":
+        say = ERRORS[v.blocked];
+        if (v.blocked === "no_models") acts.push(linkBtn("Open Models", "#/models"));
+        break;
+      case "running":
+        say = "Siftar is working through the steps. It stops at the preview, so you can check the tags before anything is written.";
+        if (run) {
+          acts.push(stopButton(run, (label, opts, fn) => {
+            const b = btn(label, opts);
+            b.addEventListener("click", () => act(b, slot, async () => { await fn(); await refresh(); }));
+            return b;
+          }), linkBtn("Open", `#/plan/${run.id}`, "o"));
+        }
+        break;
+      case "paused":
+        say = `Paused: ${reasonName(run ? run.reason : "siftar_fault")}. The steps after it wait.`;
+        acts.push(go("Start again", "g"), linkBtn("Open", `#/plan/${v.run.job}`));
+        break;
+      case "review":
+        say = "Your turn: check the preview, then write the tags to Immich.";
+        acts.push(linkBtn("Review the preview", `#/plan/${p.job}`));
+        break;
+      case "writing":
+        say = w.state === "paused" ? "Writing the tags is paused. Open it to see why and continue." : "The tags are being written to Immich.";
+        acts.push(linkBtn("Open", `#/plan/${w.job}`, w.state === "paused" ? undefined : "o"));
+        break;
+      case "done":
+        say = nothing && !wrote ? "Every step is done, and there is nothing to change in Immich." : "Every step is done. Your library has its tags.";
+        acts.push(go("Check for new photos", "o"));
+        break;
+      default:
+        say = "Press Look and preview. Siftar does what is missing, in this order, and stops at the preview. Nothing is written to Immich until you say so.";
+        acts.push(go("Look and preview"));
+    }
+
+    const halted = v.next === "paused" || (v.next === "writing" && w.state === "paused");
+    const step = (i, title, text, ...more) => {
+      const mark = ok[i] && at !== i ? h("span.nr.ok", icon("check")) : h(at === i ? "span.nr.cur" : "span.nr", String(i + 1));
+      const state = at === i ? pill(halted ? "Paused" : v.run || v.next === "writing" ? "Working" : "You are here", halted ? "warn" : "p")
+        : ok[i] ? pill("Done", "ok") : pill("Later");
+      return h("li", at === i ? { "aria-current": "step" } : {}, mark,
+        h("div.t", h("div.st", h("b", title), state), h("p.note", text), ...more.filter(Boolean)));
+    };
+    const moving = (i) => (run && at === i ? progressBlock(run) || (run.state === "pending" ? queueLine(run) : null) : null);
+    const pv = !p ? "A dry run counts the tags it would add. It starts by itself after step 2."
+      : at === 2 && busy("tag") ? "Working out the tags. Nothing is written."
+        : !previewed ? "The last preview is out of date. A new one starts by itself after step 2."
+          : `${num(p.tags_added)} tags to add and ${num(p.tags_removed)} to remove, from ${items(p.checked)}.`;
+    const wv = wrote ? "Written. You can undo it from History."
+      : nothing ? "Nothing to write."
+        : w && w.undone && previewed ? "You undid the last real run."
+          : "Check the preview and press Write for real. You can undo it.";
+    return h("section.card",
+      h("div.head", h("h2", "Tag your library"), h("div.end", ...acts)),
+      h("p.say", say), slot,
+      h("ol.flow",
+        step(0, "Find your photos", found ? `${items(v.found.items)} on ${v.instance}. Last checked ${when(v.found.at)}.` : "Siftar lists what is in Immich.", moving(0)),
+        step(1, "Models look at them", v.models.length ? "Each model looks at every item once. After that, only at new ones." : "No model that your tag mapping uses is switched on.",
+          ...v.models.map((m) => lookLine(m, busy("score") && v.run.state === "running" && v.run.model === m.name ? run : null)),
+          v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null,
+          run && run.state === "running" ? null : moving(1)),
+        step(2, "Preview the tags", pv, moving(2)),
+        step(3, "Write the tags to Immich", wv)));
+  }
+
+  // Why a finished preview of the tags found nothing.
+  function zeroLine(j, v, checked) {
+    if (j.kind !== "tag" || j.mode !== "dry_run" || j.state !== "done") return null;
+    const c = j.counts || {};
+    if (checked) {
+      return c.tags_added || c.tags_removed ? null
+        : h("p.note", "Nothing to change. Either these items already have their tags, or what the models saw isn't in your tag mapping file or scored below its cutoff.");
+    }
+    const why = v && v.blocked ? ERRORS[v.blocked]
+      : "It found 0 items because no model had looked at your photos yet. A preview only uses what the models already saw.";
+    return h("p.note.warn", `${why} `, h("a", { href: "#/overview" }, "Tag your library on Overview"), " shows the steps in order.");
+  }
+
   // ------------------------------------------------------------- overview
 
   SCREENS.overview = async () => {
-    const [list, models] = await Promise.all([jobs(), api("models").catch(() => ({ models: [] }))]);
     const st = S.status;
     const inst = instanceId();
+    const [list, models, flow] = await Promise.all([
+      jobs(),
+      api("models").catch(() => ({ models: [] })),
+      inst ? api(`steps?instance=${encodeURIComponent(inst)}`) : null,
+    ]);
     const running = list.filter((j) => j.state === "running");
     const queued = list.filter((j) => j.state === "pending").sort((a, b) => a.id - b.id);
     const ready = list.filter(readyToWrite);
@@ -1919,25 +2047,16 @@
     say += waitN ? ` ${num(waitN)} ${waitN === 1 ? "thing waits" : "things wait"} for you.` : " Nothing waits for you.";
     out.push(h("p.say", say));
 
-    if (!list.length) {
-      const slot = h("div");
-      const b = btn("Tag photos as a dry run", { icon: "flask" });
-      b.addEventListener("click", () => act(b, slot, async () => {
-        const r = await api("jobs", { kind: "tag", instance: inst });
-        location.hash = `#/plan/${r.job}`;
-      }));
-      out.push(card("Nothing has run yet",
-        h("p.say", "Start with a dry run. It shows what Siftar would change and writes nothing."),
-        h("div.head", b), slot));
-    }
-
     const W = st.worker || {};
     if (W.state === "stopped" || (W.state === "unknown" && queued.length)) {
       const [, label, text] = workerState(W);
       out.push(h("section.card.line", checkLine("warn", label,
         `${text} The worker is the Siftar service that runs jobs. Check on the server that it is started.`)));
     }
-    for (const r of [...running, ...queued.slice(0, 3)]) out.push(jobCard(r, () => refresh()));
+    if (flow) out.push(stepsCard(flow, list));
+    // The steps card shows its own job.
+    const others = [...running, ...queued.slice(0, 3)].filter((j) => !(flow && flow.run && flow.run.job === j.id));
+    for (const r of others) out.push(jobCard(r, () => refresh()));
     if (queued.length > 3) out.push(h("p.note", h("a", { href: "#/jobs" }, `${num(queued.length - 3)} more in the queue`)));
 
     const here = st.instances.find((i) => i.id === inst);
@@ -2111,10 +2230,11 @@
     const st = S.status;
     return new Promise((resolve) => {
       const kind = h("select.in", { id: "nj-kind" },
-        h("option", { value: "tag" }, "Tag photos"),
+        h("option", { value: "steps" }, "Tag photos: find, look and preview"),
         h("option", { value: "rules" }, "Apply rules"),
-        h("option", { value: "inventory" }, "Check library"),
-        h("option", { value: "score" }, "Test a model"),
+        h("option", { value: "inventory" }, "Only find photos"),
+        h("option", { value: "score" }, "Only look at photos, with one model"),
+        h("option", { value: "tag" }, "Only preview the tags"),
         h("option", { value: "route" }, "Sort by style"));
       const inst = h("select.in", { id: "nj-inst" },
         ...st.instances.map((i) => h("option", { value: i.id, selected: i.id === instanceId() }, i.id)));
@@ -2124,7 +2244,7 @@
         modelRow.hidden = kind.value !== "score";
         if (!modelRow.hidden && !model.options.length) {
           try {
-            const ms = (await api("models")).models.filter((m) => m.status === "active" || m.status === "tested");
+            const ms = (await api("models")).models.filter((m) => m.status === "active");
             model.replaceChildren(...[...new Set(ms.map((m) => m.name))].map((n) => h("option", { value: n }, n)));
           } catch { /* the error shows when the job is made */ }
         }
@@ -2136,7 +2256,7 @@
       go.addEventListener("click", () => act(go, slot, async () => {
         const body = { kind: kind.value, instance: inst.value };
         if (kind.value === "score") body.model = model.value || undefined;
-        const r = await api("jobs", body);
+        const r = kind.value === "steps" ? await api("steps", { instance: inst.value }) : await api("jobs", body);
         close(r.job);
       }));
       add(d, [
@@ -2347,6 +2467,8 @@
 
     const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
     if (j.kind === "tag") {
+      const flow = !checked && j.mode === "dry_run" && j.state === "done" ? await api(`steps?instance=${encodeURIComponent(j.instance)}`).catch(() => null) : null;
+      out.push(zeroLine(j, flow, checked));
       out.push(h("div.g4", stat("Items checked", checked), stat(j.mode === "live" ? "Tags added" : "Tags to add", c.tags_added), stat(j.mode === "live" ? "Tags removed" : "Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
     } else if (j.kind === "transfer") {
       if (j.move) out.push(h("div.g4", stat("Items picked", c.picked), stat(j.mode === "live" ? "Items copied" : "Items to copy", j.mode === "live" ? c.copied : c.to_copy), stat(j.mode === "live" ? "Originals moved to trash" : "Originals to trash", j.mode === "live" ? c.moved : c.to_move), h("div.card.stat", h("i", "Size"), h("b", gb(j.mode === "live" ? c.megabytes_copied : c.megabytes_to_copy)))));
@@ -4070,7 +4192,14 @@
   }
 
   SCREENS.models = async () => {
-    const res = await api("models");
+    const inst = instanceId();
+    const [res, flow] = await Promise.all([api("models"), inst ? api(`steps?instance=${encodeURIComponent(inst)}`).catch(() => null) : null]);
+    const looks = (m) => {
+      if (m.status !== "active" || !flow) return "–";
+      const x = flow.models.find((y) => y.name === m.name);
+      if (x) return `${num(x.seen)} of ${num(x.total)}${x.videos_only ? " videos" : ""}`;
+      return flow.not_mapped.includes(m.name) ? "Not in your tag mapping" : "–";
+    };
     const ms = res.models;
     const up = res.updates || { ready: [], held: [] };
     const slot = h("div");
@@ -4142,14 +4271,14 @@
     } else {
       const tslot = h("div");
       out.push(h("section.card", tslot, h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", ""))),
+        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", inst ? `Looked at on ${inst}` : "Looked at"), h("th", ""))),
         h("tbody", ...ms.map((m) => {
           const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
           const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
           const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
           const off = m.status === "active" ? btn("Switch off…", { kind: "g", icon: "pause" }) : null;
           if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
-          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)), h("td", off));
+          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)), h("td.n", looks(m)), h("td", off));
         }))))));
     }
     out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));

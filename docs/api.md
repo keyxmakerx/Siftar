@@ -72,6 +72,7 @@ passes or `siftar auth unlock` is run on the server.
 |---|---|
 | `GET /api/status` | Paused or not, write caps, instances (each with its tag new uploads state and counts), job counts by state, what waits for you, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
 | `GET /api/jobs?page=N` | Jobs, newest first, with their counts, 50 a page (`more` says if there are older ones). Page 0 also holds every unfinished job, however old. `progress` has the items looked at (`done`), how many in all when known (`total`), when it last moved (`at`) and `waiting` while Immich doesn't answer. `from_job` on a real run is its dry run, and `written_as` on a dry run is its real run |
+| `GET /api/steps?instance=main` | "Tag your library" for one server: `next` (`blocked`, `start`, `running`, `paused`, `review`, `writing` or `done`), why it is `blocked`, items `found`, how many items each mapped model has `seen` of its `total`, active models that are `not_mapped`, the newest tag `preview` and whether it is `current`, and the `run` under way |
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A dry run's counts, its safety checks, and whether it can be written |
 | `GET /api/history?page=N&undone=0\|1` | Changes by job: counts per kind of change, how many batches, and how many were undone. Tag new uploads batches come as one entry per server and day (`auto`, `day`, `jobs`) |
@@ -101,6 +102,7 @@ the API itself, and always start as dry runs.
 | `POST /api/text/speech` `{"on": true, "nightly": true}` | Switch speech in videos, and every night, on or off; jobs use `"kind": "speech"` (409 `speech_off`, 422 `speech_model_missing`). Live speech runs wait for the night window |
 | `GET /api/judge` | Second opinions: each model's switch, version and how many pictures it has seen, how many tags are asked about, whether an answer can change any tag (`can_change_a_tag`), pictures held, and the captioner's state. Counts only |
 | `POST /api/judge` `{"model": "qwen4-35b", "on": true, "nightly": true, "allday": false}` | Switch a second-opinion model, every night, or all day on or off; jobs use `"kind": "judge"` with `model` (409 `judge_off`, `judge_needs_safety_model`; 422 `judge_unknown`, `judge_model_missing`, `judge_no_tags`, `mapping_missing`) |
+| `POST /api/steps` `{"instance": "main"}` | Start the steps: a library check, then a score job for each mapped model, then a tag dry run, each queued when the one before is done. 409 `steps_running`; 422 `mapping_missing`, `mapping_invalid`, `no_models` or `models_not_mapped`. A paused run is given up for the new one |
 | `POST /api/jobs/{id}/write` | Queue the live run of a finished dry run. 409 `already_written` if it has one that didn't fail or get stopped |
 | `POST /api/jobs/{id}/undo` `{"live": false}` | Queue an undo of a live job (dry run unless `live`) |
 | `POST /api/jobs/{id}/continue` `{"confirm": false}` | Continue a paused job; `confirm` accepts a large-change or shift pause |

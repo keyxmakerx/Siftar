@@ -45,8 +45,10 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
     return {
         "target": params.get("target") if r["kind"] == JobKind.UNDO.value else None,
         "source": params.get("source") if r["kind"] == JobKind.TRANSFER.value else None,
-        # second opinions: which model
-        "model": params.get("model") if r["kind"] == JobKind.JUDGE.value else None,
+        # second opinions, and a model looking at the library: which model
+        "model": params.get("model")
+        if r["kind"] in (JobKind.JUDGE.value, JobKind.SCORE.value)
+        else None,
         # the operator's own album title for the copies, as they typed it
         "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
