@@ -147,6 +147,10 @@ def run_version(conn: sqlite3.Connection, path: Path, layer: tag_layer.Layer | N
     return base if merged is None else f"{base}+{merged}"
 
 
+# What a run noted about its own pauses and warnings.
+RULE_NOTES = ("rules_at", "rules_losing", "losing_shown")
+
+
 def note_rules(conn: sqlite3.Connection, job_id: int, key: str, indexes: Iterable[int]) -> None:
     """Which rules a pause (``rules_at``) or a dry run's warning (``rules_losing``)
     is about: their numbers as the Rules page shows them, never a name."""

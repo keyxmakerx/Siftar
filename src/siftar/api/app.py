@@ -35,6 +35,7 @@ from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
 from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row, stop_now
 from ..rails import PAUSE_KV
+from ..rules.job import RULE_NOTES
 from ..server_settings import effective
 from ..tagging.writer import NEW_TAGS
 from . import (
@@ -484,7 +485,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 raise _AlreadyWritten()
 
         params = json.loads(r["params"] or "{}")
-        for k in (carry_on.CONTINUED, NEW_TAGS):  # about the dry run only
+        for k in (carry_on.CONTINUED, NEW_TAGS, *RULE_NOTES):  # about the dry run only
             params.pop(k, None)
         # Moves and trashing rules need the server's name typed out.
         if params.get("mode") == "move" or params.get("trash"):

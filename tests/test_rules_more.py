@@ -402,6 +402,14 @@ def test_a_rule_that_loses_most_of_its_items_asks_first(many):
     dry, _ = e.rules(False)
     warned = views.plan(e.conn, e.cfg, dry)["checks"][0]
     assert warned == {"name": "rule_drop", "state": "warn", "rules": [2]}
+    # The warning belongs to the dry run, not to the real run written from it.
+    with TestClient(create_app(e.cfg, admin_key=KEY)) as c:
+        live = c.post(f"/api/jobs/{dry}/write", json={}, headers=AUTH).json()["job"]
+        plan = c.get(f"/api/jobs/{live}/plan", headers=AUTH).json()
+    assert "rule_drop" not in [x["name"] for x in plan["checks"]]
+    assert not {"rules_at", "rules_losing", "losing_shown"} & set(e.params(live))
+    with tx(e.conn):
+        e.conn.execute("DELETE FROM jobs WHERE id = ?", (live,))
     writes = e.immich.writes
     # An OK given before the question doesn't answer it.
     job, res = e.rules(True, confirm_large=True)
