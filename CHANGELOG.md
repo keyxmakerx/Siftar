@@ -9,6 +9,15 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Tag your library**, on Overview: the four steps to tags, in order (find
+  your photos, models look at them, preview the tags, write the tags to
+  Immich), with how many items each model has looked at. **Look and preview**
+  does what is missing, one job after the other, and stops at the preview.
+  Before, you had to know to run each model yourself between the library check
+  and the tag dry run, and a dry run without that found 0 items.
+- A tag dry run that finds nothing says why: no model has looked yet, no model
+  is switched on, or the mapping file has no lines for it.
+- The Models table shows how many items each model has looked at.
 - **Suggested cutoffs** on the Accuracy page. After you check a tag, Siftar
   works out the lowest cutoff that would have been right 9 times in 10, and
   says how many pictures would lose the tag and how many of the right ones
@@ -22,8 +31,17 @@ notes on the GitHub releases page.
   shows how to open only what Claude needs. It follows Claude's published rules,
   but hasn't been tried with the real Claude apps yet. Database version 24.
 
+### Fixed
+
+- A model that is switched on and knows child-safety labels, but isn't in the
+  mapping file, now looks at new uploads too, before they are tagged. What it
+  flags gets no tags, but before this you had to run it yourself.
+
 ### Changed
 
+- Clearer names for two jobs: "Check library" is now **Find photos**, and "Test
+  a model" is now **Look at photos**. In New dry run, **Tag photos** now does
+  all the steps; the single ones are still there.
 - Second opinions are marked as such on the Accuracy page, not listed like a
   tagging model.
 - An AI app's merge of two tags you marked "Not the same" on the Tag map always

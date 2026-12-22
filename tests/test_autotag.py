@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 
 import httpx
 import pytest
 from starlette.testclient import TestClient
-from test_scoring import install_model
+from test_scoring import install_model, png
 
 from siftar import autotag
 from siftar.api.app import create_app
@@ -23,6 +24,8 @@ from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobState, job_row
 from siftar.ledger import Action
+from siftar.models.manifest import dump_manifest
+from siftar.models.store import ModelStore
 from siftar.rails import PAUSE_KV, PauseReason
 from siftar.scoring.job import run_score_job
 from siftar.tagging.job import run_tag_job
@@ -674,3 +677,25 @@ def test_servers_added_on_the_page_are_watched(on, monkeypatch):
         kv_set(on.conn, "autotag:archive", json.dumps({"on": True, "cursor": _later(-60)}))
     autotag.tend(on.conn, on.cfg, factory, force=True)
     assert "archive" in seen
+
+
+def test_a_safety_model_outside_the_mapping_looks_at_new_uploads(on):
+    # "other-tagger" knows a child-safety label and isn't in the mapping.
+    m = install_model(on.cfg.models.dir, labels=["child", "grass", "sunset", "night", "snow", "x"])
+    store = ModelStore(on.cfg.models.dir)
+    other = m.model_copy(update={"name": "other-tagger"})
+    shutil.copytree(store.final_dir(m), store.final_dir(other))
+    store.manifest_path("other-tagger", "1.0.0").write_text(dump_manifest(other))
+    install_model(on.cfg.models.dir)
+    with tx(on.conn):
+        on.conn.execute(
+            "INSERT INTO models(name, version, files, source, status, updated_at)"
+            " VALUES ('other-tagger', '1.0.0', '[]', 'hf:x/y@0', 'active', ?)",
+            (utcnow(),),
+        )
+    flagged, fine = on.immich.add_uploads(2, updated_at=_later(1))
+    on.immich.previews[flagged] = png((0, 0, 255))
+    on.immich.previews[fine] = png((0, 255, 0))
+    on.tend()
+    on.work()
+    assert not on.tags(flagged) and on.tags(fine)

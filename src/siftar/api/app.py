@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
+from .. import steps
 from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
@@ -82,6 +83,10 @@ class NewJob(_Body):
     tags: list[str] | None = None
     into: str | None = None
     mode: Literal["copy", "move"] | None = None
+
+
+class StepsBody(_Body):
+    instance: str
 
 
 class WriteBody(_Body):
@@ -409,6 +414,28 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             audit(conn, f"create.{kind.value}", jid)
         return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
 
+    # -- "Tag your library", step by step (see steps.py) -------------------------
+
+    def get_steps(conn, request, body):  # noqa: ANN001, ANN202
+        eff = effective(cfg, conn)
+        name = request.query_params.get("instance", "")
+        eff.instance(name)  # KeyError -> 404
+        return JSONResponse(steps.view(conn, eff, name))
+
+    def post_steps(conn, request, body):  # noqa: ANN001, ANN202
+        sb = StepsBody.model_validate(body)
+        eff = effective(cfg, conn)
+        eff.instance(sb.instance)  # KeyError -> 404
+        try:
+            jid, gave_up = steps.start(conn, eff, sb.instance)
+        except steps.CannotStart as exc:
+            return _err(exc.code, 409 if exc.code == "steps_running" else 422)
+        with tx(conn):
+            if gave_up is not None:
+                audit(conn, "stop", gave_up)
+            audit(conn, "create.steps", jid)
+        return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
+
     def post_write(conn, request, body):  # noqa: ANN001, ANN202
         wb = WriteBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
@@ -551,6 +578,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/status", endpoint(get_status)),
         Route("/api/jobs", endpoint(get_jobs)),
         Route("/api/jobs", endpoint(post_job), methods=["POST"]),
+        Route("/api/steps", endpoint(get_steps)),
+        Route("/api/steps", endpoint(post_steps), methods=["POST"]),
         Route("/api/jobs/{id}", endpoint(get_job)),
         Route("/api/jobs/{id}/plan", endpoint(get_plan)),
         Route("/api/jobs/{id}/write", endpoint(post_write), methods=["POST"]),

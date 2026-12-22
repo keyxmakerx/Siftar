@@ -160,6 +160,22 @@ def safety_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def safety_only_models(
+    conn: sqlite3.Connection, cfg: Config, versions: dict[str, str]
+) -> dict[str, str]:
+    """Models switched on that the mapping doesn't use (``versions`` are those
+    it does) but whose labels include any on the minor-safety list. They add no
+    tags, yet a flag from one stops an item (scores.safety_flagged), so whatever
+    scores items for tagging must let them look too."""
+    rest = {
+        str(r["name"]): str(r["version"])
+        for r in conn.execute("SELECT name, version FROM models WHERE status = 'active'")
+        if r["name"] not in versions and not mstore.is_text_model(conn, r["name"], r["version"])
+    }
+    safety = safety_models(cfg, rest)
+    return {n: v for n, v in rest.items() if n in safety}
+
+
 def detector_models(cfg: Config, versions: dict[str, str]) -> frozenset[str]:
     """Models in the mapping that are detectors (manifest task "detect"). Their
     stored scores are also marked (scores.put), which is what the plan relies

@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import safelog
+from . import safelog, steps
 from .config import Config
 from .db import connect, kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -111,7 +111,10 @@ def run_one(
     if row is None:
         return None
     try:
-        return _run_claimed(conn, cfg, row, client_factory, sleep, clock)
+        job_id = _run_claimed(conn, cfg, row, client_factory, sleep, clock)
+        # Part of "Tag your library"? Then the next step's job, if it is done.
+        steps.go_on(conn, cfg, job_id)
+        return job_id
     finally:
         # Still "running" means it was cut off: leave the note for recover().
         with tx(conn):
@@ -564,6 +567,7 @@ def loop(
                 last_tend = time.monotonic()
                 tend_models(conn, cfg)
                 tend_tag_map(conn, cfg)
+                steps.tend(conn, cfg)
             tend_autotag(conn, cfg)
             tend_captions(conn, cfg)
             tend_speech(conn, cfg)
