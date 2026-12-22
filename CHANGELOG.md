@@ -7,6 +7,28 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.8] - 2026-12-22
+
+The eighth public beta. Tagging is now four steps with one button, the
+Accuracy page suggests cutoffs, and Claude on the web and phone can connect by
+signing in.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start (version 24), and Siftar makes a backup of it first. An older
+version can't open it after that, so going back means putting the copy back.
+Coming from beta 7, the compose file and the Immich API key's permissions stay
+as they are. From an older version, read the beta 7 notes too.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.8/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.8` (CPU),
+`0.1.0-beta.8-vulkan`, `0.1.0-beta.8-rocm`, and the model converter
+`0.1.0-beta.8-converter`.
+
 ### Added
 
 - **Tag your library**, on Overview: the four steps to tags, in order (find
@@ -564,7 +586,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.7...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.8...HEAD
+[0.1.0-beta.8]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6
 [0.1.0-beta.5]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.5
