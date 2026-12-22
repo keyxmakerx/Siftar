@@ -1,7 +1,8 @@
 """API routes for the accuracy check (see check/).
 
-``GET /api/check/items/{id}/picture`` is the only route that returns a
-picture. It needs a full session like every other route, answers only for an
+``GET /api/check/items/{id}/picture`` returns a picture. Only
+``/api/teach/items/{id}/picture`` (learned_routes.py) does too, under the same
+rules. It needs a full session like every other route, answers only for an
 unanswered item of the open round, and runs the child-safety check on every
 request. The picture comes from the RAM disk the worker filled: this service
 still has no Immich key and no way to reach Immich.

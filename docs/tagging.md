@@ -285,6 +285,35 @@ or **Add words…** / **Change words…** later; up to 120 characters).
   service, never in logs, reports, job details or audit rows. The text
   embedding is used and dropped.
 
+### Answer yes or no
+
+Once a tag has learned, **Get 30 pictures to answer** shows you the pictures it
+is least sure about, one at a time, with the question whether the tag fits.
+That teaches it more than the same number of examples picked at random.
+
+- **Which pictures.** Photos with a score nearest the version's cutoff, half
+  from just over it and half from just under. Not your examples, not a picture
+  you answered before, and only one of several near copies.
+- **What an answer does.** Nothing, until you choose **Learn from them** (or
+  Learn again). Then each yes is one more example and each no is one more item
+  that isn't one. "Not sure" is not learned from, and not asked again. A photo
+  in your example tag or album stays an example, whatever you answered.
+- **A new version, as always.** What is on stays on until you switch. Then the
+  next real tag run needs a new dry run, and Tag new uploads and Sort new
+  uploads stop until you approve it. The page shows both versions' figures side
+  by side first, and **Switch back** in History undoes it.
+- **The figures stay fair.** These pictures were picked for being hard, so the
+  held-back counts and the default strictness still come from your own examples
+  and the random sample only. The Accuracy page never reads these answers.
+- **Safety and privacy** are those of the
+  [accuracy check](privacy.md#pictures-in-the-accuracy-check). Answers about
+  items that are stopped for child safety or put on the Leave alone list later
+  are not learned from. **Forget these answers** deletes them; so does removing
+  the tag, and one goes when its item left Immich.
+
+It needs the memory folder of the accuracy check; see
+[install.md](install.md#accuracy-check).
+
 ## Styles: the right models for each picture
 
 With style sorting, each photo or video is first put in a style: **photo**,

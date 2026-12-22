@@ -58,6 +58,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
         # a batch of tag new uploads (see autotag.py)
         "auto": r["kind"] == JobKind.TAG.value and bool(params.get("auto")),
+        # a learn job that only gets pictures ready to answer yes or no about
+        "asks": r["kind"] == JobKind.LEARN.value and params.get("step") == "ask",
         "id": r["id"],
         "kind": r["kind"],
         "instance": r["instance"],

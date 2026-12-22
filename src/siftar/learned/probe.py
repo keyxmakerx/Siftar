@@ -268,12 +268,23 @@ def learn(
     t: np.ndarray | None = None,
     frames: list[np.ndarray | None] | None = None,
     min_agree: int = 1,
+    counted: np.ndarray | None = None,
 ) -> Learned:
     """``library_others``: how many items in the library are not examples.
     ``t``: the operator's words as a text embedding (optional). ``frames``
-    and ``min_agree``: see held_out_scores."""
+    and ``min_agree``: see held_out_scores. ``counted``: which items the
+    held-out counts are made from (None: all). The rest are learned from only:
+    the operator's yes or no answers, which were picked for being hard and
+    would make every version look worse than it is on a library."""
     held, words = held_out_scores(x, y, seed, t, frames, min_agree)
-    steps = curve(held, y)
-    others = int(len(y) - np.sum(np.asarray(y) > 0))
+    use = np.ones(len(y), dtype=bool) if counted is None else np.asarray(counted, dtype=bool)
+    steps = curve(held[use], np.asarray(y)[use])
+    others = int(np.sum(np.asarray(y)[use] <= 0))
     thr, ok = default_threshold(steps, others, library_others)
-    return Learned(fit(x, y, t), steps, thr, ok, None if words is None else curve(words, y))
+    return Learned(
+        fit(x, y, t),
+        steps,
+        thr,
+        ok,
+        None if words is None else curve(words[use], np.asarray(y)[use]),
+    )

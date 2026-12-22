@@ -326,7 +326,7 @@ def forget(conn: sqlite3.Connection, cfg: Config) -> None:
         conn.execute("DELETE FROM check_items")
         conn.execute("DELETE FROM check_rounds")
         _audit(conn, "check.forget")
-    pictures.sweep(cfg.check.pictures_dir, set)
+    pictures.sweep(cfg.check.pictures_dir, lambda: wanted(conn))
 
 
 # -- answers from before -------------------------------------------------------------
@@ -389,10 +389,18 @@ def tidy(conn: sqlite3.Connection, cfg: Config, *, between_jobs: bool = False) -
                 asked = job is not None and job["pause_reason"] == PauseReason.OPERATOR.value
                 close(conn, cfg, rnd["id"], "stopped" if asked else "failed")
     _drop_gone(conn)
-    pictures.sweep(cfg.check.pictures_dir, lambda: _wanted(conn))
+    pictures.sweep(cfg.check.pictures_dir, lambda: wanted(conn))
 
 
-def _wanted(conn: sqlite3.Connection) -> set[str]:
+def wanted(conn: sqlite3.Connection) -> set[str]:
+    """Every picture in the RAM disk that is still needed: this check's, and
+    those of a yes or no round about an own tag (learned/answers.py)."""
+    from ..learned.answers import tokens
+
+    return _tokens(conn) | tokens(conn)
+
+
+def _tokens(conn: sqlite3.Connection) -> set[str]:
     rnd = open_round(conn)
     if rnd is None or (rnd["state"] == "ready" and expired(rnd)):
         return set()
