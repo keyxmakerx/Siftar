@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -91,6 +91,10 @@ class StepsBody(_Body):
 
 class EffortBody(_Body):
     level: effort.Effort
+
+
+class ModelsAtOnceBody(_Body):
+    models: int = Field(ge=1, le=effort.MAX_MODELS)
 
 
 class WriteBody(_Body):
@@ -298,6 +302,14 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             audit(conn, f"effort.{to.value}")
         return JSONResponse({"effort": to.value})
 
+    def post_models_at_once(conn, request, body):  # noqa: ANN001, ANN202
+        # Speed and memory only, like the server load.
+        n = ModelsAtOnceBody.model_validate(body).models
+        with tx(conn):
+            effort.set_models(conn, n)
+            audit(conn, f"models_at_once.{n}")
+        return JSONResponse({"models_at_once": n})
+
     def post_job(conn, request, body):  # noqa: ANN001, ANN202
         nj = NewJob.model_validate(body)
         eff = effective(cfg, conn)  # servers saved on the web page count too
@@ -443,8 +455,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         except steps.CannotStart as exc:
             return _err(exc.code, 409 if exc.code == "steps_running" else 422)
         with tx(conn):
-            if gave_up is not None:
-                audit(conn, "stop", gave_up)
+            for old in gave_up:
+                audit(conn, "stop", old)
             audit(conn, "create.steps", jid)
         return JSONResponse({"job": jid, "mode": "dry_run"}, status_code=201)
 
@@ -607,6 +619,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/pause", endpoint(post_pause), methods=["POST"]),
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
         Route("/api/effort", endpoint(post_effort), methods=["POST"]),
+        Route("/api/models-at-once", endpoint(post_models_at_once), methods=["POST"]),
         *model_routes.routes(cfg, endpoint),
         *auth_routes.routes(cfg, public, endpoint),
         *server_routes.routes(cfg, endpoint),

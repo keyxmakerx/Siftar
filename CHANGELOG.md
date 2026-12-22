@@ -7,6 +7,13 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Models at once**, in Settings under Server load: let up to four models look
+  at your photos at the same time, on a server with memory to spare. It stays
+  one at a time unless you change it. Jobs that write to Immich still run one
+  at a time. If the worker runs out of memory, it goes back to one by itself.
+
 ## [0.1.0-beta.9] - 2026-12-22
 
 The ninth public beta. The web page has a new look with clearer layouts, also

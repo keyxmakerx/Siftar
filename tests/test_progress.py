@@ -180,10 +180,10 @@ def test_restart_puts_the_workers_job_back(conn, make):
     cli = create_job(conn, JobKind.TAG, JobMode.DRY_RUN, instance="main")
     assert worker.claim(conn)["id"] == job
     set_state(conn, cli, JobState.RUNNING)  # run from the command line
-    assert worker.recover(conn) == job
+    assert worker.recover(conn) == [job]
     assert job_row(conn, job)["state"] == "pending"
     assert job_row(conn, cli)["state"] == "running"
-    assert worker.recover(conn) is None
+    assert worker.recover(conn) == []
 
 
 def test_job_that_keeps_taking_the_worker_down_is_paused(conn, make):
@@ -285,4 +285,4 @@ def test_history_is_one_line_per_job(cfg, conn):
 def test_status_before_the_worker_ever_ran(cfg):
     with TestClient(create_app(cfg, admin_key=KEY)) as http:
         w = http.get("/api/status", headers=AUTH).json()["worker"]
-    assert w == {"state": "unknown", "seen_at": None, "job": None, "queued": 0}
+    assert w == {"state": "unknown", "seen_at": None, "job": None, "jobs": [], "queued": 0}
