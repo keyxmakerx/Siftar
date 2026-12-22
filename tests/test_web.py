@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from siftar.api.app import WEB_DIR
+from siftar.rules.model import Then, When
 
 APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
@@ -216,6 +217,9 @@ def test_refresh_keeps_what_moves_and_never_an_old_button():
         "reason": "shift",
         "box": True,
         "around": True,
+        "unnamed": True,
+        "itself": True,
+        "folds": "true,false,true",
         "waits": "0,false,true,false,true,true",
         "last": "false,false,0,true,true",
     }
@@ -233,7 +237,34 @@ def test_parts_that_keep_their_buttons_say_what_those_act_on():
     )
     named = card.split("const now = [")[1].split("]")[0]
     assert quoted and all(f"at.{x}" in named for x in quoted | {"on", "can_switch_on"})
-    assert set(re.findall(r'data-k": [`"]([\w]+)', APP_JS)) == {"job", "steps", "uploads"}
+    keyed = {"yes": set(), "no": set()}
+    for line in APP_JS.splitlines():
+        if at := re.search(r'"data-k": [`"](\w+)', line):
+            keyed["yes" if '"data-v"' in line else "no"].add(at[1])
+    assert keyed["yes"] == {"job", "steps", "uploads"}
+    # These hold only links, and without data-v the refresh keeps no button.
+    assert keyed["no"] == {"wait", "chg", "row", "day"}
+
+
+def test_the_rules_list_leaves_out_no_part_of_a_rule():
+    """A rule for videos only mustn't read as if it were for everything."""
+    gist = APP_JS.split("function gist(")[1].split("function ruleList(")[0]
+    for part, model in (("w", When), ("t", Then)):
+        for field in model.model_fields:
+            assert re.search(rf"\b{part}\.{field}\b", gist), field
+    assert "allowTrash" in gist
+
+
+def test_every_fold_on_a_refreshed_page_stays_as_you_left_it():
+    # Without a name, a fold would close by itself at the next refresh.
+    pages = APP_JS.split("SCREENS.settings = ")[0]
+    signin = pages.index(
+        "// -------------------------------------------------------------- sign-in"
+    )
+    after = pages.index("// The page before stays until this one is ready.")
+    for m in re.finditer(r'h\("details[^\n]*', pages[:signin] + pages[after:] + ACCURACY_JS):
+        if "Can't scan it?" not in m[0]:  # a dialog
+            assert '"data-fold"' in m[0], m[0]
 
 
 def test_opening_a_page_goes_through_its_turn():

@@ -234,7 +234,7 @@ def watch(
         n += 1
         asked = request_path(root).exists()
         due = cfg.models.update_policy is not UpdatePolicy.OFF and clock() - last >= every
-        # "Add from catalogue" on the web page: add and download those first.
+        # "Add models" on the web page: add and download those first.
         from . import catalogue
 
         if catalogue.requested(root):

@@ -28,7 +28,7 @@ Face and are checked against those fingerprints like any other model.
 | `joycaption` | A captioning model made for every kind of picture, that gives a second opinion on your tags one at a time, see [judge.md](judge.md). 9 GB, and needs about 12 GB of memory. Built with Llama | all | Llama-3.1 (Llama 3.1 Community License, with an acceptable use policy) | JoyCaption Beta One by fancyfeast, GGUF (Q8_0) by filvyb/llama-joycaption-beta-one-hf-llava-GGUF |
 | `qwen4-35b` | A large, slow picture model that gives a second opinion on your tags, in the captioner service, see [judge.md](judge.md). 37 GB, and needs about 30 GB of memory | all | Apache-2.0 | OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF (Q4_K_M + BF16 projector) |
 
-On the web page, **Models > Add from catalogue** asks the fetcher to add and
+On the web page, **Models > Add models** asks the fetcher to add and
 download one. The worker then tests it, and it waits on the Models page until
 you **Switch on**, with a dry run first and **Switch back** to undo, like any
 new model. From the command line:
@@ -148,7 +148,7 @@ Switching works like every other change Siftar makes:
    History. The old version stays on disk, so "Switch back" is instant.
    "Keep current" sets a ready version aside; "Test again" brings it back.
 
-**Switch off** in the Models table turns a model off, with the same dry run,
+**Switch off** under **Models > Your models** turns a model off, with the same dry run,
 rails and undo. The version stays downloaded and tested. Its scores make no
 more tags, but the child-safety filter still reads them: an item the model had
 stopped stays stopped. If it is the last model with the child-safety labels,
@@ -187,7 +187,7 @@ The repository ships a pinned recipe for each one (`src/siftar/convert/recipes/`
 
 ### From the Models page
 
-Press **Add** next to the model under **Add from catalogue**. The page shows
+Press **Add** next to the model under **Models > Add models**. The page shows
 what will happen first; then three steps run, each in its own sandbox:
 
 1. **Fetcher** (network): checks there is room, downloads the pinned file and

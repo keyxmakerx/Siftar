@@ -47,6 +47,7 @@
     phone: "M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z M11 18h2",
     drag: "M9 5h.01 M15 5h.01 M9 12h.01 M15 12h.01 M9 19h.01 M15 19h.01",
     up: "M6 15l6-6 6 6",
+    next: "M9 6l6 6-6 6",
     down: "M6 9l6 6 6-6",
     x: "M18 6L6 18 M6 6l12 12",
     trash: "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
@@ -399,16 +400,16 @@
     no_models: "No model is switched on yet. Add one in Models and switch it on.",
     models_not_mapped: "Your tag mapping file has no lines for the models you switched on, so they can't add tags. Add their labels to mapping.toml.",
     ml_url_missing: "This server has no machine-learning address set, so Siftar can't sort by style. Add it in Settings > Immich servers.",
-    ocr_off: "Reading text in pictures is switched off. Switch it on in Models > Text in pictures first.",
+    ocr_off: "Reading text in pictures is switched off. Switch it on in Models > Text, speech and more first.",
     ocr_model_missing: "The text reader isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
-    captions_off: "Describing pictures is switched off. Switch it on in Models > Describe pictures first.",
+    captions_off: "Describing pictures is switched off. Switch it on in Models > Text, speech and more first.",
     caption_model_missing: "The picture describer isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
-    judge_off: "The second opinion is switched off. Switch it on in Models > Second opinion first.",
+    judge_off: "The second opinion is switched off. Switch it on in Models > Text, speech and more first.",
     judge_unknown: "That model isn't set up for second opinions.",
     judge_model_missing: "That model isn't switched on yet. Add it from the catalogue and switch it on in the models list first.",
     judge_no_tags: "Your tag mapping has no tags to ask about.",
     judge_needs_safety_model: "Switch on a model with the child-safety labels first, and use it in your tag mapping. The second opinion only sees pictures such a model has cleared.",
-    speech_off: "Writing down speech is switched off. Switch it on in Models > Speech in videos first.",
+    speech_off: "Writing down speech is switched off. Switch it on in Models > Text, speech and more first.",
     speech_model_missing: "The speech listener isn't switched on yet. Add it from the catalogue and switch it on in Models first.",
     not_in_catalogue: "That model isn't in Siftar's catalogue.",
     ml_url_policy: "That machine-learning address isn't allowed. Plain http works only on private addresses; anything else needs https.",
@@ -870,7 +871,14 @@
     ["settings", "Settings", "gear"],
   ];
 
-  let mainEl, sideEl, stripEl, safeEl, instEl, toastEl;
+  let mainEl, sideEl, stripEl, safeEl, instEl, shadeEl, toastEl;
+
+  // The menu on small screens slides in over a dimmed page.
+  function drawer(open) {
+    sideEl.classList.toggle("open", open);
+    shadeEl.classList.toggle("open", open);
+    document.querySelector(".menu-btn")?.setAttribute("aria-expanded", open ? "true" : "false");
+  }
 
   // A short message at the bottom, for something that ended elsewhere. It
   // goes away by itself, but not while you are on it.
@@ -895,7 +903,7 @@
       if (j.mode !== "live" || j.auto || j.state !== "done" || !["running", "pending"].includes(was.get(j.id))) continue;
       if (!WRITABLE.has(j.kind) && !["undo", "ai_change"].includes(j.kind)) continue;
       if (page() === "plan" && routeArgs()[0] === String(j.id)) continue;
-      const did = j.kind === "undo" ? "" : outcome(j);
+      const did = j.kind === "undo" ? "" : changesOf(j);
       const name = j.move ? "Move to another server" : kindName(j.kind);
       toast(did ? `${name} is done: ${did}.` : `${name} is done.`,
         did ? linkBtn("Undo…", "#/history", "o") : null);
@@ -908,12 +916,27 @@
       type: "search", placeholder: "Search jobs, rules and history", "aria-label": "Search",
       oninput: (e) => { S.q = e.target.value.trim().toLowerCase(); render(false); },
       onkeydown: (e) => {
+        if (e.key === "Escape" && findBtn.getAttribute("aria-expanded") === "true") { finding(false); findBtn.focus(); }
         if (e.key !== "Enter") return;
         const n = Number(S.q.replace(/^#/, ""));
         if (Number.isInteger(n) && n > 0) location.hash = `#/plan/${n}`;
         else if (!["jobs", "history", "rules"].includes(page())) location.hash = "#/jobs";
       },
     });
+    // On a phone, the search opens over the top bar. Closing it clears it, so
+    // no list stays narrowed by words you can't see.
+    const findBtn = h("button.icon-btn.find-btn", {
+      type: "button", "aria-label": "Search", "aria-expanded": "false",
+      onclick: () => finding(findBtn.getAttribute("aria-expanded") !== "true"),
+    }, icon("search"));
+    const finding = (on) => {
+      document.querySelector(".top").classList.toggle("finding", on);
+      findBtn.setAttribute("aria-expanded", String(on));
+      findBtn.setAttribute("aria-label", on ? "Close search" : "Search");
+      findBtn.replaceChildren(icon(on ? "x" : "search"));
+      if (on) { search.focus(); return; }
+      if (S.q) { search.value = S.q = ""; render(false); }
+    };
     instEl = h("div.inst", { id: "inst" });
     sideEl = h("nav.side", { "aria-label": "Sections", "aria-live": "off" });
     for (const item of NAV) {
@@ -922,7 +945,8 @@
     }
     safeEl = h("div.safe", { "aria-label": "Safety" });
     add(sideEl, [safeEl]);
-    sideEl.addEventListener("click", (e) => { if (e.target.closest("a")) sideEl.classList.remove("open"); });
+    sideEl.addEventListener("click", (e) => { if (e.target.closest("a")) drawer(false); });
+    shadeEl = h("div.shade", { onclick: () => drawer(false) });
     stripEl = h("div.strip", { hidden: true, role: "status" });
     // Not a live region: it repaints every few seconds. Errors are alerts.
     mainEl = h("main", { id: "main", tabindex: "-1", "aria-live": "off" });
@@ -930,11 +954,12 @@
       h("header.top",
         h("button.icon-btn.menu-btn", {
           type: "button", "aria-label": "Menu",
-          onclick: () => sideEl.classList.toggle("open"),
+          "aria-expanded": "false", onclick: () => drawer(!sideEl.classList.contains("open")),
         }, icon("menu")),
         h("a.logo", { href: "#/overview", "aria-label": "Siftar" }, icon("sieve"), h("span", "Siftar")),
         h("label.search", icon("search"), search),
         h("div.end",
+          findBtn,
           instEl,
           h("button.icon-btn", { id: "theme-btn", type: "button", onclick: () => {
             const dark = document.documentElement.classList.contains("dark");
@@ -946,7 +971,7 @@
           h("button.icon-btn", { type: "button", "aria-label": "Sign out", title: "Sign out", onclick: signOut },
             icon("logout")))),
       stripEl,
-      h("div.body", sideEl, mainEl),
+      h("div.body", sideEl, shadeEl, mainEl),
       toastEl = h("div.toasts", { role: "status" }));
     applyTheme();
   }
@@ -961,6 +986,11 @@
     ib.hidden = !(inst && inst.url);
     if (inst && inst.url) ib.href = inst.url;
 
+    // How many jobs run or wait, beside Jobs in the menu.
+    const n = (st.jobs?.running || 0) + (st.jobs?.pending || 0) + (st.jobs?.paused || 0);
+    const jobsLink = sideEl.querySelector('a[data-p="jobs"]');
+    jobsLink.querySelector(".cnt")?.remove();
+    if (n) add(jobsLink, [h("span.cnt.n", { title: `${num(n)} running or waiting` }, num(n))]);
     // The sieve sifts while a job runs, and stops when Siftar is paused.
     document.documentElement.classList.toggle("sifting", Boolean(st.worker?.job) && !st.paused);
     document.documentElement.classList.toggle("halted", Boolean(st.paused));
@@ -1746,6 +1776,14 @@
   function steadyHead(title, ...actions) {
     const el = head(title, ...actions);
     el.dataset.k = "head";
+    el.dataset.v = "";
+    return el;
+  }
+
+  // A head whose buttons stay under the thumb on a phone, once one is ready.
+  function headBar(title, ...actions) {
+    const el = head(title, ...actions);
+    el.classList.add("plan-head");
     return el;
   }
 
@@ -1903,31 +1941,98 @@
   // stay as they are until it moves on, and then updated_at is new.
   const jobNow = (j) => [j.state, j.reason || "", j.state === "running" ? "" : j.updated_at].join(" ");
 
-  // What a real run did, in a few words, from its counts. The first three
-  // that fit are enough for a short message; the job's page has them all.
-  const DID = [
-    ["tags_added", "tag added", "tags added"],
-    ["tags_removed", "tag removed", "tags removed"],
-    ["trashed", "item moved to the trash", "items moved to the trash"],
-    ["moved", "item moved", "items moved"],
-    ["copied", "item copied", "items copied"],
-    ["album_adds", "added to albums", "added to albums"],
-    ["album_removes", "taken out of albums", "taken out of albums"],
-    ["items_merged", "moved in merged albums", "moved in merged albums"],
-    ["albums_renamed", "album renamed", "albums renamed"],
-    ["albums_adopted", "album handed to Siftar", "albums handed to Siftar"],
-    ["stacks_made", "stack made", "stacks made"],
-    ["dup_stacks_made", "duplicate stack made", "duplicate stacks made"],
-    ["fields_set", "detail set", "details set"],
-    ["fields_restored", "detail put back", "details put back"],
-    ["blocks_added", "text added", "texts added"],
-    ["blocks_replaced", "text updated", "texts updated"],
-    ["blocks_removed", "text taken out", "texts taken out"],
+  const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
+
+  // What a job changes in Immich, from its counts: how each count is called
+  // after a real run and in a dry run, and what it did or would do.
+  const CHANGES = [
+    ["tags_added", "tags_added", "tag", "added", "to add"],
+    ["tags_removed", "tags_removed", "tag", "removed", "to remove"],
+    ["trashed", "to_trash", "item", "moved to the trash", "to move to the trash"],
+    ["moved", "to_move", "item", "moved", "to move"],
+    ["copied", "to_copy", "item", "copied", "to copy"],
+    ["album_adds", "album_adds", "", "added to albums", "to add to albums"],
+    ["album_removes", "album_removes", "", "taken out of albums", "to take out of albums"],
+    ["items_merged", "items_to_merge", "", "moved in merged albums", "to move in merged albums"],
+    ["albums_renamed", "albums_to_rename", "album", "renamed", "to rename"],
+    ["albums_adopted", "albums_to_adopt", "album", "handed to Siftar", "to hand to Siftar"],
+    ["stacks_made", "stacks_to_make", "stack", "made", "to make"],
+    ["dup_stacks_made", "dup_stacks_to_make", "duplicate stack", "made", "to make"],
+    ["fields_set", "fields_set", "detail", "set", "to set"],
+    ["fields_restored", "fields_restored", "detail", "put back", "to put back"],
+    ["blocks_added", "blocks_added", "text", "added", "to add"],
+    ["blocks_replaced", "blocks_replaced", "text", "updated", "to update"],
+    ["blocks_removed", "blocks_removed", "text", "taken out", "to take out"],
   ];
+
+  // Counts of things taken away, not added.
+  const LEAVES = new Set(["tags_removed", "trashed", "album_removes", "blocks_removed"]);
+
+  // The first three that aren't zero are enough here; the job's page has all.
+  function changesOf(j) {
+    const c = j.counts || {};
+    const did = j.mode === "live";
+    const at = did ? 0 : 1;
+    return CHANGES.filter((x) => c[x[at]] && !(x[0] === "copied" && (c.moved || c.to_move))).slice(0, 3)
+      .map((x) => `${x[2] ? one(c[x[at]], x[2]) : num(c[x[at]])} ${did ? x[3] : x[4]}`).join(", ");
+  }
+
+  // What any finished job came to, in a few words.
   function outcome(j) {
     const c = j.counts || {};
-    return DID.filter(([k]) => c[k] && !(k === "copied" && c.moved)).slice(0, 3)
-      .map(([k, one, more]) => `${num(c[k])} ${c[k] === 1 ? one : more}`).join(", ");
+    switch (j.kind) {
+      case "inventory": return `${items(c.assets_ok || 0)} found`;
+      case "score": return `${items(c.assets_scored || 0)} looked at`;
+      case "route": return `${items(c.assets_sorted || 0)} sorted by style`;
+      case "judge": return `${one(c.pictures_judged || 0, "picture")} looked at`;
+      case "check": return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
+      case "learn": return `learned from ${one(c.examples_used || 0, "example")}`;
+      case "tag_map": return `${items(c.assets_ok || 0)} counted`;
+      case "undo": return undoParts(c);
+      default: return changesOf(j) || "nothing to change";
+    }
+  }
+
+  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", tag_map: "map", model_switch: "chip" };
+  const cap = (s) => s.replace(/^./, (x) => x.toUpperCase());
+
+  // An earlier job as one line. A real run stands for its dry run too.
+  function jobRow(j) {
+    const from = j.mode === "live" && j.from_job;
+    const state = j.state === "failed" ? (j.reason === "operator" ? pill("Stopped") : pill("Failed", "err"))
+      : j.state === "paused" ? pill("Stopped")
+        : j.mode === "live" ? pill("Written", "p")
+          : looksOnly(j) || j.kind === "undo" ? null
+            : j.written_as ? pill(`Real run is #${j.written_as.id}`)
+              : j.replaced ? pill("Replaced") : pill("Dry run only");
+    const at = new Date(j.updated_at);
+    return h("a.jr", { href: `#/plan/${j.id}`, "data-k": `row-${j.id}` },
+      h("span.ic", icon(KIND_ICON[j.kind] || "list")),
+      h("span.t", h("b", j.auto ? "Tag new uploads" : jobTitle(j).replace(/ #\d+$/, "")),
+        h("span", j.state === "done" ? `${cap(outcome(j))}.` : j.reason ? `${reasonName(j.reason)}.` : "Ended early.")),
+      h("span.meta", state, h("span.n", from ? `#${from}, #${j.id}` : `#${j.id}`)),
+      h("time.n", { datetime: j.updated_at }, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })),
+      icon("next"));
+  }
+
+  function dayWord(d) {
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const gone = Math.round((day(new Date()) - day(d)) / 86400000);
+    if (gone === 0) return "Today";
+    if (gone === 1) return "Yesterday";
+    return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  }
+
+  function jobRows(list) {
+    const written = new Set(list.filter((j) => j.mode === "live" && j.from_job).map((j) => j.from_job));
+    const days = new Map();
+    for (const j of list) {
+      if (written.has(j.id)) continue; // shown with its real run
+      const k = dayWord(new Date(j.updated_at));
+      if (!days.has(k)) days.set(k, []);
+      days.get(k).push(jobRow(j));
+    }
+    return [...days].map(([k, rows]) => h("section.day", { "data-k": `day-${k}` }, h("h3", k), h("div.jrs", ...rows)));
   }
 
   function jobCard(j, onChange) {
@@ -2036,14 +2141,13 @@
 
   const LOOKED = (m) => m.seen + m.failed >= m.total;
 
-  // "run" is the job, while this model is the one looking.
-  function lookLine(m, run) {
+  function lookLine(m) {
     const things = m.videos_only ? " videos" : "";
+    const all = m.total && LOOKED(m);
     const line = h("div.look",
-      h("b", m.name), h("span.n", `${num(m.seen)} of ${num(m.total)}${things}`),
-      run ? progressBlock(run) : m.total ? bar(m.seen, m.total, `${m.name} has looked at`) : null);
-    if (run) add(line, [h("span.note", "Looking now.")]);
-    else if (m.total && !m.seen && !m.failed) add(line, [h("span.note.warn", "Hasn't looked at anything yet.")]);
+      h("b", m.name), h("span.n", all ? `All ${num(m.total)}${things}` : `${num(m.seen)} of ${num(m.total)}${things}`),
+      m.total && !all ? bar(m.seen, m.total, `${m.name} has looked at`) : null);
+    if (m.total && !m.seen && !m.failed) add(line, [h("span.note.warn", "Hasn't looked at anything yet.")]);
     if (m.safety_only) add(line, [h("span.note", "Not in your tag mapping, so it adds no tags, but it checks for child safety.")]);
     if (m.failed) add(line, [h("span.note", `${items(m.failed)} couldn't be read, so ${m.failed === 1 ? "it is" : "they are"} left out for now.`)]);
     return line;
@@ -2069,14 +2173,19 @@
       return b;
     };
     const acts = [];
+    const unseen = v.models.reduce((n, m) => Math.max(n, m.total - m.seen - m.failed), 0);
+    const total = v.found.items;
+    let title;
     let say;
     switch (v.next) {
       case "blocked":
+        title = "Tag your library";
         say = ERRORS[v.blocked];
         if (v.blocked === "no_models") acts.push(linkBtn("Open Models", "#/models"));
         break;
       case "running":
-        say = "Siftar is working through the steps. It stops at the preview, so you can check the tags before anything is written.";
+        title = at === 0 ? "Finding your photos" : at === 1 ? `${v.run.model || "A model"} is looking at your photos` : "Working out the tags";
+        say = "It stops at the preview, so you can check the tags before anything is written.";
         if (run) {
           acts.push(stopButton(run, (label, opts, fn) => {
             const b = btn(label, opts);
@@ -2086,54 +2195,56 @@
         }
         break;
       case "paused":
-        say = `Paused: ${reasonName(run ? run.reason : "siftar_fault")}. The steps after it wait.`;
+        title = "Tagging is paused";
+        say = `${reasonName(run ? run.reason : "siftar_fault")}. The steps after it wait.`;
         acts.push(go("Start again", "g"), linkBtn("Open", `#/plan/${v.run.job}`));
         break;
       case "review":
-        say = "Your turn: check the preview, then write the tags to Immich.";
-        acts.push(linkBtn("Review the preview", `#/plan/${p.job}`));
+        title = p.tags_added ? `${one(p.tags_added, "tag")} ready for you to check` : `${one(p.tags_removed, "tag")} to remove, for you to check`;
+        say = `Worked out ${when(p.at)}, from ${items(p.checked)}. Nothing goes to Immich until you press Write for real.`;
+        acts.push(linkBtn("Review", `#/plan/${p.job}`));
         break;
       case "writing":
-        say = w.state === "paused" ? "Writing the tags is paused. Open it to see why and continue." : "The tags are being written to Immich.";
+        title = w.state === "paused" ? "Writing the tags is paused" : "Writing the tags to Immich";
+        say = w.state === "paused" ? "Open it to see why and continue." : "You can leave this page. Undo it any time from History.";
         acts.push(linkBtn("Open", `#/plan/${w.job}`, w.state === "paused" ? undefined : "o"));
         break;
       case "done":
-        say = nothing && !wrote ? "Every step is done, and there is nothing to change in Immich." : "Every step is done. Your library has its tags.";
+        title = nothing && !wrote ? "Everything is up to date" : "Your library has its tags";
+        say = nothing && !wrote ? "Every step is done, and there is nothing to change in Immich." : "Every step is done. You can undo the last run from History.";
         acts.push(go("Check for new photos", "o"));
         break;
       default:
-        say = "Press Look and preview. Siftar does what is missing, in this order, and stops at the preview. Nothing is written to Immich until you say so.";
+        title = !found ? "Tag your library" : unseen ? `${items(unseen)} to look at` : "Time for a new preview";
+        say = "One button does what is missing, and stops at a preview for you to check. Nothing is written to Immich until you say so.";
         acts.push(go("Look and preview"));
     }
 
     const halted = v.next === "paused" || (v.next === "writing" && w.state === "paused");
-    const step = (i, title, text, ...more) => {
-      const mark = ok[i] && at !== i ? h("span.nr.ok", icon("check")) : h(at === i ? "span.nr.cur" : "span.nr", String(i + 1));
-      const state = at === i ? pill(halted ? "Paused" : v.run || v.next === "writing" ? "Working" : "You are here", halted ? "warn" : "p")
-        : ok[i] ? pill("Done", "ok") : pill("Later");
-      return h("li", at === i ? { "aria-current": "step" } : {}, mark,
-        h("div.t", h("div.st", h("b", title), state), h("p.note", text), ...more.filter(Boolean)));
-    };
-    const moving = (i) => (run && at === i ? progressBlock(run) || (run.state === "pending" ? queueLine(run) : null) : null);
-    const pv = !p ? "A dry run counts the tags it would add. It starts by itself after step 2."
-      : at === 2 && busy("tag") ? "Working out the tags. Nothing is written."
-        : !previewed ? "The last preview is out of date. A new one starts by itself after step 2."
-          : `${num(p.tags_added)} tags to add and ${num(p.tags_removed)} to remove, from ${items(p.checked)}.`;
-    const wv = wrote ? "Written. You can undo it from History."
-      : nothing ? "Nothing to write."
-        : w && w.undone && previewed ? "You undid the last real run."
-          : "Check the preview and press Write for real. You can undo it.";
-    return h("section.card", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${run ? `${run.id} ${jobNow(run)}` : ""}` },
-      h("div.head", h("h2", "Tag your library"), h("div.end", ...acts)),
-      h("p.say", say), slot,
-      h("ol.flow",
-        step(0, "Find your photos", found ? `${items(v.found.items)} on ${v.instance}. Last checked ${when(v.found.at)}.` : "Siftar lists what is in Immich.", moving(0)),
-        step(1, "Models look at them", v.models.length ? "Each model looks at every item once. After that, only at new ones." : "No model is switched on yet.",
-          ...v.models.map((m) => lookLine(m, busy("score") && v.run.state === "running" && v.run.model === m.name ? run : null)),
-          v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null,
-          run && run.state === "running" ? null : moving(1)),
-        step(2, "Preview the tags", pv, moving(2)),
-        step(3, "Write the tags to Immich", wv)));
+    const seen = v.models.filter(LOOKED).length;
+    const under = [
+      found ? items(total) : "Not yet",
+      at === 1 && run && run.progress && run.progress.total ? `${Math.floor((run.progress.done / run.progress.total) * 100)}%` : v.models.length ? `${num(seen)} of ${one(v.models.length, "model")} done` : "No model yet",
+      at === 2 && busy("tag") ? "Working" : previewed ? `${num((p.tags_added || 0) + (p.tags_removed || 0))} changes` : p ? "Out of date" : "Not yet",
+      wrote ? "Written" : nothing ? "Nothing to write" : v.next === "writing" ? "Writing" : previewed && w && w.undone ? "Undone" : "After your OK",
+    ];
+    const names = ["Find photos", "Models look", "Preview", "Write to Immich"];
+    const track = h("ol.way", { "aria-label": "The steps to tags" }, ...names.map((t, i) => {
+      const past = ok[i] && at !== i;
+      const cls = past ? "li.leg.past" : at === i ? (halted ? "li.leg.here.halt" : v.run || v.next === "writing" ? "li.leg.here.work" : "li.leg.here") : "li.leg";
+      return h(cls, at === i ? { "aria-current": "step" } : {},
+        h("span.nr", past ? icon("check") : String(i + 1)),
+        h("b", t), h("span.note.n", under[i]));
+    }));
+    const job = run || (v.next === "writing" && list.find((j) => j.id === w.job));
+    const moving = job ? (["running", "paused"].includes(job.state) ? progressBlock(job) : queueLine(job)) : null;
+    const looks = v.models.length ? h("details.fold", { "data-fold": "looks" },
+      h("summary", `What each model has looked at (${num(seen)} of ${num(v.models.length)} done)`),
+      h("div.looks", ...v.models.map((m) => lookLine(m)),
+        v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null)) : null;
+    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${run ? `${run.id} ${jobNow(run)}` : ""}` },
+      h("div.head", h("div.lead", h("h2", title), h("p", say)), h("div.end", ...acts)),
+      slot, track, moving, looks);
   }
 
   // Why a finished preview of the tags found nothing.
@@ -2151,17 +2262,37 @@
 
   // ------------------------------------------------------------- overview
 
+  // The latest changes. While a job runs the page asks every two seconds,
+  // which is too often to add up the whole history.
+  const HISTORY_MS = 20000;
+  let recentHist = { at: 0, for: "", value: null };
+  async function latest() {
+    const t = S.status?.totals || {};
+    const now = [S.status?.jobs?.running, S.status?.jobs?.pending, t.undoable_jobs, t.tags_owned, t.items_with_siftar_tags].join(" ");
+    if (!recentHist.value || recentHist.for !== now || Date.now() - recentHist.at > HISTORY_MS) {
+      const value = await api("history").catch(() => null);
+      // One that failed isn't kept, so the next refresh asks again.
+      if (!value) return recentHist.value || { batches: [] };
+      recentHist = { at: Date.now(), for: now, value };
+    }
+    return recentHist.value;
+  }
+
   SCREENS.overview = async () => {
     const st = S.status;
     const inst = instanceId();
-    const [list, models, flow] = await Promise.all([
+    const [list, hist, models, flow] = await Promise.all([
       jobs(),
+      latest(),
       api("models").catch(() => ({ models: [] })),
       inst ? api(`steps?instance=${encodeURIComponent(inst)}`) : null,
     ]);
     const running = list.filter((j) => j.state === "running");
     const queued = list.filter((j) => j.state === "pending").sort((a, b) => a.id - b.id);
-    const ready = list.filter(readyToWrite);
+    // The steps card has its own Review button, so its preview isn't listed twice.
+    // Neither is one that is out of date: the steps make a new one.
+    const shown = flow && flow.preview && (flow.next === "review" || !flow.preview.current) ? flow.preview.job : null;
+    const ready = list.filter((j) => readyToWrite(j) && j.id !== shown);
     const waits = (st.waiting || []).filter((w) => !w.items);
     const parked = (st.waiting || []).find((w) => w.items);
     const waitN = ready.length + waits.reduce((n, w) => n + (w.jobs || 0) + (w.requests || 0) + (w.servers ? 1 : 0), 0);
@@ -2174,20 +2305,6 @@
       return out;
     }
 
-    let say;
-    if (st.worker?.state === "stopped" && (running.length || queued.length)) {
-      say = "Siftar's worker isn't running, so jobs aren't moving.";
-    } else if (running.length) {
-      const r = running[0];
-      say = `${jobTitle(r)} is running on ${r.instance}${looksOnly(r) ? "" : ` as a ${r.mode === "live" ? "real run" : "dry run"}`}.`;
-    } else if (queued.length) {
-      say = `${num(queued.length)} ${queued.length === 1 ? "job is" : "jobs are"} in the queue.`;
-    } else {
-      say = "Nothing is running right now.";
-    }
-    say += waitN ? ` ${num(waitN)} ${waitN === 1 ? "thing waits" : "things wait"} for you.` : " Nothing waits for you.";
-    out.push(h("p.say", say));
-
     const W = st.worker || {};
     if (W.state === "stopped" || (W.state === "unknown" && queued.length)) {
       const [, label, text] = workerState(W);
@@ -2196,15 +2313,12 @@
     }
     if (flow) out.push(stepsCard(flow, list));
     // The steps card shows its own job.
-    const others = [...running, ...queued.slice(0, 3)].filter((j) => !(flow && flow.run && flow.run.job === j.id));
+    const writing = flow && flow.next === "writing" ? flow.preview.written.job : null;
+    const others = [...running, ...queued.slice(0, 3)].filter((j) => j.id !== writing && !(flow && flow.run && flow.run.job === j.id));
     for (const r of others) out.push(jobCard(r, () => refresh()));
     if (queued.length > 3) out.push(h("p.note", h("a", { href: "#/jobs" }, `${num(queued.length - 3)} more in the queue`)));
 
-    const here = st.instances.find((i) => i.id === inst);
-    if (here && here.autotag) out.push(autotagCard(here));
-
-    const waitCard = card("Waiting for you");
-    if (!waitN) add(waitCard, [h("p.note", "Nothing waits for you.")]);
+    const waitCard = h("section.card", { "data-k": "wait" }, h("h2", "Waiting for you"));
     for (const j of ready.slice(0, 5)) {
       add(waitCard, [h("div.wait", h("span.dot"),
         h("div.t", h("b", "Dry run ready to review"), h("span", `${jobTitle(j)} on ${j.instance}, finished ${when(j.updated_at)}`)),
@@ -2219,22 +2333,51 @@
     // Nothing to press for these, so they don't count as waiting.
     if (parked) add(waitCard, [h("p.note", `${items(parked.items)} set aside: Siftar couldn't read ${parked.items === 1 ? "it" : "them"} after several tries, so jobs leave ${parked.items === 1 ? "it" : "them"} out.`)]);
 
-    const backend = (models.models || []).map((m) => m.backend).find(Boolean);
-    const health = card("Health",
-      ...st.instances.map((i) => h("div.check",
-        healthDot(i),
-        h("div", h("b", i.id), h("div.note", healthOf(i)[1])))),
-      (() => { const [kind, label, text] = workerState(W); return checkLine(kind === "warn" || kind === "muted" ? "warn" : "ok", label, text); })(),
-      checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (siftar bench) on the server."),
-      checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Siftar is paused." : "On"));
-    out.push(h("div.g2", waitCard, health));
+    if (waitN || parked) out.push(waitCard);
+
+    // What Siftar changed lately, with the way back beside it.
+    const recent = h("section.card", h("div.head", h("h2", "Latest changes"), h("div.end", h("a.more-link", { href: "#/history" }, "All changes"))));
+    const lately = (hist.batches || []).filter((b) => b.kind !== "learn").slice(0, 4);
+    if (!lately.length) add(recent, [h("p.note", "Nothing written yet. When Siftar changes something in Immich, it shows here, and you can undo it.")]);
+    for (const b of lately) {
+      const what = Object.entries(b.changes).filter(([a]) => !a.endsWith(".create")).map(([a, n]) => actionWords(a, n)).join(", ");
+      add(recent, [h("div.chg", { "data-k": `chg-${b.auto ? `${b.kind}-${b.instance}-${b.day}` : b.job}` },
+        h("span.ic", icon(KIND_ICON[b.kind] || "list")),
+        h("div.t", h("b", b.auto ? "Tag new uploads" : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
+        h("span.when", when(b.at)),
+        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
+    }
 
     const t = st.totals || {};
-    out.push(h("div.g4",
-      stat("Items with Siftar tags", t.items_with_siftar_tags),
-      stat("Tags Siftar owns", t.tags_owned),
-      stat("Albums Siftar owns", t.albums_owned),
-      stat("Jobs you can undo", t.undoable_jobs)));
+    const total = flow ? flow.found.items : 0;
+    const tagged = Math.min(total, t.items_with_siftar_tags || 0);
+    const lib = h("section.card.lib", h("h2", "In your library"),
+      total ? h("div.cov", h("b.big", { "data-n": tagged }, num(tagged)), h("span", `of ${items(total)} have Siftar's tags`)) : null,
+      total ? bar(tagged, total, "Items with Siftar's tags") : null,
+      h("div.trio",
+        h("span", nb(t.tags_owned), t.tags_owned === 1 ? "tag" : "tags"),
+        h("span", nb(t.albums_owned), t.albums_owned === 1 ? "album" : "albums"),
+        h("span", nb(t.undoable_jobs), t.undoable_jobs === 1 ? "run you can undo" : "runs you can undo")));
+
+    const here = st.instances.find((i) => i.id === inst);
+    out.push(h("div.g-main", recent, h("div.rows", lib, here && here.autotag ? autotagCard(here) : null)));
+
+    // One line while all is well; it opens by itself when something isn't.
+    const backend = (models.models || []).map((m) => m.backend).find(Boolean);
+    const [wKind, wLabel, wText] = workerState(W);
+    const down = st.instances.filter((i) => i.health === "failing");
+    const up = st.instances.filter((i) => i.health === "ok").length;
+    const all = up === st.instances.length;
+    const servers = all ? `${one(up, "server")} reachable` : up ? `${num(up)} of ${num(st.instances.length)} servers reachable, the rest not checked lately` : "servers not checked lately";
+    const trouble = down.length || wKind === "warn" || st.paused;
+    out.push(h("details.card.line.health", { "data-fold": trouble ? "health-bad" : "health", open: Boolean(trouble) },
+      h("summary", icon(trouble ? "alert" : "shield"),
+        h("b", trouble ? (down.length ? `Can't reach ${down.map((i) => i.id).join(" and ")}` : st.paused ? "Siftar is paused" : wLabel) : all ? "Everything is running fine" : "Nothing needs your attention"),
+        h("span", trouble ? "" : `Safety checks on, ${servers}`)),
+      ...st.instances.map((i) => h("div.check", healthDot(i), h("div", h("b", i.id), h("div.note", healthOf(i)[1])))),
+      checkLine(wKind === "warn" || wKind === "muted" ? "warn" : "ok", wLabel, wText),
+      checkLine("ok", "Runs on", backend ? backendName(backend) : "Not measured yet. Run the speed test (siftar bench) on the server."),
+      checkLine(st.paused ? "warn" : "ok", "Safety checks", st.paused ? "On. Siftar is paused." : "On")));
     return out;
   };
 
@@ -2295,7 +2438,7 @@
     const at = i.autotag;
     const slot = h("div.slot");
     const [label, kind] = AT_STATE[at.state] || [words(at.state), null];
-    const toggle = switchBox(`at-${i.id}`, at.on, compact ? "Tag new uploads" : "Tag new uploads on this server", (want) => act(toggle.querySelector("input"), slot, async () => {
+    const toggle = switchBox(`at-${i.id}`, at.on, compact ? "Tag new uploads" : h("b", "Tag new uploads"), (want) => act(toggle.querySelector("input"), slot, async () => {
       try {
         if (want) {
           if (!(await autotagOn(i.id, at, false))) { render(false); return; }
@@ -2310,14 +2453,13 @@
     if (compact) return h("div", ...parts, slot);
 
     parts.push(h("p.say", at.on
-      ? `Siftar checks for new photos and videos every ${num(at.poll_minutes)} minutes and tags them, ${num(at.batch_size)} at a time. ${autotagLines(at)}`
+      ? `Checks every ${num(at.poll_minutes)} minutes. ${autotagLines(at)}`
       : "Off. When it's on, Siftar checks for new photos and videos every few minutes and tags them for real, with every safety check on."));
     if (at.on || at.found_total) {
       parts.push(h("div.counts.n",
-        h("span", "New last check", nb(at.found_last)),
-        h("span", "Found so far", nb(at.found_total)),
+        h("span", "Tagged today", nb(at.items_today)),
         h("span", "Waiting", nb(at.waiting + at.in_batch)),
-        h("span", `Tagged today (of ${num(at.daily_cap)})`, nb(at.items_today))));
+        h("span", "Found so far", nb(at.found_total))));
     }
     if (at.waiting_over_limit) {
       const t = at.limit_frees_at ? new Date(at.limit_frees_at) : null;
@@ -2360,7 +2502,7 @@
     }
     // What the switch and the buttons act on, and what their questions quote.
     const now = [at.on, at.state, at.waiting_reason, at.can_switch_on, at.dry_run, at.poll_minutes, at.batch_size, at.daily_cap];
-    return h("section.card", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, h("h2", "Tag new uploads"), ...parts, slot);
+    return h("section.card.at", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, ...parts, slot);
   }
 
   function backendName(b) {
@@ -2429,12 +2571,14 @@
   }
 
   // How a change is made, in three steps, at the top of Jobs.
-  function stepsStrip() {
+  function stepsStrip(known) {
     const step = (n, title, text) => h("li", h("b", h("span.nr", String(n)), title), h("span", text));
-    return h("ol.steps", { "aria-label": "How jobs work" },
+    const strip = h("ol.steps", { "aria-label": "How jobs work" },
       step(1, "Dry run", "Siftar works out what it would change. Nothing is written."),
       step(2, "Review", "Open it to see the counts and safety checks."),
       step(3, "Write for real", "A real run makes the changes, in steps. Undo it any time from History."));
+    // Once you have written something for real, it folds away.
+    return known ? h("details.fold", { "data-fold": "how-jobs" }, h("summary", "How jobs work"), strip) : strip;
   }
 
   // One Jobs page: what runs now, what waits for you, then everything else.
@@ -2448,7 +2592,7 @@
     const rest = list.filter((j) => !ids.has(j.id));
     const out = [
       steadyHead("Jobs", btn("New dry run", { icon: "plus", onclick: openNewJob, disabled: !S.status.instances.length })),
-      stepsStrip(),
+      stepsStrip(list.some((j) => j.mode === "live" && j.state === "done")),
     ];
     if (!list.length) {
       out.push(card(null, h("p.say", "No jobs yet. Start one with New dry run.")));
@@ -2462,7 +2606,8 @@
     };
     section(now.some((j) => j.state === "running") ? "Running now" : "In the queue", now);
     section("Waiting for you", yours);
-    section("Earlier", rest);
+    const past = rest.filter((j) => matches(jobTitle(j), j.instance, j.state, j.kind));
+    if (past.length) out.push(h("h2.sub", "Earlier"), ...jobRows(past));
     if (S.q && out.length === 2) out.push(card(null, h("p.say", "Nothing matches your search.")));
     if (S.moreJobs) {
       const slot = h("div.slot");
@@ -2507,10 +2652,11 @@
           : isUndo ? `It puts back what job #${j.target} changed.` : "It's a real run: it writes the changes in steps, and you can undo it from History.";
       return [h("div.part", { "data-k": `job-${j.id}`, "data-v": jobNow(j) },
         head(title, j.stopping ? pill("Stopping", "warn") : statePill(j.state, j.reason), s),
+        h("section.card.live",
+          j.state === "pending" ? queueLine(j) : progressBlock(j),
+          countRow(c, keysFor(j), modeOf(j))),
         h("p.say", what),
-        j.state === "pending" ? queueLine(j) : progressBlock(j),
         pairLine(j),
-        countRow(c, keysFor(j), modeOf(j)),
         slot)];
     }
 
@@ -2585,8 +2731,10 @@
 
     if (j.mode === "live" && ["done", "failed"].includes(j.state) && WRITABLE.has(j.kind) && j.kind !== "judge" && Object.keys(c).length) actions.push(linkBtn("Undo…", "#/history", "g"));
 
-    const out = [head(title, ...actions)];
-    if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
+    const out = [headBar(title, ...actions)];
+    const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
+    if (changes) { /* the result card below says it */ }
+    else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", LOOK_ONLY[j.kind] || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
       out.push(h("p.say", c.originals_restored && !c.copies_trashed
@@ -2608,7 +2756,10 @@
     out.push(slot);
 
     const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
-    if (j.kind === "tag") {
+    if (changes) {
+      const flow = j.kind === "tag" && !checked && j.mode === "dry_run" ? await api(`steps?instance=${encodeURIComponent(j.instance)}`).catch(() => null) : null;
+      out.push(resultCard(j, checked, p.groups), j.kind === "tag" ? zeroLine(j, flow, checked) : null);
+    } else if (j.kind === "tag") {
       const flow = !checked && j.mode === "dry_run" && j.state === "done" ? await api(`steps?instance=${encodeURIComponent(j.instance)}`).catch(() => null) : null;
       out.push(zeroLine(j, flow, checked));
       out.push(h("div.g4", stat("Items checked", checked), stat(j.mode === "live" ? "Tags added" : "Tags to add", c.tags_added), stat(j.mode === "live" ? "Tags removed" : "Tags to remove", c.tags_removed), stat("Items unchanged", c.assets_unchanged)));
@@ -2643,20 +2794,68 @@
             : stat(j.mode === "live" ? "Details set" : "Details to set", c.fields_set)));
     }
 
-    const checks = card("Safety checks");
-    for (const x of p.checks) if (!isUndo || x.name === "own_tags_only") add(checks, [checkFor(x)]);
-    if (isUndo) add(checks, [checkLine("ok", "Your own changes kept", "If you changed something yourself after Siftar did, the undo leaves it alone.")]);
-    const all = card("All counts");
+    // Checks and counts: one line each while there is nothing to worry about.
+    const lines = p.checks.filter((x) => !isUndo || x.name === "own_tags_only").map(checkFor);
+    if (isUndo) lines.push(checkLine("ok", "Your own changes kept", "If you changed something yourself after Siftar did, the undo leaves it alone."));
+    if (lines.length) {
+      const warned = p.checks.some((x) => x.state === "warn");
+      const look = Boolean(tripped || warned);
+      out.push(h("details.card.checks", { "data-fold": look ? "checks-look" : "checks", open: look },
+        h("summary", icon(look ? "alert" : "shield"),
+          h("b", tripped ? "A safety check stopped this" : warned ? "Nothing stopped this, but some items failed" : lines.length === 1 ? "The safety check passed" : `All ${num(lines.length)} safety checks passed`),
+          h("span", lines.map((x) => x.querySelector("b").textContent).join(", "))),
+        h("div.g2", ...lines)));
+    }
     const known = Object.keys(c).filter((k) => typeof c[k] === "number");
     const keys = known.filter((k) => c[k] > 0).sort();
     const zeros = known.length - keys.length;
-    if (!keys.length) add(all, [h("p.note", known.length ? "Every count is zero." : "No counts yet.")]);
-    else add(all, [h("div.scroll", h("table", h("tbody", ...keys.map((k) => h("tr", h("td", countName(k, modeOf(j))), h("td.r.n", num(c[k]))))))),
-      zeros ? h("p.note", `${num(zeros)} other ${zeros === 1 ? "count is" : "counts are"} zero.`) : null]);
-    out.push(h("div.g2", checks, all));
-    out.push(h("p.note", `${looksOnly(j) ? "Ran" : j.mode === "live" ? "Real run" : "Dry run"} on ${j.instance}, ${when(j.updated_at)}. Counts only: this page never shows your photos, names or tags.`));
+    if (keys.length) {
+      out.push(h("details.card.line", { "data-fold": "counts" },
+        h("summary", icon("list"), h("b", "All counts"), h("span", one(keys.length, "count"))),
+        h("dl.cts", ...keys.map((k) => h("div", h("dt", countName(k, modeOf(j))), h("dd.n", num(c[k]))))),
+        zeros ? h("p.note", `${num(zeros)} other ${zeros === 1 ? "count is" : "counts are"} zero.`) : null));
+    }
+    out.push(h("p.note", `${looksOnly(j) ? "Ran" : j.mode === "live" ? "Real run" : "Dry run"} on ${j.instance}, ${when(j.updated_at)}. Counts only${p.groups.length ? ", with the group names from your tag mapping" : ""}: this page never shows your photos, or what is on them.`));
     return out;
   };
+
+  // The result of a tag or rules run: what changes, how much of the library
+  // that is, and for tags the groups they are in.
+  const TOP_GROUPS = 6;
+  function resultCard(j, checked, groups) {
+    const c = j.counts || {};
+    const did = j.mode === "live";
+    const at = did ? 0 : 1;
+    const own = CHANGES.filter((x) => c[x[at]]);
+    if (!own.length) own.push(CHANGES[j.kind === "tag" ? 0 : 5]);
+    const numbers = own.slice(0, 4).map((x) => {
+      const n = c[x[at]] || 0;
+      return h(LEAVES.has(x[0]) ? "div.num.cut" : "div.num.add", h("b", { "data-n": n }, num(n)),
+        h("span", `${x[2] ? `${x[2]}${n === 1 ? "" : "s"} ` : ""}${did ? x[3] : x[4]}`));
+    });
+    const change = c.assets_changed || 0;
+    const stay = c.assets_unchanged || 0;
+    const part = h("i");
+    part.style.width = `${(checked ? (change / checked) * 100 : 0).toFixed(1)}%`;
+    const say = `${items(change)} ${did ? "changed" : change === 1 ? "changes" : "change"}`;
+    const same = `${num(stay)} ${stay === 1 ? "stays" : "stay"} the same`;
+    const left = !did && j.kind === "reorganize" ? writeSentence(j) : null;
+    const top = (groups || []).slice(0, TOP_GROUPS);
+    const rest = (groups || []).slice(TOP_GROUPS).reduce((n, g) => n + g[1], 0);
+    if (rest) top.push(["Others", rest]);
+    const most = Math.max(0, ...top.map((g) => g[1]));
+    return h("section.card.result", { class: top.length ? "card result two" : "card result" },
+      h("div.rows",
+        h("div.nums", did ? h("span.tick", icon("check")) : null, ...numbers),
+        h("div", h("div.split", { "aria-hidden": "true" }, part), h("div.keys", h("span.k1", say), h("span.k2", same))),
+        h("p.note", did ? "Done. You can undo it any time from History."
+          : `${left ? `${left} ` : ""}Nothing has been written to ${j.instance} yet. Tags and albums you made yourself are never touched, and you can undo it afterwards.`)),
+      top.length ? h("div.groups", h("h2", did ? "Added, by group" : "To add, by group"), ...top.map(([name, n]) => {
+        const fill = h("i");
+        fill.style.width = `${((n / most) * 100).toFixed(1)}%`;
+        return h("div.grp", h("span", name), h("div.gbar", { "aria-hidden": "true" }, fill), h("b.n", num(n)));
+      })) : null);
+  }
 
   // What an undo dry run would do, in words, from its counts.
   function undoParts(c) {
@@ -2828,6 +3027,9 @@
     return true;
   }
 
+  const SINGLE = { tags: "tag", albums: "album", stacks: "stack", copies: "copy", details: "detail" };
+  const actionWords = (a, n) => `${num(n)} ${Number(n) === 1 ? (ACTIONS[a] || words(a)).replace(/^\w+/, (x) => SINGLE[x] || x) : ACTIONS[a] || words(a)}`;
+
   SCREENS.history = async () => {
     const hist = await api("history");
     let more = hist.more;
@@ -2855,7 +3057,7 @@
       const tbody = h("tbody");
       for (const b of rows) {
         const j = { ...b, id: b.job, auto: false };
-        const changes = Object.entries(b.changes).map(([a, n]) => `${num(n)} ${ACTIONS[a] || words(a)}`).join(", ");
+        const changes = Object.entries(b.changes).map(([a, n]) => actionWords(a, n)).join(", ");
         let cell;
         if (b.auto) {
           if (b.kind === "undo") cell = null;
@@ -2904,7 +3106,7 @@
           h("td.n", changes),
           h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
       }
-      out.push(h("section.card", h("div.scroll", h("table",
+      out.push(h("section.card", h("div.scroll", h("table.hist",
         h("thead", h("tr", h("th", "When"), h("th", "What"), h("th", "Change"), h("th.r", h("span", "Undo")))),
         tbody))), slot);
     }
@@ -3013,26 +3215,6 @@
     const opts = [["", "any part of the video"], ...SHARES];
     if (v && !SHARES.some(([k]) => Number(k) === Number(v))) opts.push([String(v), shareWords(v)]);
     return opts;
-  }
-
-  function ruleSummary(r, stackS, allowTrash) {
-    const tags = (list) => (list || []).map((x) => h("span.tag", x));
-    const w = r.when;
-    const t = r.then;
-    const cond = h("div.tags");
-    if (w.any && w.any.length) add(cond, [h("span.muted", "has any of"), tags(w.any)]);
-    if (w.all && w.all.length) add(cond, [h("span.muted", w.any && w.any.length ? "and all of" : "has all of"), tags(w.all)]);
-    if (w.none && w.none.length) add(cond, [h("span.muted", "but none of"), tags(w.none)]);
-    if (w.type) add(cond, [h("span.muted", "and is a"), h("span.pill", w.type === "video" ? "Video" : "Photo")]);
-    if (w.share && w.type !== "image") add(cond, [h("span.muted", "on videos, in"), h("span.pill", shareWords(w.share))]);
-    const then = h("div.tags", h("span.muted", "then"));
-    if (t.album) add(then, [pill(`Add to album: ${t.album}`, "p")]);
-    if (t.archive !== undefined && t.archive !== null) add(then, [pill(t.archive ? "Archive" : "Unarchive", "p")]);
-    if (t.favorite !== undefined && t.favorite !== null) add(then, [pill(t.favorite ? "Favourite" : "Not favourite", "p")]);
-    if (t.rating !== undefined && t.rating !== null) add(then, [pill(`Rating ${t.rating}`, "p")]);
-    if (t.stack) add(then, [pill(`Stack items taken within ${num(stackS)} seconds`, "p")]);
-    if (t.trash) add(then, [pill(allowTrash ? "Move to the trash" : "Move to the trash (turned off)", "err")]);
-    return [cond, then];
   }
 
   function switchBox(id, checked, label, onchange, disabled) {
@@ -3154,16 +3336,28 @@
       if (row) (row.querySelector(`[data-way="${way}"]:not(:disabled)`) || row.querySelector(".pick")).focus();
     }
 
+    // One rule in a few words: "Beach, not Screenshot, videos only".
+    const short = (t) => t.split("/").pop();
+    function gist(x) {
+      const w = x.when;
+      const t = x.then;
+      const iff = [w.all && w.all.length ? w.all.map(short).join(" and ") : "", w.any && w.any.length ? w.any.map(short).join(" or ") : "", w.none && w.none.length ? `not ${w.none.map(short).join(" or ")}` : ""].filter(Boolean).join(", ");
+      const kind = [w.type === "video" ? "videos only" : w.type === "image" ? "photos only" : "",
+        w.share && w.type !== "image" ? `${w.type === "video" ? "" : "on videos "}in ${shareWords(w.share)}` : ""].filter(Boolean).join(", ");
+      const does = [t.album ? `album ${t.album}` : "", t.archive === true ? "archive" : t.archive === false ? "unarchive" : "", t.favorite === true ? "favourite" : t.favorite === false ? "not favourite" : "", t.rating !== undefined && t.rating !== null ? one(t.rating, "star") : "", t.stack ? "stack" : "", t.trash ? (allowTrash ? "to the trash" : "to the trash (turned off)") : ""].filter(Boolean).join(", ");
+      return h("span.gist", iff || "No tags yet", kind ? `, ${kind}` : "", icon("next"), does || "nothing yet");
+    }
+
     function ruleList() {
       const ol = h("ol.rl", { "aria-label": "Your rules, in order" });
       let dragFrom = null;
       RE.rules.forEach((x, i) => {
         if (!matches(x.title, ...x.when.any, ...x.when.all)) return;
         const bad = RE.problems.some((p) => p.rule === i);
-        const li = h(i === RE.sel ? "li.cur" : "li", { draggable: "true", "data-at": i },
+        const li = h(`li${i === RE.sel ? ".cur" : ""}${x.enabled ? "" : ".off"}`, { draggable: "true", "data-at": i },
           h("span.h", { title: "Drag to reorder" }, icon("drag")),
           h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; paint(); body.querySelector(`.rl li[data-at="${i}"] .pick`)?.focus(); } },
-            h("span.nr.n", `${i + 1}`), h("b", x.title || "Untitled"),
+            h("span.nr.n", `${i + 1}`), h("span.two", h("b", x.title || "Untitled"), gist(x)),
             bad ? h("span.pill.err", { title: "Needs fixing" }, icon("alert"), h("span.vh", "Needs fixing")) : null,
             x.enabled ? null : h("span.pill", "Off")),
           h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} up`, "data-way": "up", disabled: i === 0, onclick: () => reorder(i, i - 1, "up") }, icon("up")),
@@ -3438,7 +3632,7 @@
     }
 
     paint();
-    return [head("Rules", RE.dirty ? pill("Not saved", "warn") : null, discard, dry, save), slot, body];
+    return [headBar("Rules", RE.dirty ? pill("Not saved", "warn") : null, discard, dry, save), slot, body];
   };
 
   // ------------------------------------------------------------ transfers
@@ -4048,6 +4242,9 @@
     });
   }
 
+  // Long explanations fold away behind "How it works".
+  const how = (name, ...text) => h("details.fold.how", { "data-fold": `how-${name}` }, h("summary", "How it works"), ...text.filter(Boolean).map((t) => (t instanceof Node ? t : h("p.note", t))));
+
   function catalogueCard(entries, safetyModel) {
     const slot = h("div.slot");
     const rows = entries.map((e) => {
@@ -4095,10 +4292,12 @@
           e.hears ? checkLine("warn", ...SOUND_SAFETY) : null),
         ...right.filter(Boolean));
     });
-    return card("Add from catalogue",
-      h("p.note", "Ready-to-use models. Each is pinned to one exact version, and every file is checked against its fingerprint after download. A new model is tested first; you switch it on yourself."),
-      ...rows, slot,
-      h("p.note", "Which labels become tags is up to your tag mapping. The example mapping has a few safe-for-work rules for each model."));
+    // What you can add comes first; what you already have goes last.
+    const order = entries.map((e, i) => [["active"].includes(e.state) ? 1 : 0, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return card("Ready-to-use models",
+      h("p.note", "A new model is tested first. You switch it on yourself."),
+      h("div.cat", ...order.map(([, i]) => rows[i])), slot,
+      how("catalogue", "Each is pinned to one exact version, and every file is checked against its fingerprint after download.", "Which labels become tags is up to your tag mapping. The example mapping has a few safe-for-work rules for each model."));
   }
 
   function stylesCard(r) {
@@ -4121,7 +4320,7 @@
       }));
       parts.push(h("div.end", b), slot);
     }
-    parts.push(h("p.note", "Immich's own picture model puts each item in a style, so scoring runs only the models made for it. Items whose style isn't clear run every model. Models that know any child-safety label always run on every item, so the child-safety filter always sees them. Counts only."));
+    parts.push(how("styles", "Immich's own picture model puts each item in a style, so scoring runs only the models made for it. Items whose style isn't clear run every model. Models that know any child-safety label always run on every item, so the child-safety filter always sees them. Counts only."));
     return card("Styles", ...parts);
   }
 
@@ -4146,8 +4345,8 @@
     if (!ready) {
       const has = ms.some((m) => m.name === t.model);
       parts.push(h("p.note", has
-        ? `The text reader (${t.model}) isn't switched on yet. Switch it on in the list below once its self-test has passed.`
-        : `Add the "Text reader" from the catalogue above first. It is small (about 10 MB) and runs on the CPU.`));
+        ? `The text reader (${t.model}) isn't switched on yet. Switch it on in Your models once its self-test has passed.`
+        : `Add the "Text reader" from Add models first. It is small (about 10 MB) and runs on the CPU.`));
     } else if (t.on) {
       const b = btn("Dry run", { kind: "o", icon: "flask" });
       b.addEventListener("click", () => act(b, slot, async () => {
@@ -4165,7 +4364,7 @@
     } else {
       parts.push(h("p.note", "Newer Immich versions can search text in pictures themselves. Siftar checks each server the first time it reads, and says so here."));
     }
-    parts.push(h("p.note", "Siftar adds a block marked \"Siftar: text in picture\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. Text that names a child stops the whole picture: it gets no text and no Siftar tags. Siftar never keeps the text, and this page never shows it: counts only."));
+    parts.push(how("ocr", "Siftar adds a block marked \"Siftar: text in picture\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. Text that names a child stops the whole picture: it gets no text and no Siftar tags. Siftar never keeps the text, and this page never shows it: counts only."));
     return card("Text in pictures", ...parts);
   }
 
@@ -4213,8 +4412,8 @@
     if (!ready) {
       const has = ms.some((m) => m.name === t.model);
       parts.push(h("p.note", has
-        ? `The speech listener (${t.model}) isn't switched on yet. Switch it on in the list below.`
-        : `Add the "Speech listener" from the catalogue above first (about 150 MB).`));
+        ? `The speech listener (${t.model}) isn't switched on yet. Switch it on in Your models.`
+        : `Add the "Speech listener" from Add models first (about 150 MB).`));
     } else if (t.on) {
       const b = btn("Dry run", { kind: "o", icon: "flask" });
       b.addEventListener("click", () => act(b, slot, async () => {
@@ -4230,7 +4429,7 @@
       ? `It is night now (${t.window}${zone}): written runs go ahead.`
       : `Written runs wait for the night window, ${t.window}${zone}. Dry runs work any time.`));
     const mins = Math.round((t.max_seconds || 600) / 60);
-    parts.push(h("p.note", `Siftar listens to the first ${mins} minutes of each video${t.language === "auto" ? ", in whatever language is spoken" : ""}. Videos with no sound, or too quiet to hold speech, are left alone. Siftar adds a block marked "Siftar: speech" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that video alone from then on. Undo takes the blocks back out. Speech that mentions a child stops the whole video: it gets no text and no Siftar tags. Pictures are skipped. Siftar never keeps what is said, and this page never shows it: counts only.`));
+    parts.push(how("speech", `Siftar listens to the first ${mins} minutes of each video${t.language === "auto" ? ", in whatever language is spoken" : ""}. Videos with no sound, or too quiet to hold speech, are left alone. Siftar adds a block marked "Siftar: speech" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that video alone from then on. Undo takes the blocks back out. Speech that mentions a child stops the whole video: it gets no text and no Siftar tags. Pictures are skipped. Siftar never keeps what is said, and this page never shows it: counts only.`));
     return card("Speech in videos", ...parts);
   }
 
@@ -4262,8 +4461,8 @@
     if (!ready) {
       const has = ms.some((m) => m.name === t.model);
       parts.push(h("p.note", has
-        ? `The picture describer (${t.model}) isn't switched on yet. Switch it on in the list below.`
-        : `Add the "Picture describer" from the catalogue above first (about 1.7 GB).`));
+        ? `The picture describer (${t.model}) isn't switched on yet. Switch it on in Your models.`
+        : `Add the "Picture describer" from Add models first (about 1.7 GB).`));
     } else if (t.on) {
       const b = btn("Dry run", { kind: "o", icon: "flask" });
       b.addEventListener("click", () => act(b, slot, async () => {
@@ -4285,7 +4484,7 @@
     } else {
       parts.push(h("p.note", "The captioner hasn't been seen yet. Start it with: docker compose --profile captions up -d"));
     }
-    parts.push(h("p.note", "The model runs in its own captioner service with no network at all. Siftar adds a block marked \"Siftar: description\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. A description that mentions a child stops the whole picture: it gets no description and no Siftar tags. Videos are skipped. Siftar never keeps the descriptions, and this page never shows them: counts only."));
+    parts.push(how("caption", "The model runs in its own captioner service with no network at all. Siftar adds a block marked \"Siftar: description\" at the end of each description and never changes what you wrote. If you edit or delete its block, Siftar leaves that picture alone from then on. Undo takes the blocks back out. A description that mentions a child stops the whole picture: it gets no description and no Siftar tags. Videos are skipped. Siftar never keeps the descriptions, and this page never shows them: counts only."));
     return card("Describe pictures", ...parts);
   }
 
@@ -4318,7 +4517,7 @@
         h("div.t", h("b", title),
           h("span.meta", ready
             ? `${m.name} ${m.version}. Pictures it has seen: ${num(m.pictures)} of ${num(t.library_pictures)}.`
-            : `${m.name}. ${m.bytes ? `Add it from the catalogue above first: ${gbytes(m.bytes)} to download, about ${gbytes(m.ram_bytes)} of memory while it runs.` : "Not in the models list yet."}`)),
+            : `${m.name}. ${m.bytes ? `Add it from Add models first: ${gbytes(m.bytes)} to download, about ${gbytes(m.ram_bytes)} of memory while it runs.` : "Not in the models list yet."}`)),
         dry,
         switchBox(`judge-${m.name}`, m.on, "Use it", (on) => send({ model: m.name, on }), !ready && !m.on)));
     }
@@ -4337,8 +4536,8 @@
     const c = t.captioner || {};
     if (anyOn && !c.state) parts.push(h("p.note", "The captioner hasn't been seen yet. Start it with: docker compose --profile captions up -d"));
     else if (anyOn && c.state === "failed" && CAPTIONER_CODES[c.code]) parts.push(h("p.note.warn", `${CAPTIONER[c.state]} ${CAPTIONER_CODES[c.code]}`));
-    parts.push(h("p.note", "One picture can take half a minute or more, so a large library takes weeks. Pictures where its answer can change a tag go first, and you can stop at any time. Switching it on or off changes how tags are worked out: Tag photos needs a new dry run, and Tag new uploads waits for that."));
-    parts.push(h("p.note", "It runs in the captioner service, with no network. It only sees pictures your child-safety models have cleared, and it is asked about minors again: anything but a clear no stops the picture for good. Videos are skipped. Siftar keeps its answers without the tag names, and this page shows counts only."));
+    parts.push(how("judge", "One picture can take half a minute or more, so a large library takes weeks. Pictures where its answer can change a tag go first, and you can stop at any time. Switching it on or off changes how tags are worked out: Tag photos needs a new dry run, and Tag new uploads waits for that.",
+      "It runs in the captioner service, with no network. It only sees pictures your child-safety models have cleared, and it is asked about minors again: anything but a clear no stops the picture for good. Videos are skipped. Siftar keeps its answers without the tag names, and this page shows counts only."));
     return card("Second opinion", ...parts);
   }
 
@@ -4359,14 +4558,28 @@
       await api("models/check", {});
       render(true);
     }));
-    const out = [head("Models", check), slot];
+    const tab = ["add", "extras"].includes(routeArgs()[0]) ? routeArgs()[0] : "yours";
+    const tabs = h("nav.tabs", { "aria-label": "Models" }, ...[["yours", "Your models", "#/models"], ["add", "Add models", "#/models/add"], ["extras", "Text, speech and more", "#/models/extras"]]
+      .map(([k, label, href]) => h(k === tab ? "a.cur" : "a", { href, "aria-current": k === tab ? "page" : null }, label)));
+    const out = [head("Models", tab === "yours" ? check : null), tabs, slot];
+    if (tab === "add") {
+      if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue, res.safety_model));
+      return out;
+    }
+    if (tab === "extras") {
+      if (res.routing) out.push(stylesCard(res.routing));
+      try {
+        const text = await api("text");
+        out.push(textCard(text.ocr, ms));
+        if (text.caption) out.push(captionCard(text.caption, ms));
+        if (text.speech) out.push(speechCard(text.speech, ms));
+        out.push(judgeCard(await api("judge")));
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+      }
+      return [...out.slice(0, 3), h("div.masonry", ...out.slice(3))];
+    }
     const active = ms.find((m) => m.status === "active" && m.backend);
-    out.push(h("div.g4",
-      stat("Models", new Set(ms.map((m) => m.name)).size),
-      stat("Active", ms.filter((m) => m.status === "active").length),
-      stat("Ready to switch", up.ready.length),
-      h("div.card.stat", h("i", "Runs on"), h("b", active ? backendName(active.backend) : "Not measured"))));
-
     const lc = up.last_check;
     let checked;
     if (up.checking) checked = "Checking for new versions now. This page updates when it's done.";
@@ -4395,10 +4608,10 @@
           : `${words(when(ls.at) || "recently")}. Version ${ls.from} is kept, so switching it back on is instant.`),
         bslot));
     }
-    out.push(card("Updates",
+    const updates = card("Updates",
       h("p.say", checked),
       h("p.note", POLICY[up.policy] || POLICY.notify),
-      up.test_pictures_set ? null : h("p.note", "Tip: point test_images in Siftar's settings at a folder of public, safe-for-work pictures to test new versions on real scenes as well as generated ones.")));
+      up.test_pictures_set ? null : how("updates", "Tip: point test_images in Siftar's settings at a folder of public, safe-for-work pictures to test new versions on real scenes as well as generated ones."));
     out.push(...recent);
     for (const u of up.ready) out.push(updateCard(u, h("div")));
     if (up.held.length) {
@@ -4406,32 +4619,25 @@
       out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
     }
 
-    if (res.catalogue && res.catalogue.length) out.push(catalogueCard(res.catalogue, res.safety_model));
-    if (res.routing) out.push(stylesCard(res.routing));
-    try {
-      const text = await api("text");
-      out.push(textCard(text.ocr, ms));
-      if (text.caption) out.push(captionCard(text.caption, ms));
-      if (text.speech) out.push(speechCard(text.speech, ms));
-      out.push(judgeCard(await api("judge")));
-    } catch (e) {
-      if (!(e instanceof ApiError)) throw e;
-    }
     if (!ms.length) {
-      out.push(card(null, h("p.say", "No models yet. Add one from the catalogue above, or add your own manifest and run siftar models fetch on the server.")));
+      out.push(card(null, h("p.say", "No models yet. ", h("a", { href: "#/models/add" }, "Add one"), ", or add your own manifest and run siftar models fetch on the server.")));
     } else {
       const tslot = h("div.slot");
-      out.push(h("section.card", tslot, h("div.scroll", h("table",
-        h("thead", h("tr", h("th", "Model"), h("th", "Version"), h("th", "For"), h("th", "Runs on"), h("th", "Self-test"), h("th", "Status"), h("th", inst ? `Looked at on ${inst}` : "Looked at"), h("th", h("span.vh", "Switch off")))),
-        h("tbody", ...ms.map((m) => {
-          const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
-          const test = m.test ? (m.test.passed ? pill("Passed", "ok") : pill("Failed", "err")) : h("span.muted", "Not run");
-          const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
-          const off = m.status === "active" ? btn("Switch off…", { kind: "g", icon: "pause" }) : null;
-          if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
-          return h("tr", h("td", h("b", m.name)), h("td.n", m.version), h("td", forWhat), h("td", m.backend ? backendName(m.backend) : "–"), h("td", test), h("td", pill(label, kind)), h("td.n", looks(m)), h("td", off));
-        }))))));
+      out.push(h("section.card", tslot, h("div.mods", ...ms.map((m) => {
+        const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
+        const x = flow && m.status === "active" ? flow.models.find((y) => y.name === m.name) : null;
+        const off = m.status === "active" ? btn("Switch off…", { kind: "g" }) : null;
+        if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
+        const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
+        const facts = [`Version ${m.version}`, forWhat, m.backend ? `runs on ${backendName(m.backend)}` : null, m.test ? (m.test.passed ? "self-test passed" : "self-test failed") : null].filter(Boolean).join(", ");
+        return h("div.mod",
+          h("span.ic", icon("chip")),
+          h("div.t", h("b", m.name, " ", pill(m.status === "active" ? "On" : label, kind)), h("span", facts)),
+          h("div.seen", h("span.n", x && x.total && LOOKED(x) ? `Looked at all ${num(x.total)}` : `Looked at ${looks(m)}`), x && x.total && !LOOKED(x) ? bar(x.seen, x.total, `${m.name} has looked at`) : null),
+          off);
+      }))));
     }
+    out.push(updates);
     out.push(h("p.note", "Every model file is checked against its fingerprint before it runs. A new version must agree with the one in use on at least the set share of tags, and keep every safety label, before it can be switched on."));
     return out;
   };
@@ -5341,7 +5547,7 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") sideEl?.classList.remove("open");
+    if (e.key === "Escape" && sideEl) drawer(false);
   });
 
   // Pages in files of their own (loaded before this one) add themselves here.

@@ -133,14 +133,19 @@
   }
 
   function nextCard(list, start, busy) {
-    return card("Check next",
-      ...list.map((p) => {
-        const b = btn("Check", { kind: "o", disabled: busy });
-        b.setAttribute("aria-label", `Check ${p.tag}`);
-        b.addEventListener("click", () => start(b, "tag", p.tag));
-        return h("div.wait", h("div.t", h("b", p.tag),
-          h("span", `On ${pictures(p.pictures)}${p.wrong ? `. You marked it wrong ${p.wrong === 1 ? "once" : `${num(p.wrong)} times`} in the quick check` : ""}.`)), b);
-      }));
+    // One check at a time: while one is open, a list of buttons you can't
+    // press would only be in the way.
+    if (busy) return h("p.note", `${num(list.length)} more tags are worth a check. They show here once the check above is done.`);
+    const row = (p) => {
+      const b = btn("Check", { kind: "o" });
+      b.setAttribute("aria-label", `Check ${p.tag}`);
+      b.addEventListener("click", () => start(b, "tag", p.tag));
+      return h("div.wait", h("div.t", h("b", p.tag),
+        h("span", `On ${pictures(p.pictures)}${p.wrong ? `. You marked it wrong ${p.wrong === 1 ? "once" : `${num(p.wrong)} times`} in the quick check` : ""}.`)), b);
+    };
+    const rest = list.slice(4);
+    return card("Check next", ...list.slice(0, 4).map(row),
+      rest.length ? h("details.fold", { "data-fold": "check-next" }, h("summary", `${num(rest.length)} more`), ...rest.map(row)) : null);
   }
 
   function openCard(o, slot) {

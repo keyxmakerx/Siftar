@@ -9,7 +9,7 @@ pinned fingerprints like any other model.
 Adding an entry copies its manifest into the store's ``manifests/`` folder.
 From the command line that is ``siftar models catalogue add <name>``, then
 ``siftar models fetch``. The web page cannot write the manifests folder, so
-"Add from catalogue" leaves a note in ``requests/`` instead, and the fetcher's
+"Add models" leaves a note in ``requests/`` instead, and the fetcher's
 watch loop adds and downloads it (``take_requests`` and ``fetch_requested``).
 The worker then records and self-tests it, and a first version is switched on
 by hand with the usual dry run (see switch.py). Results are counts and codes.

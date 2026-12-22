@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable
 from collections.abc import Mapping as MappingT
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from ..config import Config
 from ..db import tx
@@ -56,6 +57,9 @@ from .plan import ModelScores, Plan, family_of, plan_tags
 from .safety import held, indicates_minor
 from .vocab import LabelRule, Mapping, load_mapping
 from .writer import TagWriter
+
+# "tags_added.g3": tags added in the third group of the job (see _groups).
+GROUP_KEY = "tags_added.g"
 
 
 class DryRunRequired(SiftarError):
@@ -488,15 +492,24 @@ def run_tag_job(
         ),
         **budget_kwargs,
     )
-    writer = TagWriter(
-        conn, client, instance, job_id=job_id, live=live, budget=budget, report=runner.report
-    )
     versions = model_versions(conn, mapping)
     if not live:
         _note_models(conn, job_id, versions)
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
     planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer)
+    writer = TagWriter(
+        conn,
+        client,
+        instance,
+        job_id=job_id,
+        live=live,
+        budget=budget,
+        report=runner.report,
+        group=_groups(conn, job_id, planner.mapping, cfg.siftar.parent_tag)
+        if scope is None
+        else None,
+    )
     # With learned tags and second opinions counted: they are sources too.
     unreachable = tag_layer.unreachable_agreement(planner.mapping, planner.layer)
     if unreachable:
@@ -607,6 +620,51 @@ def run_tag_job(
     ):
         settle.settle(conn, instance, layer, parent, lambda a: planner.plan(a).tags)
     return job_id, result
+
+
+def _groups(
+    conn: sqlite3.Connection, job_id: int, mapping: Mapping, parent: str
+) -> Callable[[str], str | None] | None:
+    """How a run counts the tags it adds by group (the first part of a tag's
+    path), for the page. A count is called only "group 3": the names are the
+    operator's, so they stay in the job's own settings (see ``group_counts``).
+
+    None for a run that added tags before Siftar counted groups: the rest
+    alone would look like the whole."""
+    from ..learned import LEARNED_FAMILY
+
+    row = conn.execute(
+        "SELECT batch, counters, params FROM jobs WHERE id = ?", (job_id,)
+    ).fetchone()
+    params = json.loads(row["params"] or "{}")
+    names = params.get("groups")
+    if not isinstance(names, list):
+        # In its first batch a run starts its counts again (see JobRunner).
+        if row["batch"] > 0 and json.loads(row["counters"] or "{}").get("tags_added"):
+            return None
+        names = []
+    # The mapping can get a new group while the run is paused. It goes last,
+    # so the numbers in use keep their names.
+    new = sorted({*mapping.families, LEARNED_FAMILY} - set(names))
+    if new:
+        params["groups"] = names = [*names, *new]
+        with tx(conn):
+            conn.execute(
+                "UPDATE jobs SET params = ? WHERE id = ?",
+                (json.dumps(params, sort_keys=True), job_id),
+            )
+    keys = {name: f"{GROUP_KEY}{n}" for n, name in enumerate(names)}
+    return lambda path: keys.get(family_of(path, parent))
+
+
+def group_counts(params: MappingT[str, Any], counts: MappingT[str, int]) -> list[list[Any]]:
+    """Tags added per group, as [name, count], most first. Empty for a run
+    from before these were counted."""
+    names = params.get("groups")
+    if not isinstance(names, list):
+        return []
+    found = [[name, counts.get(f"{GROUP_KEY}{n}", 0)] for n, name in enumerate(names)]
+    return sorted((g for g in found if g[1]), key=lambda g: (-g[1], g[0]))
 
 
 def _note_models(conn: sqlite3.Connection, job_id: int, versions: MappingT[str, str]) -> None:

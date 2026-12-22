@@ -11,10 +11,10 @@ picture when you copy or move it to another server.
 
 ## Switching it on
 
-1. **Models > Add from catalogue > Text reader** (`paddle-ocr-en`, about
+1. **Models > Add models > Text reader** (`paddle-ocr-en`, about
    10 MB, Apache-2.0). The fetcher downloads and checks it, the worker tests
    it on generated pictures, and you switch it on in the models list.
-2. **Models > Text in pictures**: switch on **Read text in pictures**.
+2. **Models > Text, speech and more**: switch on **Read text in pictures**.
 3. **Dry run**. It reads a sample of pictures (300 by default) and counts what
    would change. Then **Write for real** on the dry run's page reads them all.
 
@@ -29,7 +29,7 @@ siftar ocr status
 ```
 
 Only pictures that style routing sorted into **Text** are read, unless routing
-is off or `[ocr] all_images = true`. So sort by style first (Models > Styles).
+is off or `[ocr] all_images = true`. So sort by style first (Models > Text, speech and more).
 Videos are not read.
 
 ## What goes in the description

@@ -19,7 +19,7 @@ In a dry run nothing is sent; the same counts are produced.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from ..ai import marks
 from ..db import tx
@@ -41,7 +41,9 @@ class TagWriter:
         live: bool,
         budget: WriteBudget,
         report: Report,
+        group: Callable[[str], str | None] | None = None,
     ) -> None:
+        """``group`` names the count for a tag's group, by the tag's path."""
         if live and client is None:
             raise ValueError("a live writer needs a client")
         self.conn = conn
@@ -51,6 +53,7 @@ class TagWriter:
         self.live = live
         self.budget = budget
         self.report = report
+        self.group = group
         self._new_paths: set[str] = set()
 
     def written(self, asset_id: str) -> set[str]:
@@ -72,35 +75,44 @@ class TagWriter:
     def _own(self, asset_id: str, kind: str) -> set[str]:
         return marks.own_added(self.conn, self.instance, asset_id, kind)
 
-    def _ids(self, paths: Iterable[str], batch: int) -> set[str]:
+    def _ids(self, paths: Iterable[str], batch: int) -> dict[str, str]:
+        """The tag id for each path. A dry run makes up one for a new tag."""
         paths = set(paths)
         if not paths:
-            return set()
+            return {}
         if self.live:
             assert self.client is not None
             ids, made = registry.ensure(
                 self.conn, self.client, self.instance, paths, job_id=self.job_id, batch=batch
             )
             self.report.add("tags_created", made)
-            return set(ids.values())
+            return {p: ids[p] for p in paths}
         have = registry.cached(self.conn, self.instance)
-        out: set[str] = set()
+        out: dict[str, str] = {}
         for p in paths:
             if p in have:
-                out.add(have[p])
+                out[p] = have[p]
             else:
                 if p not in self._new_paths:
                     self._new_paths.add(p)
                     self.report.add("tags_created")
-                out.add("new:" + p)
+                out[p] = "new:" + p
         return out
+
+    def _count_groups(self, ids: dict[str, str], added: Iterable[str]) -> None:
+        added = set(added)
+        for path, tag in ids.items():
+            key = self.group(path) if self.group and tag in added else None
+            if key:
+                self.report.add(key)
 
     def apply(
         self, asset_id: str, want: Iterable[str], batch: int, *, safety_skip: bool = False
     ) -> None:
         """Bring Siftar's tags on ``asset_id`` to ``want`` (full tag paths).
         ``safety_skip``: the child-safety check stopped this item."""
-        want_ids = self._ids(want, batch)
+        ids = self._ids(want, batch)
+        want_ids = set(ids.values())
         have = self.written(asset_id)
         add = want_ids - have
         remove = have - want_ids
@@ -121,6 +133,7 @@ class TagWriter:
         self.report.add("assets_changed")
         if not self.live:
             self.report.add("tags_added", len(add))
+            self._count_groups(ids, add)
             self.report.add("tags_removed", len(remove | ai_strip | own_tags))
             self.report.add("album_removes", len(ai_albums | own_albums))
             return
@@ -136,6 +149,7 @@ class TagWriter:
                 for t in put:
                     record(self.conn, self.job_id, batch, self._change(asset_id, True, t))
             self.report.add("tags_added", len(put))
+            self._count_groups(ids, put)
         for t in sorted(remove | ai_strip | own_tags):
             on = t in present
             actions = [Action.TAG_REMOVE] if t in remove else []

@@ -118,10 +118,17 @@ window.SiftarTagMap = (() => {
         const spots = honeycomb(c.tags.length);
         return { ...c, spots, r: Math.max(...spots.map(([x, y]) => Math.hypot(Math.abs(x) + CW / 2, Math.abs(y) + CH / 2))) + 14 };
       });
+      // A small group is one patch in the middle, with its name on the rim,
+      // so nothing is drawn that has no tags in it.
+      if (clusters.length === 1) {
+        const c = clusters[0], hub = 58;
+        c.x = 0; c.y = 0;
+        return { name, tags: list, clusters, hub, r: c.r + hub, hx: 0, hy: -c.r };
+      }
       const total = Math.sqrt(clusters.reduce((s, c) => s + c.r * c.r, 0));
       const hub = { r: Math.max(90, total * 0.22), hub: true };
       const r = pack([hub, ...clusters], 26) + 40;
-      return { name, tags: list, clusters, hub: hub.r, r };
+      return { name, tags: list, clusters, hub: hub.r, r, hx: 0, hy: 0 };
     });
     gs.sort((a, b) => b.tags.length - a.tags.length || byName(a.name, b.name));
     const all = Math.sqrt(gs.reduce((s, g) => s + g.r * g.r, 0));
@@ -801,7 +808,7 @@ window.SiftarTagMap = (() => {
         if (r > 50) {
           c.strokeStyle = C.g(g.hue, 0.28); c.lineWidth = clamp(3 * K, 0.6, 3);
           c.beginPath();
-          for (const q of cl) { c.moveTo(x, y); c.lineTo(sx(q.x), sy(q.y)); }
+          if (cl.length > 1) for (const q of cl) { c.moveTo(x, y); c.lineTo(sx(q.x), sy(q.y)); }
           c.stroke();
           c.fillStyle = C.bg;
           c.beginPath();
@@ -810,7 +817,7 @@ window.SiftarTagMap = (() => {
           c.strokeStyle = C.g(g.hue, 0.22); c.lineWidth = 1; c.stroke();
         }
         const hr = g.hub * K;
-        c.beginPath(); c.arc(x, y, hr, 0, 7); c.fillStyle = C.g(g.hue); c.fill();
+        if (!g.hy) { c.beginPath(); c.arc(x, y, hr, 0, 7); c.fillStyle = C.g(g.hue); c.fill(); }
         g.view = cl;
         if (pills) { for (const q of cl) near.push(...q.tags); continue; }
         dots(g, cl);
@@ -818,7 +825,15 @@ window.SiftarTagMap = (() => {
 
       // Group names first, then parts, then tags by size: the big ones win.
       for (const g of groups) {
-        const hr = g.hub * K, x = sx(g.x), y = sy(g.y);
+        const hr = g.hub * K, x = sx(g.x + g.hx), y = sy(g.y + g.hy);
+        if (g.hy) {
+          // The name sits in a small tab on the rim.
+          const px = clamp(hr * 0.5, 13, 34), f = face(px, 700), w = width(g.name, f) + px * 1.4, tall = px * 1.7;
+          if (g.r * K < 16 || !room(x - w / 2, y - tall / 2, w, tall)) continue;
+          c.beginPath(); c.roundRect(x - w / 2, y - tall / 2, w, tall, tall / 2); c.fillStyle = C.g(g.hue); c.fill();
+          c.font = f; c.fillStyle = C.bg; c.fillText(g.name, x, y);
+          continue;
+        }
         const px = clamp(hr * 0.42, 12, 40), f = face(px, 700), w = width(g.name, f);
         if (g.r * K < 16) continue;
         const inside = w < hr * 1.8;

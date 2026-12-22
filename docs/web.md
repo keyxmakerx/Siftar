@@ -14,12 +14,12 @@ shows a picture.
 
 | Screen | What you can do |
 |---|---|
-| Overview | Tag your library step by step; see what is running, what waits for you, health and totals; switch **Tag new uploads** on or off and see its last check and counts |
-| Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier; **Review** a finished dry run and **Write for real**; continue or stop a job |
+| Overview | Tag your library step by step; see what is running, what waits for you, the latest changes (each with **Undo…**) and how much of the library has tags; switch **Tag new uploads** on or off and see its counts; one line says whether all is well |
+| Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Transfers | Copy an album to another Immich server (dry run first) |
-| Models | Models, versions, self-test result and what they run on |
+| Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), server load, AI access, safety limits, theme |
 
@@ -30,6 +30,10 @@ device asks for less motion.
 
 The browser tab shows how far a job is. When a real run ends while you are on
 another page, a short message at the bottom says so, with a link to undo it.
+
+On a phone, the menu slides in from the left, the magnifier opens the search,
+and the button for the next step (like **Write for real**) stays at the bottom
+of the screen.
 
 ## Tag your library
 

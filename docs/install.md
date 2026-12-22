@@ -323,7 +323,7 @@ takes one over: type its key there, then delete the key file and the block.
 
 ## 5. Add a model
 
-The quickest way: on the web page, open **Models > Add from catalogue** and
+The quickest way: on the web page, open **Models > Add models** and
 press **Add** on a starter model. The fetcher downloads and checks it, the
 worker tests it, and then you press **Switch on** (see
 [models.md](models.md#starter-catalogue)). The same from the command line:

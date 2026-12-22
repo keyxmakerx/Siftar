@@ -5,6 +5,8 @@ Every test uses the in-memory Immich and made-up, safe-for-work labels.
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,14 @@ from siftar.ledger import Action, entries
 from siftar.models import store as ms
 from siftar.rails import PauseReason
 from siftar.tagging import safety, scores
-from siftar.tagging.job import DryRunRequired, check_mapping, run_tag_job
+from siftar.tagging.job import (
+    GROUP_KEY,
+    DryRunRequired,
+    _groups,
+    check_mapping,
+    group_counts,
+    run_tag_job,
+)
 from siftar.tagging.plan import ModelScores, plan_tags
 from siftar.tagging.undo import CannotUndo, run_undo
 from siftar.tagging.vocab import Mapping, load_mapping, pretty
@@ -265,6 +274,74 @@ def test_dry_run_writes_nothing(env):
     assert c["tags_created"] == 3
     assert env.immich.writes == 0
     assert env.immich.tag_id("Siftar/Scene/Sky") is None
+
+
+def test_tags_are_counted_by_group_without_names(env):
+    def groups(jid: int) -> list:
+        row = env.conn.execute("SELECT params, counters FROM jobs WHERE id = ?", (jid,)).fetchone()
+        assert "Scene" not in row["counters"] and "Animal" not in row["counters"]
+        return group_counts(json.loads(row["params"]), json.loads(row["counters"]))
+
+    want = [["Scene", 15], ["Animal", 3]]
+    jid, _ = env.run(False)
+    assert groups(jid) == want
+    jid, res = env.run(True)
+    assert groups(jid) == want
+    keyed = {k: n for k, n in res.report.counts().items() if k.startswith(GROUP_KEY)}
+    assert sorted(keyed.values()) == [3, 15] and sum(keyed.values()) == res.report["tags_added"]
+    assert all(re.fullmatch(r"tags_added\.g\d+", k) for k in keyed)
+    # Nothing left to add, so nothing is counted. An older run has no groups.
+    jid, _ = env.run(True)
+    assert groups(jid) == []
+    assert group_counts({}, {"tags_added": 4}) == []
+
+
+@pytest.mark.parametrize("updated", [False, True])
+def test_a_paused_run_counts_all_its_groups_or_none(updated, cfg, conn, breaker, clock, tmp_path):
+    """A run from a version that didn't count groups can go on after an update.
+    Counts for the rest alone would look like the whole, so it gets none."""
+    e = Env(_cfg(cfg, max_writes_per_run=6), conn, breaker, clock, tmp_path, MockImmich())
+    for i in range(10):
+        e.score(i, {"sky": 0.9})
+    e.run(False)
+    jid, res = e.run(True)
+    assert res.state is JobState.PAUSED
+
+    def saved() -> tuple[dict, dict]:
+        row = conn.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone()
+        assert row["batch"] > 0
+        return json.loads(row["params"]), json.loads(row["counters"])
+
+    params, counts = saved()
+    assert group_counts(params, counts) == [["Scene", 4]]
+    if updated:
+        del params["groups"]
+        counts = {k: n for k, n in counts.items() if not k.startswith(GROUP_KEY)}
+        with tx(conn):
+            conn.execute(
+                "UPDATE jobs SET params = ?, counters = ? WHERE id = ?",
+                (json.dumps(params), json.dumps(counts), jid),
+            )
+    _, res = e.run(True, job_id=jid)
+    assert res.state is JobState.DONE and res.report["tags_added"] > 4
+    assert group_counts(*saved()) == ([] if updated else [["Scene", res.report["tags_added"]]])
+
+
+def test_a_group_new_in_the_mapping_goes_last(env):
+    """So the numbers a paused run used already keep their names."""
+    import tomllib
+
+    def names() -> list[str]:
+        row = env.conn.execute("SELECT params FROM jobs WHERE id = ?", (jid,)).fetchone()
+        return json.loads(row["params"])["groups"]
+
+    jid, _ = env.run(False)
+    before = names()
+    more = MAPPING + '[[labels]]\nmodel = "example-tagger"\nlabel = "boat"\ntag = "Aaa/Boat"\n'
+    group = _groups(env.conn, jid, Mapping.model_validate(tomllib.loads(more)), "Siftar")
+    assert names() == [*before, "Aaa"]
+    assert group("Siftar/Aaa/Boat") == f"{GROUP_KEY}{len(before)}"
+    assert group("Siftar/Scene/Sky") == f"{GROUP_KEY}{before.index('Scene')}"
 
 
 def test_live_needs_a_dry_run(env):
