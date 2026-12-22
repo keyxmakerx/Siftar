@@ -369,13 +369,16 @@ def usable(
     conn: sqlite3.Connection, learned_id: int, *, new: bool = False
 ) -> tuple[set[str], set[str]]:
     """(yes, no): the items to learn from. Not those Siftar must leave alone or
-    that are stopped for child safety since. ``new``: only answers that no
-    version has learned from."""
+    that are stopped for child safety since, and not those set aside or not
+    known to Siftar. They aren't marked as used either, so they count again if
+    that changes. ``new``: only answers that no version has learned from."""
     yes: set[str] = set()
     no: set[str] = set()
     for r in conn.execute(
-        "SELECT instance, asset_id, answer FROM teach_answers WHERE learned_id = ?"
-        " AND answer IN ('yes', 'no') AND (used_in IS NULL OR ? = 0)",
+        "SELECT t.instance, t.asset_id, t.answer FROM teach_answers t"
+        " JOIN assets a ON a.instance = t.instance AND a.asset_id = t.asset_id"
+        " WHERE t.learned_id = ? AND a.status != 'parked'"
+        " AND t.answer IN ('yes', 'no') AND (t.used_in IS NULL OR ? = 0)",
         (learned_id, int(new)),
     ).fetchall():
         inst, a = r["instance"], r["asset_id"]

@@ -367,6 +367,33 @@ def test_an_example_in_immich_wins_over_a_no(env):
     assert v["examples"] == 31 and json.loads(v["curve"])["answers"] == {"yes": 0, "no": 1}
 
 
+@pytest.mark.parametrize("said", ["yes", "no"])
+def test_an_answer_about_an_item_that_became_an_example_is_not_new_after_learning(env, said):
+    lid = env.ready()
+    a, _ = env.give(env.start(lid), lambda a: said, most=2)
+    env.immich._by_id[a]["tags"].append({"id": KITES_TAG})
+    env.learn(lid)
+    t = env.teach(lid)
+    assert (t["new_yes"], t["new_no"], t["answers"]) == (0, 0, 2)
+    curve = json.loads(lstore.version_row(env.conn, lid, 2)["curve"])
+    assert curve["answers"] == {"yes": int(said == "yes"), "no": int(said == "no")}
+
+
+def test_an_answer_left_out_counts_again_when_that_changes(env):
+    lid = env.ready()
+    a, b, _ = env.give(env.start(lid), lambda a: "yes", most=3)
+    with tx(env.conn):
+        env.conn.execute("INSERT INTO under_18(instance, asset_id) VALUES ('main', ?)", (a,))
+        env.conn.execute("UPDATE assets SET status = 'parked' WHERE asset_id = ?", (b,))
+    assert env.teach(lid)["new_yes"] == 1
+    env.learn(lid)
+    assert env.teach(lid)["new_yes"] == 0
+    with tx(env.conn):
+        env.conn.execute("DELETE FROM under_18")
+        env.conn.execute("UPDATE assets SET status = 'ok' WHERE asset_id = ?", (b,))
+    assert env.teach(lid)["new_yes"] == 2
+
+
 def test_answers_about_items_stopped_or_listed_since_are_not_learned_from(env):
     lid = env.ready()
     a, b, *rest = env.give(env.start(lid), lambda a: "yes", most=5)

@@ -447,6 +447,7 @@ def _run(
     # they were picked for being hard (see probe.learn).
     counted: set[str] = set()
     said: tuple[set[str], set[str]] = (set(), set())  # answers learned from: yes, no
+    settled: set[str] = set()  # answers about items that are examples by now
     if step == "train":
         weights = _trained_by(conn, lid, job_id)
         if weights is None and answers.any_given(conn, lid):
@@ -476,9 +477,10 @@ def _run(
             seed = lid * 1000 + lstore.next_version(conn, lid)
             yes, no = answers.usable(conn, lid)
             # An item in the operator's own tag or album is an example, whatever
-            # was answered. Any other yes becomes one.
-            yes = set(_known(conn, instance, sorted(yes - set(listed))))
-            no = set(_known(conn, instance, sorted(no - set(listed))))
+            # was answered. Any other yes becomes one. This version takes both
+            # into account, so neither is a new answer after it.
+            settled = (yes | no) & set(listed)
+            yes, no = yes - settled, no - settled
             others = _sample_others(conn, instance, types, examples | yes, n_others, seed)
             counted = examples | set(others)
             examples = examples | yes
@@ -559,7 +561,7 @@ def _run(
                     utcnow(),
                 ),
             )
-            answers.mark_used(conn, lid, v, said[0] | said[1])
+            answers.mark_used(conn, lid, v, said[0] | said[1] | settled)
         runner.report.add("versions_made")
         if text is not None:
             runner.report.add("seeded_by_words")
