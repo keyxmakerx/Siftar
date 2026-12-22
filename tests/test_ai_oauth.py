@@ -152,7 +152,7 @@ def test_the_whole_way_and_what_the_token_opens(web):
     assert "registration_endpoint" not in meta and "scopes_supported" not in meta
 
     r = web.authorize()
-    assert r.status_code == 302 and r.headers["location"].startswith(f"{SITE}/#/link/")
+    assert r.status_code == 302 and r.headers["location"].startswith(f"{SITE}/link#/link/")
     packed = r.headers["location"].rsplit("/", 1)[1]
     ask = json.loads(base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4)))
     assert ask == web.ask()
@@ -216,7 +216,7 @@ def test_a_token_opens_only_mcp(web):
 def test_an_unknown_client_or_address_is_never_sent_anywhere(web, over):
     web.connect()
     r = web.authorize(**over)
-    assert r.headers["location"] == f"{SITE}/#/link/closed"
+    assert r.headers["location"] == f"{SITE}/link#/link/closed"
     ask = {k: v for k, v in web.ask(**over).items() if v is not None}
     for path in ("look", "allow", "deny"):
         r = web.http.post(
@@ -253,7 +253,7 @@ def test_a_doubled_value_is_refused(web):
     web.connect()
     pairs = [*web.ask().items(), ("redirect_uri", "https://evil.example.com/")]
     r = web.http.get("/oauth/authorize", params=pairs)
-    assert r.headers["location"] == f"{SITE}/#/link/closed"
+    assert r.headers["location"] == f"{SITE}/link#/link/closed"
 
 
 def test_saying_no_tells_the_app_and_keeps_the_window(web):
@@ -381,13 +381,20 @@ def test_an_access_token_lasts_an_hour_and_refreshing_gives_a_new_pair(web, monk
     assert r.json()["refresh_token"] != got["refresh_token"] and web.works(r.json()["access_token"])
 
 
-def test_a_lost_answer_may_be_asked_for_once_more(web):
+def test_a_lost_answer_may_be_asked_for_once_more(web, monkeypatch):
     got = web.linked()
     a, b = web.refresh(got["refresh_token"]).json(), web.refresh(got["refresh_token"]).json()
     assert web.works(a["access_token"]) and web.works(b["access_token"])
-    assert web.refresh(got["refresh_token"]).json() == {"error": "invalid_grant"}  # a third time
+    # A third time gives nothing, and breaks nothing: an app may refresh in parallel.
+    assert web.refresh(got["refresh_token"]).json() == {"error": "invalid_grant"}
+    assert web.works(a["access_token"]) and web.works(b["access_token"])
+    assert web.audits()[-1] == "ai.linked"
+    # The minute counts from the first use, however often it was sent since.
+    web.later(monkeypatch, seconds=61)
+    assert web.refresh(got["refresh_token"]).json() == {"error": "invalid_grant"}
     assert not web.works(a["access_token"]) and not web.works(b["access_token"])
     assert web.refresh(b["refresh_token"]).status_code == 400
+    assert web.audits()[-1] == "ai.link_reused"
 
 
 def test_an_old_refresh_token_ends_the_link(web, monkeypatch):
@@ -408,7 +415,7 @@ def test_an_unused_link_ends_after_sixty_days(web, monkeypatch):
     assert web.refresh(got["refresh_token"]).json() == {"error": "invalid_grant"}
 
 
-def test_two_refreshes_at_the_same_moment(web):
+def test_three_refreshes_at_the_same_moment(web):
     got = web.linked()
     gate, out = threading.Barrier(3), []
 
@@ -427,9 +434,10 @@ def test_two_refreshes_at_the_same_moment(web):
         t.start()
     for t in threads:
         t.join()
-    # Two get a pair, the third counts as reuse: whatever the order, never three.
-    assert sum(x is not None for x in out) == 2
-    assert web.conn.execute("SELECT COUNT(*) FROM ai_tokens").fetchone()[0] == 0
+    # Two get a pair and the third nothing, whatever the order; both pairs work.
+    pairs = [x for x in out if x]
+    assert len(out) == 3 and len(pairs) == 2
+    assert all(web.works(x["access_token"]) for x in pairs)
 
 
 @pytest.mark.parametrize("how", ["disconnect", "off"])
@@ -453,6 +461,31 @@ PATHS = (
     "/.well-known/oauth-authorization-server",
     "/oauth/authorize",
 )
+
+
+def test_a_sign_in_window_keeps_its_tie_to_the_app(web):
+    """Only the two addresses it passes through go without the opener policy,
+    and they keep every other header."""
+    web.connect()
+    home = web.http.get("/")
+    kept = ("content-security-policy", "x-frame-options", "referrer-policy")
+    for r in (web.authorize(), web.authorize(client_id="siftar-unknown"), web.http.get("/link")):
+        assert "cross-origin-opener-policy" not in r.headers
+        assert r.headers["cache-control"] == "no-store"
+        assert all(r.headers[k] == home.headers[k] for k in kept)
+    assert web.http.get("/link").text == home.text
+    others = (
+        "/",
+        "/index.html",
+        "/link/",
+        "/link/x",
+        "/app.js",
+        "/oauth/token",
+        "/api/ai",
+        PATHS[0],
+    )
+    for path in others:
+        assert web.http.get(path).headers["cross-origin-opener-policy"] == "same-origin", path
 
 
 def test_nothing_is_there_while_ai_access_is_off(web):

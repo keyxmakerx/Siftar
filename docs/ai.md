@@ -252,6 +252,8 @@ public_url = "https://siftar.example.com"
 You have an hour for this, and each connection can be linked once in that time.
 To do it again, press **Link again** at the connection. The link you have keeps
 working until the new one is made. A link that isn't used for 60 days ends.
+If one of Claude's sign-in tokens is sent a second time later on, someone may
+have copied it, so Siftar ends the link and you link again.
 
 Only press **Allow** if you just pressed **Connect** in Claude yourself. A link
 someone sends you could tie your Siftar to their Claude.
@@ -338,7 +340,7 @@ Siftar's tags until the next check.
 - Siftar keeps only a hash of a key, and of the tokens an app gets by signing in.
 - Nobody can register an app with Siftar. Only a connection you made can be
   linked, within an hour, with your password, and the answer goes to Claude's own
-  address only. A token lasts an hour, and one that turns up a second time ends
+  address only. A token lasts an hour, and a used one that turns up later ends
   the link.
 - A call from another website is refused, and calls are limited to 60 a minute
   for each connection.

@@ -6,6 +6,10 @@ SameSite=Strict, so it is missing when the browser arrives from the app's
 site. It hands the request to Siftar's own page, behind the ``#`` where no
 server sees it, and the page asks ``/api/ai/oauth`` with the cookie.
 
+That page is served at ``/link`` for this. The app may have opened a small
+window for it and wait for that window to come back, which
+Cross-Origin-Opener-Policy would prevent, so ``POPUP`` goes without it.
+
 Nothing here is logged: the address of ``/oauth/authorize`` holds the app's
 ``state``, and the token address is sent codes and tokens.
 """
@@ -32,6 +36,8 @@ from ..config import Config
 MAX_BODY = 16 * 1024
 MAX_STATE = 4096
 METADATA = "/.well-known/oauth-protected-resource"
+PAGE = "/link"
+POPUP = ("/oauth/authorize", PAGE)  # browsers look at the redirect's header too
 NAMES = tuple(f.name for f in fields(Link))
 
 
@@ -101,7 +107,7 @@ def routes(cfg: Config, db: Callable[[], sqlite3.Connection], bad_tries: Any) ->
         )
 
     def _to_page(what: str) -> Response:
-        return RedirectResponse(f"{site}/#/link/{what}", status_code=302)
+        return RedirectResponse(f"{site}{PAGE}#/link/{what}", status_code=302)
 
     def authorize(conn, request, raw):  # noqa: ANN001, ANN202
         given = request.query_params.multi_items()

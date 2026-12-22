@@ -450,7 +450,7 @@
 
   // ------------------------------------------------- an app asks to be linked
 
-  // "#/link/<what the app asked for>": /oauth/authorize sends the browser here.
+  // "/link#/link/<what the app asked for>": /oauth/authorize sends the browser here.
   // The server checks all of it again; what is shown comes from the server.
   SCREENS.link = async (arg) => {
     const box = (...kids) => [h("div.sec", h("section.card", ...kids))];

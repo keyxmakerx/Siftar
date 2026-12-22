@@ -160,6 +160,7 @@ What it is and how it is kept safe is in [ai.md](ai.md). All of these but
 | `POST /api/ai/hidden/show` `{"ids": [1, 2], "password"}` | Stop hiding several |
 | `POST /mcp` | The MCP address for AI apps. Takes only a connection's key or token, never a session. 404 while AI access is off |
 | `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `GET /oauth/authorize`, `POST /oauth/token` | Sign-in for apps without a key (OAuth 2.1 with PKCE, no registration). No session needed. 404 while AI access is off or `public_url` isn't https |
+| `GET /link` | The web page, for the window an app opens to sign in. The only page without `Cross-Origin-Opener-Policy`, so that the app's own page can tell when the window is back |
 
 ## Notifications (Settings > Notifications)
 

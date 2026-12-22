@@ -298,15 +298,16 @@ def exchange(
 
 def refresh(conn: sqlite3.Connection, *, client_id: str, token: str) -> dict[str, Any]:
     """A new pair for a refresh token, which is used up by it. For a minute it
-    may be sent once more, for an app that never got the answer."""
+    may be sent once more, for an app that never got the answer. More than that
+    is refused, but only one that comes back after the minute ends the link: an
+    app that refreshes several times at once is likelier than a thief."""
     with tx(conn):
         r = _find(conn, "refresh", token, client_id)
         now = _now()
-        late = r["uses"] and _iso(now - GRACE) > r["used_at"]
-        if r["uses"] > 1 or late:
+        if r["uses"] and _iso(now - GRACE) > r["used_at"]:
             _came_back(conn, r)
             out = None
-        elif r["expires_at"] <= _iso(now):
+        elif r["uses"] > 1 or r["expires_at"] <= _iso(now):
             raise TokenRefused("invalid_grant")
         else:
             _use(conn, r)

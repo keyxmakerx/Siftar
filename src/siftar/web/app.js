@@ -5022,6 +5022,11 @@
       boot();
       return;
     }
+    // /link is only for the page an AI app opens (see api/oauth.py).
+    if (location.pathname.endsWith("/link") && page() !== "link") {
+      location.replace(`./${location.hash}`);
+      return;
+    }
     if (!mainEl) return;
     paintShell();
     render(true);
