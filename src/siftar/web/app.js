@@ -12,6 +12,7 @@
   const POLL_MS = 5000;
   const POLL_BUSY_MS = 2000; // while a job runs or waits in the queue
   const SLOW_MS = 180; // how long the next page may take before grey blocks show
+  const TOAST_MS = 8000; // how long a short message stays
   const ERROR_HOLD_MS = 15000; // how long the refresh leaves an error on the page
   const ACT_MAX_MS = 60000; // an action that never answers doesn't stop the refresh
 
@@ -96,7 +97,7 @@
     return el;
   }
 
-  const { riseIn, update, turns } = window.SiftarMotion;
+  const { move, riseIn, fadeOut, slideRows, update, turns } = window.SiftarMotion;
   const fmt = new Intl.NumberFormat();
   const num = (n) => fmt.format(Number(n) || 0);
   const nb = (n) => h("b.n", { "data-n": Number(n) || 0 }, num(n));
@@ -841,7 +842,7 @@
 
   const S = {
     status: null, q: "", timer: null, route: "",
-    jobs: null, older: [], olderPage: 0, moreJobs: false, // the jobs list, and pages asked for with "Show older"
+    jobs: null, jobsAt: 0, older: [], olderPage: 0, moreJobs: false, // the jobs list, and pages asked for with "Show older"
     acting: 0, actingAt: 0, holdUntil: 0, pressed: false, // what the quiet refresh must not disturb
     lostAt: 0, // when Siftar stopped answering this page
   };
@@ -869,7 +870,37 @@
     ["settings", "Settings", "gear"],
   ];
 
-  let mainEl, sideEl, stripEl, safeEl, instEl;
+  let mainEl, sideEl, stripEl, safeEl, instEl, toastEl;
+
+  // A short message at the bottom, for something that ended elsewhere. It
+  // goes away by itself, but not while you are on it.
+  function toast(text, action) {
+    const t = h("div.toast", icon("check"), h("span", text), action || null,
+      h("button.icon-btn.sm", { type: "button", "aria-label": "Close", onclick: () => t.remove() }, icon("x")));
+    toastEl.replaceChildren(t);
+    riseIn(t);
+    const leave = () => {
+      if (t.matches(":hover, :focus-within")) { setTimeout(leave, 2000); return; }
+      fadeOut(t).then(() => t.remove());
+    };
+    setTimeout(leave, TOAST_MS);
+  }
+
+  // Say so when a real run ends while you are on another page.
+  let watched = new Map();
+  function watchJobs(list) {
+    const was = watched;
+    watched = new Map(list.map((j) => [j.id, j.state]));
+    for (const j of list) {
+      if (j.mode !== "live" || j.auto || j.state !== "done" || !["running", "pending"].includes(was.get(j.id))) continue;
+      if (!WRITABLE.has(j.kind) && !["undo", "ai_change"].includes(j.kind)) continue;
+      if (page() === "plan" && routeArgs()[0] === String(j.id)) continue;
+      const did = j.kind === "undo" ? "" : outcome(j);
+      const name = j.move ? "Move to another server" : kindName(j.kind);
+      toast(did ? `${name} is done: ${did}.` : `${name} is done.`,
+        did ? linkBtn("Undo…", "#/history", "o") : null);
+    }
+  }
 
   function buildShell() {
     const app = document.getElementById("app");
@@ -915,7 +946,8 @@
           h("button.icon-btn", { type: "button", "aria-label": "Sign out", title: "Sign out", onclick: signOut },
             icon("logout")))),
       stripEl,
-      h("div.body", sideEl, mainEl));
+      h("div.body", sideEl, mainEl),
+      toastEl = h("div.toasts", { role: "status" }));
     applyTheme();
   }
 
@@ -928,6 +960,10 @@
     const ib = document.getElementById("immich-btn");
     ib.hidden = !(inst && inst.url);
     if (inst && inst.url) ib.href = inst.url;
+
+    // The sieve sifts while a job runs, and stops when Siftar is paused.
+    document.documentElement.classList.toggle("sifting", Boolean(st.worker?.job) && !st.paused);
+    document.documentElement.classList.toggle("halted", Boolean(st.paused));
 
     for (const a of sideEl.querySelectorAll("a[data-p]")) {
       const on = a.dataset.p === page() || (["plan", "dry-runs"].includes(page()) && a.dataset.p === "jobs");
@@ -1071,6 +1107,13 @@
     if (!mainEl) return;
     paintShell();
     await render(false);
+    // Pages that don't list jobs still show how far one is in the tab, and
+    // say when it is done.
+    const open = [...watched.values()].some((x) => x === "running" || x === "pending");
+    if ((S.status?.worker?.job || open) && Date.now() - S.jobsAt > POLL_BUSY_MS * 0.75) {
+      await jobs().catch(() => null);
+      paintTitle();
+    }
   }
 
   // -------------------------------------------------------------- sign-in
@@ -1103,6 +1146,8 @@
   function authScreen(...kids) {
     stopPolling();
     const app = document.getElementById("app");
+    document.documentElement.classList.remove("sifting", "halted");
+    document.title = "Siftar";
     app.replaceChildren(h("div.login", h("div.logo", icon("sieve"), "Siftar"), ...kids));
     applyTheme();
     const first = app.querySelector("input");
@@ -1179,6 +1224,7 @@
       await api("auth/logout", {});
     } catch { /* signed out on the server or not, this page forgets it */ }
     S.status = null;
+    watched = new Map();
     showLogin(false);
   }
 
@@ -1625,6 +1671,21 @@
     window.scrollTo(0, places.get(place) || 0);
   }
 
+  // The browser tab says which page this is, and how far a job is. It ends up
+  // in the browser's history, so it never holds a tag or an album name.
+  function tabName() {
+    const [id] = routeArgs();
+    if (page() === "plan" && /^\d+$/.test(id || "")) return `Job #${id} · Siftar`;
+    const nav = NAV.find((x) => x[0] === (page() === "dry-runs" ? "jobs" : page()));
+    return nav ? `${nav[1]} · Siftar` : "Siftar";
+  }
+  function paintTitle() {
+    const j = (S.jobs || []).find((x) => x.state === "running" && x.id === S.status?.worker?.job);
+    const p = (j && j.progress) || {};
+    const how = S.status?.paused ? "Paused · " : p.total ? `${Math.min(100, Math.floor(((p.done || 0) / p.total) * 100))}% · ` : "";
+    document.title = how + tabName();
+  }
+
   // full = true on navigation; false for a quiet refresh.
   async function render(full) {
     if (!mainEl) return;
@@ -1663,6 +1724,7 @@
     if (!turn.mine(t) || !mainEl) return; // a newer render won, or signed out
     if (full) {
       mainEl.replaceChildren(...[].concat(out).filter(Boolean));
+      paintTitle();
       arrive();
       if (shown !== location.hash) riseIn(mainEl, 6, 170);
       shown = location.hash;
@@ -1673,6 +1735,7 @@
     // Mid-click, or a dialog opened while this loaded: the next tick does it.
     if (S.pressed || document.querySelector("dialog[open]")) return;
     swap(mainEl, out);
+    paintTitle();
   }
 
   function head(title, ...actions) {
@@ -1840,6 +1903,33 @@
   // stay as they are until it moves on, and then updated_at is new.
   const jobNow = (j) => [j.state, j.reason || "", j.state === "running" ? "" : j.updated_at].join(" ");
 
+  // What a real run did, in a few words, from its counts. The first three
+  // that fit are enough for a short message; the job's page has them all.
+  const DID = [
+    ["tags_added", "tag added", "tags added"],
+    ["tags_removed", "tag removed", "tags removed"],
+    ["trashed", "item moved to the trash", "items moved to the trash"],
+    ["moved", "item moved", "items moved"],
+    ["copied", "item copied", "items copied"],
+    ["album_adds", "added to albums", "added to albums"],
+    ["album_removes", "taken out of albums", "taken out of albums"],
+    ["items_merged", "moved in merged albums", "moved in merged albums"],
+    ["albums_renamed", "album renamed", "albums renamed"],
+    ["albums_adopted", "album handed to Siftar", "albums handed to Siftar"],
+    ["stacks_made", "stack made", "stacks made"],
+    ["dup_stacks_made", "duplicate stack made", "duplicate stacks made"],
+    ["fields_set", "detail set", "details set"],
+    ["fields_restored", "detail put back", "details put back"],
+    ["blocks_added", "text added", "texts added"],
+    ["blocks_replaced", "text updated", "texts updated"],
+    ["blocks_removed", "text taken out", "texts taken out"],
+  ];
+  function outcome(j) {
+    const c = j.counts || {};
+    return DID.filter(([k]) => c[k] && !(k === "copied" && c.moved)).slice(0, 3)
+      .map(([k, one, more]) => `${num(c[k])} ${c[k] === 1 ? one : more}`).join(", ");
+  }
+
   function jobCard(j, onChange) {
     const slot = h("div.slot");
     const c = j.counts || {};
@@ -1899,6 +1989,8 @@
     r.jobs.forEach(settle);
     S.jobs = [...r.jobs, ...S.older.filter((j) => !have.has(j.id))].sort((a, b) => b.id - a.id);
     markReplaced(S.jobs);
+    S.jobsAt = Date.now();
+    watchJobs(S.jobs);
     return S.jobs;
   }
 
@@ -3044,13 +3136,22 @@
       dry.title = "Save first, or discard your changes";
     };
 
-    function move(from, to) {
+    // The rows slide to their new places, so it's clear what went where. way
+    // is the button that did it: it keeps the focus, for the next press.
+    function reorder(from, to, way) {
       if (to < 0 || to >= RE.rules.length || from === to) return;
-      const [x] = RE.rules.splice(from, 1);
-      RE.rules.splice(to, 0, x);
-      RE.sel = to;
-      touch();
-      paint();
+      const order = RE.rules.map((_, i) => i);
+      const [i] = order.splice(from, 1);
+      order.splice(to, 0, i);
+      slideRows(() => [...body.querySelectorAll(".rl li[data-at]")], (at) => order.indexOf(at), () => {
+        const [x] = RE.rules.splice(from, 1);
+        RE.rules.splice(to, 0, x);
+        RE.sel = to;
+        touch();
+        paint();
+      });
+      const row = way && body.querySelector(`.rl li[data-at="${to}"]`);
+      if (row) (row.querySelector(`[data-way="${way}"]:not(:disabled)`) || row.querySelector(".pick")).focus();
     }
 
     function ruleList() {
@@ -3059,19 +3160,19 @@
       RE.rules.forEach((x, i) => {
         if (!matches(x.title, ...x.when.any, ...x.when.all)) return;
         const bad = RE.problems.some((p) => p.rule === i);
-        const li = h(i === RE.sel ? "li.cur" : "li", { draggable: "true" },
+        const li = h(i === RE.sel ? "li.cur" : "li", { draggable: "true", "data-at": i },
           h("span.h", { title: "Drag to reorder" }, icon("drag")),
-          h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; paint(); } },
+          h("button.pick", { type: "button", "aria-current": i === RE.sel ? "true" : null, onclick: () => { RE.sel = i; paint(); body.querySelector(`.rl li[data-at="${i}"] .pick`)?.focus(); } },
             h("span.nr.n", `${i + 1}`), h("b", x.title || "Untitled"),
             bad ? h("span.pill.err", { title: "Needs fixing" }, icon("alert"), h("span.vh", "Needs fixing")) : null,
             x.enabled ? null : h("span.pill", "Off")),
-          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} up`, disabled: i === 0, onclick: () => move(i, i - 1) }, icon("up")),
-          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} down`, disabled: i === RE.rules.length - 1, onclick: () => move(i, i + 1) }, icon("down")),
+          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} up`, "data-way": "up", disabled: i === 0, onclick: () => reorder(i, i - 1, "up") }, icon("up")),
+          h("button.icon-btn.sm", { type: "button", "aria-label": `Move ${x.title} down`, "data-way": "down", disabled: i === RE.rules.length - 1, onclick: () => reorder(i, i + 1, "down") }, icon("down")),
           switchBox(`rl-on-${i}`, x.enabled, h("span.vh", `${x.title} on`), (v) => { x.enabled = v; touch(); paint(); }));
         li.addEventListener("dragstart", (e) => { dragFrom = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
         li.addEventListener("dragover", (e) => { e.preventDefault(); li.classList.add("over"); });
         li.addEventListener("dragleave", () => li.classList.remove("over"));
-        li.addEventListener("drop", (e) => { e.preventDefault(); li.classList.remove("over"); if (dragFrom !== null) move(dragFrom, i); });
+        li.addEventListener("drop", (e) => { e.preventDefault(); li.classList.remove("over"); if (dragFrom !== null) reorder(dragFrom, i); });
         add(ol, [li]);
       });
       const addBtn = btn("Add rule", { kind: "o", icon: "plus", onclick: () => {
@@ -5245,7 +5346,7 @@
 
   // Pages in files of their own (loaded before this one) add themselves here.
   for (const add_ of window.siftarPages || []) {
-    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
+    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, move, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
   }
 
   applyTheme();

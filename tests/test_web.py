@@ -176,6 +176,23 @@ def test_message_slots_are_marked():
             assert made and all(m.endswith(".slot") or m == "span" for m in made), name
 
 
+def test_the_browser_tab_never_holds_a_name():
+    # The title ends up in the browser's history, and headings can hold a tag.
+    made = re.findall(r"document\.title = ([^;]+);", JS)
+    assert sorted(made) == ['"Siftar"', "how + tabName()"]
+    name = APP_JS.split("function tabName() {")[1].split("\n  }\n")[0]
+    assert "h1" not in name and "textContent" not in name and "NAV" in name
+
+
+def test_less_motion_turns_all_motion_off():
+    rule = re.search(r"@media \(prefers-reduced-motion:reduce\)\{([^{]*)\{([^}]*)\}\}", CSS)
+    assert rule[1].split(",") == ["*", "::before", "::after", "::backdrop"]
+    assert rule[2].split(";") == ["transition:none!important", "animation:none!important"]
+    # Movement started by the page goes through move(), which asks first.
+    assert JS.count(".animate(") == 1
+    assert "if (CALM.matches || !el.animate) return;" in MOTION
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_refresh_keeps_what_moves_and_never_an_old_button():
     got = subprocess.run(  # noqa: S603 - our own file and script
@@ -191,6 +208,7 @@ def test_refresh_keeps_what_moves_and_never_an_old_button():
         "kept": True,
         "order": "Job 8,Job 7",
         "state": True,
+        "goes_on": True,
         "held": "40 90",
         "alike": True,
         "together": True,
