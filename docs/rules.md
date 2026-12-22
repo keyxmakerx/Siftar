@@ -79,6 +79,47 @@ and at least 20 of them, it pauses before writing anything. Run it again
 with `--confirm-large` to go ahead. The kill switch and write rate apply as
 for tagging.
 
+## Rules on new uploads
+
+**Sort new uploads with your rules** is a switch for each server, off by
+default (web page: Rules, and Overview once Tag new uploads is on; command line:
+`siftar autorules on|off|status <server>`). When it is on, each finished batch
+of [Tag new uploads](tagging.md#tag-new-uploads) hands its items to your rules,
+which sort just those, for real.
+
+- **Before it can be switched on**, Tag new uploads must be on, a full dry run
+  of the rules must have finished within `dry_run_max_age_h`, with the rules,
+  merged tags and tag setup in use now, and the same must have been written
+  for real once. A dry run that finds nothing to change is enough by
+  itself.
+- **Any change to the rules, merged tags or tag setup** (the mapping, your own
+  tags, second opinions) makes it wait, and so does undoing that real run. New
+  items are still tagged and counted. Approving it again needs the same dry run
+  and real run.
+- **What it does:** albums, archive, favourite and rating. Trash rules, stacking,
+  duplicates and album clean-ups only happen in the runs you start yourself; the
+  switch says how many of them it leaves out. An item that a trash rule matches
+  is left for your own run too.
+- **Only new items.** An item that a rules run has touched before is passed over,
+  also if you undid that, so it never takes anything back. The one exception is
+  an item the child-safety filter stops: what rules did to it comes off. If a new
+  item's tags change later, your next full run follows them.
+- **Its own large-change check.** A small batch never reaches
+  `large_change_ratio`. So Siftar compares how many of the last
+  `same_tag_min_assets` (200) new items each rule matches with how much of the
+  library it matched in the dry run. If that is more than `rule_jump_ratio` (0.5,
+  so 50 points) higher, the batch pauses before it writes anything. Continue
+  allows that rule until its share is back to normal, so one big import asks
+  once. The check needs a full 200 items to compare, so a few holiday photos
+  don't trip it. A rule that already matches more than half of the library can't
+  trip it either.
+- Every batch is an ordinary live rules job, with the batch size and daily limit
+  of Tag new uploads and the same rails. A batch that waits for you doesn't hold
+  up the tagging.
+- **Undo:** History groups a day's batches into one row, with **Undo this day**.
+  Undoing a day of Tag new uploads takes only the tags off. It says so if your
+  rules sorted those items since, and you can undo that day's sorting as well.
+
 ## What Siftar touches
 
 - **Albums.** Siftar creates its own albums (named `Siftar: <album>` by
@@ -92,7 +133,7 @@ for tagging.
 - **Nothing on your Leave alone list** (Settings > Leave alone). What rules did
   to those items before stays. A burst or duplicate group with one of them in it
   is left out whole, and an album on the list can't be adopted.
-- For an item the child-safety filter holds, rules only take back what they did
+- For an item the child-safety filter stops, rules only take back what they did
   before.
 
 ## Trash

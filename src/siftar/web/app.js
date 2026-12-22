@@ -168,12 +168,18 @@
     autotag_batch_paused: "Tag new uploads waits: a batch was stopped by a safety check",
     autotag_batch_failed: "Tag new uploads waits: a batch hit a problem",
     autotag_identity_changed: "Tag new uploads waits: the Immich server looks different",
+    rule_jump: "One rule matches far more new items than it does in your library",
+    autorules_rules_changed: "Sorting new uploads waits: the rules or tags changed",
+    autorules_batch_paused: "Sorting new uploads waits: a batch was stopped by a safety check",
+    autorules_batch_failed: "Sorting new uploads waits: a batch hit a problem",
     ai_requests: "An AI app asks for your OK",
   };
   const reasonName = (r) => REASONS[r] || words(r);
 
   const COUNTS = {
     assets_read: "Items read",
+    assets_sorted_before: "Passed over: your rules handled them before",
+    assets_left_for_trash_rule: "Left for your own run: a trash rule matches",
     assets_with_text: "Items with text",
     videos_listened: "Videos listened to",
     videos_silent: "Videos too quiet for speech",
@@ -756,7 +762,7 @@
       else if (quiet !== null) line = [null, quiet < 5 ? "Moving: last step just now." : `Moving: last step ${span(quiet)} ago.`];
       if (line) parts.push(h(line[0] ? "p.note.warn" : "p.note", line[1]));
       const load = EFFORT.find(([k]) => k === S.status?.effort);
-      if (load && load[0] !== "full" && (LOOKS.includes(j.kind) || j.auto)) {
+      if (load && load[0] !== "full" && (LOOKS.includes(j.kind) || (j.auto && j.kind === "tag"))) {
         parts.push(h("p.note", `Rests between items, so it works ${load[1].toLowerCase()} of the time. `, h("a", { href: "#/settings" }, "Change server load")));
       }
     }
@@ -1805,8 +1811,11 @@
 
   // --------------------------------------------------------- job card parts
 
+  // The jobs that start by themselves on new uploads.
+  const autoName = (kind) => (kind === "reorganize" ? "Sort new uploads" : "Tag new uploads");
+
   function jobTitle(j) {
-    if (j.auto) return `Tag new uploads #${j.id}`;
+    if (j.auto) return `${autoName(j.kind)} #${j.id}`;
     if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
@@ -1863,7 +1872,7 @@
   }
 
   function continueButton(j, run) {
-    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds"].includes(j.reason)
+    const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_jump"].includes(j.reason)
       || (j.auto && j.reason === "same_tag");
     const killed = j.reason === "kill_switch" && S.status?.paused;
     return run(needsOk ? "Confirm and continue" : "Continue", {
@@ -2022,7 +2031,7 @@
     const at = new Date(j.updated_at);
     return h("a.jr", { href: `#/plan/${j.id}`, "data-k": `row-${j.id}` },
       h("span.ic", icon(KIND_ICON[j.kind] || "list")),
-      h("span.t", h("b", j.auto ? "Tag new uploads" : jobTitle(j).replace(/ #\d+$/, "")),
+      h("span.t", h("b", j.auto ? autoName(j.kind) : jobTitle(j).replace(/ #\d+$/, "")),
         h("span", j.state === "done" ? `${cap(outcome(j))}.` : j.reason ? `${reasonName(j.reason)}.` : "Ended early.")),
       h("span.meta", state, h("span.n", from ? `#${from}, #${j.id}` : `#${j.id}`)),
       h("time.n", { datetime: j.updated_at }, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })),
@@ -2376,11 +2385,11 @@
     if (!lately.length) add(recent, [h("p.note", "Nothing written yet. When Siftar changes something in Immich, it shows here, and you can undo it.")]);
     for (const b of lately) {
       const what = Object.entries(b.changes).filter(([a]) => !a.endsWith(".create")).map(([a, n]) => actionWords(a, n)).join(", ");
-      add(recent, [h("div.chg", { "data-k": `chg-${b.auto ? `${b.kind}-${b.instance}-${b.day}` : b.job}` },
+      add(recent, [h("div.chg", { "data-k": `chg-${b.auto ? `${b.kind}-${b.of}-${b.instance}-${b.day}` : b.job}` },
         h("span.ic", icon(KIND_ICON[b.kind] || "list")),
-        h("div.t", h("b", b.auto ? "Tag new uploads" : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
+        h("div.t", h("b", b.auto ? `${b.kind === "undo" ? "Undo: " : ""}${autoName(b.of)}` : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
         h("span.when", when(b.at)),
-        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
+        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${b.auto ? autoName(b.of) : kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
     }
 
     const t = st.totals || {};
@@ -2395,7 +2404,8 @@
         h("span", nb(t.undoable_jobs), t.undoable_jobs === 1 ? "run you can undo" : "runs you can undo")));
 
     const here = st.instances.find((i) => i.id === inst);
-    out.push(h("div.g-main", recent, h("div.rows", lib, here && here.autotag ? autotagCard(here) : null)));
+    out.push(h("div.g-main", recent, h("div.rows", lib, here && here.autotag ? autotagCard(here) : null,
+      here && here.autorules && (here.autotag.on || here.autorules.on) ? autorulesCard(here) : null)));
 
     // One line while all is well; it opens by itself when something isn't.
     const backend = (models.models || []).map((m) => m.backend).find(Boolean);
@@ -2538,6 +2548,125 @@
     // What the switch and the buttons act on, and what their questions quote.
     const now = [at.on, at.state, at.waiting_reason, at.can_switch_on, at.dry_run, at.poll_minutes, at.batch_size, at.daily_cap];
     return h("section.card.at", { "data-k": `uploads-${i.id}`, "data-v": now.join(" ") }, ...parts, slot);
+  }
+
+  // ------------------------------------------------ sort new uploads
+  // Rules that run by themselves on what Tag new uploads has just tagged.
+
+  const AR_REFUSED = {
+    tagging_off: "Switch on Tag new uploads first (on Overview). Your rules sort what it tags.",
+    rules_missing: "Siftar can't read your rules file yet. Add a rule and save it on the Rules page.",
+    no_rules: "None of your rules can run on new uploads by themselves. That takes a rule that is on and sets an album, archive, favourite or rating.",
+    dry_run_required: "First do a dry run of your rules as they are now.",
+    needs_real_run: "Review your dry run and write it for real first.",
+  };
+
+  const AR_WAITING = {
+    rules_changed: "Your rules or tags changed, or you undid their real run. New items wait until you approve again.",
+    batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
+    batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
+  };
+
+  // What stays with the rules you start yourself, in words.
+  function onlyByHand(r) {
+    const parts = [];
+    if (r.trash) parts.push(one(r.trash, "trash rule"));
+    if (r.stack) parts.push(`the stacking in ${one(r.stack, "rule")}`);
+    if (r.albums) parts.push(one(r.albums, "album clean-up"));
+    if (r.duplicates) parts.push("duplicates");
+    return parts.length ? `Left for the runs you start yourself: ${parts.join(", ")}.` : null;
+  }
+
+  async function autorulesOn(inst, ar, again) {
+    const yes = await confirmDialog({
+      title: again ? `Start sorting new uploads on ${inst} again?` : `Sort new uploads on ${inst}?`,
+      body: [
+        `After each batch of Tag new uploads, ${one(ar.runs.rules, "rule")} of yours ${ar.runs.rules === 1 ? "sorts" : "sort"} just those items for real: albums, archive, favourite and rating, as in dry run #${ar.dry_run}.`,
+        onlyByHand(ar.runs),
+        "It only looks at new items and never takes anything back. Every safety check stays on, and you can undo a day from History.",
+      ].filter(Boolean),
+      ok: again ? "Approve and go on" : "Switch on",
+    });
+    if (!yes) return false;
+    await api(`autorules/${inst}`, { on: true });
+    return true;
+  }
+
+  function autorulesCard(i) {
+    const ar = i.autorules;
+    const slot = h("div.slot");
+    const [label, kind] = { working: ["Sorting", "p"], tagging_off: ["Waiting for Tag new uploads", "warn"] }[ar.state] || AT_STATE[ar.state] || [words(ar.state), null];
+    const toggle = switchBox(`ar-${i.id}`, ar.on, h("b", "Sort new uploads with your rules"), (want) => act(toggle.querySelector("input"), slot, async () => {
+      try {
+        if (want) {
+          if (!(await autorulesOn(i.id, ar, false))) { render(false); return; }
+        } else {
+          await api(`autorules/${i.id}`, { on: false });
+        }
+      } finally {
+        await refresh();
+      }
+    }), !ar.on && !ar.can_switch_on);
+    const parts = [h("div.head", toggle, pill(label, kind))];
+    const hand = onlyByHand(ar.runs);
+    parts.push(h("p.say", `${ar.on
+      ? `${one(ar.runs.rules, "rule")} ${ar.runs.rules === 1 ? "runs" : "run"} on each batch of new items once it is tagged.`
+      : "Off. When it's on, your rules sort new photos and videos as soon as they are tagged: albums, archive, favourite and rating."}${hand ? ` ${hand}` : ""}`));
+    if (ar.on || ar.waiting) {
+      parts.push(h("div.counts.n",
+        h("span", "Looked at today", nb(ar.items_today)),
+        h("span", "Waiting", nb(ar.waiting))));
+    }
+    const dryRun = () => {
+      const b = btn("Start dry run", { icon: "flask" });
+      b.addEventListener("click", () => act(b, slot, async () => {
+        const r = await api("jobs", { kind: "rules", instance: i.id });
+        location.hash = `#/plan/${r.job}`;
+      }));
+      return b;
+    };
+    // The button for what is missing, if it's something to press.
+    const next = () => (ar.refused === "dry_run_required" ? dryRun()
+      : ar.refused === "needs_real_run" ? linkBtn("Review", `#/plan/${ar.dry_run}`)
+        : ["rules_missing", "no_rules"].includes(ar.refused) && page() !== "rules" ? linkBtn("Open Rules", "#/rules") : null);
+    if (ar.state === "daily_cap") {
+      parts.push(checkLine("warn", `${num(ar.waiting)} waiting (daily limit)`, "The rest are sorted when the limit has room again."));
+    }
+    if (ar.on && ar.waiting_reason) {
+      const acts = h("div.act");
+      let why = AR_WAITING[ar.waiting_reason] || words(ar.waiting_reason);
+      if (ar.waiting_reason === "rules_changed") {
+        if (ar.can_switch_on) {
+          const b = btn("Approve…", { icon: "check" });
+          b.addEventListener("click", () => act(b, slot, async () => {
+            if (await autorulesOn(i.id, ar, true)) await refresh();
+          }));
+          acts.appendChild(b);
+        } else {
+          why = `${why} ${AR_REFUSED[ar.refused] || ""}`;
+          add(acts, [next()]);
+        }
+      } else if (ar.waiting_reason === "batch_failed" && ar.can_switch_on) {
+        const b = btn("Try again", { icon: "play" });
+        b.addEventListener("click", () => act(b, slot, async () => {
+          await api(`autorules/${i.id}`, { on: true });
+          await refresh();
+        }));
+        acts.appendChild(b);
+      } else if (ar.waiting_reason === "batch_failed") {
+        why = `${why} ${AR_REFUSED[ar.refused] || ""}`;
+        add(acts, [next()]);
+      } else if (ar.batch) {
+        why = ar.batch_reason ? `${reasonName(ar.batch_reason)}. ${why}` : why;
+        acts.appendChild(linkBtn("Open batch", "#/jobs", "o"));
+      }
+      parts.push(h("div.wait", h("span.dot.warn"), h("div.t", h("b", "Waiting for you"), h("span", why)), acts));
+    }
+    if (!ar.on && !ar.can_switch_on && ar.refused) {
+      parts.push(h("div.wait", h("span.dot.warn"), h("div.t", h("b", "Not ready to switch on"), h("span", AR_REFUSED[ar.refused] || words(ar.refused))), h("div.act", next())));
+    }
+    const now = [ar.on, ar.state, ar.waiting_reason, ar.can_switch_on, ar.refused, ar.dry_run, ...Object.values(ar.runs)];
+    return h("section.card.at", { "data-k": `sorting-${i.id}`, "data-v": now.join(" ") }, ...parts, slot);
   }
 
   function backendName(b) {
@@ -3027,16 +3156,18 @@
     return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   }
 
-  // Undo a day of tag new uploads: a dry run of every batch first (newest
+  // Undo a day of tag new uploads, or of sorting them: a dry run of every batch first (newest
   // first), then one confirm with the summed counts, then the real undo.
   async function undoDay(b, slot) {
+    const sorting = b.of === "reorganize";
+    const path = `${sorting ? "autorules" : "autotag"}/${b.instance}/undo-day`;
     const ok = await confirmDialog({
-      title: `Undo tag new uploads on ${b.instance}, ${dayName(b.day)}?`,
+      title: `Undo ${autoName(b.of).toLowerCase()} on ${b.instance}, ${dayName(b.day)}?`,
       body: [`First Siftar works out what undoing these ${num(b.jobs.length)} batches would change, as a dry run. You then confirm it.`],
       ok: "Start undo dry run",
     });
     if (!ok) return false;
-    const r = await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: false });
+    const r = await api(path, { day: b.day, live: false });
     slot.replaceChildren(h("p.note", "Working out the undo…"));
     let runs = [];
     for (let tries = 0; tries < 600; tries++) {
@@ -3053,12 +3184,15 @@
     for (const j of runs) for (const [k, v] of Object.entries(j.counts || {})) if (typeof v === "number") c[k] = (c[k] || 0) + v;
     const yes = await confirmDialog({
       title: `Undo ${num(b.jobs.length)} batches for real?`,
-      body: [`Siftar ${undoParts(c)} on ${b.instance}, newest batch first. Anything you changed yourself since is left alone${c.undo_conflicts ? ` (${num(c.undo_conflicts)} changes)` : ""}.`],
+      body: [
+        `Siftar ${undoParts(c)} on ${b.instance}, newest batch first. Anything you changed yourself since is left alone${c.undo_conflicts ? ` (${num(c.undo_conflicts)} changes)` : ""}.`,
+        r.items_sorted_by_rules ? `Your rules have sorted ${items(r.items_sorted_by_rules)} of these since. Their albums, archive, favourite and rating stay as they are. To take those back too, undo Sort new uploads for that day as well.` : null,
+      ].filter(Boolean),
       ok: "Undo for real",
       danger: true,
     });
     if (!yes) return false;
-    await api(`autotag/${b.instance}/undo-day`, { day: b.day, live: true });
+    await api(path, { day: b.day, live: true });
     return true;
   }
 
@@ -3106,7 +3240,7 @@
           }
           add(tbody, [h("tr",
             h("td", when(b.at)),
-            h("td", `${b.kind === "undo" ? "Undo of tag new uploads" : "Tag new uploads"} on ${b.instance}, ${dayName(b.day)}: ${num(b.jobs.length)} ${b.jobs.length === 1 ? "batch" : "batches"}`),
+            h("td", `${b.kind === "undo" ? `Undo of ${autoName(b.of).toLowerCase()}` : autoName(b.of)} on ${b.instance}, ${dayName(b.day)}: ${num(b.jobs.length)} ${b.jobs.length === 1 ? "batch" : "batches"}`),
             h("td.n", changes),
             h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
           continue;
@@ -3654,6 +3788,8 @@
         : "Rules say what to do with items that have certain Siftar tags, like adding them to an album or archiving them."));
       kids.push(h("div.rules-g", listSlot, editor()));
       paintList();
+      const here = (S.status.instances || []).find((i) => i.id === instanceId());
+      if (here && here.autorules) kids.push(autorulesCard(here));
       kids.push(albumsCard());
       if (RE.rules.some((x) => x.then.trash)) {
         kids.push(h("p.note", allowTrash

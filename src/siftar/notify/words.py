@@ -21,6 +21,7 @@ class Code(enum.StrEnum):
     MODEL_READY = "model_ready"  # an update passed its tests and waits to be switched on
     MODEL_HELD = "model_held"  # an update failed a test and was held back
     AUTOTAG_WAITING = "autotag_waiting"  # tag new uploads is waiting for you
+    AUTORULES_WAITING = "autorules_waiting"  # so are rules on new uploads
     DISK_FULL = "disk_full"  # a folder is fuller than disk_percent
 
 
@@ -50,6 +51,10 @@ WORDS: dict[Code, tuple[str, str]] = {
     Code.AUTOTAG_WAITING: (
         "Tag new uploads is waiting for you on 1 server",
         "Tag new uploads is waiting for you on {n} servers",
+    ),
+    Code.AUTORULES_WAITING: (
+        "Rules on new uploads are waiting for you on 1 server",
+        "Rules on new uploads are waiting for you on {n} servers",
     ),
     Code.DISK_FULL: (
         "1 storage folder over {percent}% full",

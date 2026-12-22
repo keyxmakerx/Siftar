@@ -293,6 +293,34 @@ def stack_rules(rules: Rules) -> list[int]:
     return [i for i, r in enumerate(rules.rules) if r.enabled and r.then.stack]
 
 
+def automatic(rules: Rules) -> Rules:
+    """The part that may run by itself on new uploads: albums and details.
+
+    Never trash, stacks (a burst can be split over two batches), duplicates or
+    album clean-ups. What is left out is switched off, not removed, so a rule
+    keeps its place in the list. The album entries stay, because rules follow
+    them to an album's new name; the job doesn't carry them out."""
+    out = []
+    for r in rules.rules:
+        then = r.then.model_copy(update={"trash": None, "stack": None})
+        does = any(getattr(then, f) is not None for f in ("album", "archive", "favorite", "rating"))
+        out.append(
+            r.model_copy(update={"then": then if does else r.then, "enabled": r.enabled and does})
+        )
+    return rules.model_copy(update={"rules": out, "duplicates": None})
+
+
+def matching(
+    rules: Rules, tags: set[str], asset_type: str, shares: Mapping[str, float] | None = None
+) -> list[int]:
+    """The rules that match, by their place in the list."""
+    return [
+        i
+        for i, r in enumerate(rules.rules)
+        if r.enabled and r.when.matches(tags, asset_type, shares)
+    ]
+
+
 def has_share(rules: Rules) -> bool:
     return any(r.enabled and r.when.share is not None for r in rules.rules)
 

@@ -95,6 +95,9 @@ class RailsConfig(_Strict):
     # Album merges and adoptions per run: items moved plus albums adopted.
     album_cap: int = Field(100, ge=0)
     large_change_ratio: float = Field(0.25, gt=0, le=1)
+    # Rules on new uploads: a rule may match this much more of the last
+    # same_tag_min_assets new items than of the library (0.5 = 50 points).
+    rule_jump_ratio: float = Field(0.5, gt=0, le=1)
 
 
 class BreakerSettings(_Strict):
