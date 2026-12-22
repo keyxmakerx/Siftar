@@ -39,6 +39,7 @@ from ..jobs import (
     create_job,
     recent_dry_run,
 )
+from ..leave import guard as leave_guard
 from ..models import store as mstore
 from ..rails import (
     KillSwitch,
@@ -54,7 +55,7 @@ from . import layer as tag_layer
 from . import registry, scores, settle
 from . import shares as tag_shares
 from .plan import ModelScores, Plan, family_of, plan_tags
-from .safety import held, indicates_minor
+from .safety import held, indicates_minor, left_alone
 from .vocab import LabelRule, Mapping, load_mapping
 from .writer import TagWriter
 
@@ -415,7 +416,7 @@ def _shift(planner: _Planner, writer: TagWriter) -> float:
     after: dict[str, set[str]] = {}
     for aid in planner.all_assets():
         had = writer.written(aid)
-        if not had:
+        if not had or left_alone(planner.conn, planner.instance, aid):
             continue
         before[aid] = planner.now_called(names.get(t, t) for t in had)
         after[aid] = set(planner.plan(aid).tags)
@@ -540,6 +541,12 @@ def run_tag_job(
         with tx(conn):
             settle.note(conn, instance, layer)
 
+    reason = leave_guard.begin(
+        conn, instance, client, runner, whole=scope is None, shown=live and scope is None
+    )
+    if reason is not None:
+        return job_id, runner.pause(reason)
+
     fresh = conn.execute("SELECT batch FROM jobs WHERE id = ?", (job_id,)).fetchone()["batch"] == 0
     if live and fresh:
         try:
@@ -578,6 +585,12 @@ def run_tag_job(
             raise RailTripped(PauseReason.SHIFT)
 
     def work(asset_id: str, batch: int) -> None:
+        if scope is not None:
+            # A new item: no run has looked through the library since it came.
+            leave_guard.look(client, asset_id)
+        if left_alone(conn, instance, asset_id):
+            runner.report.add("assets_left_alone")
+            return
         if scope is not None and scope.prepare is not None:
             scope.prepare(asset_id, runner.report)
         p = planner.plan(asset_id)
@@ -618,7 +631,14 @@ def run_tag_job(
         and result.state is JobState.DONE
         and not result.report.counts().get("assets_failed")
     ):
-        settle.settle(conn, instance, layer, parent, lambda a: planner.plan(a).tags)
+        settle.settle(
+            conn,
+            instance,
+            layer,
+            parent,
+            lambda a: planner.plan(a).tags,
+            lambda a: left_alone(conn, instance, a),
+        )
     return job_id, result
 
 

@@ -30,6 +30,7 @@ from ..db import kv_get, kv_set, tx, utcnow
 from ..immich.client import ImmichClient
 from ..instances import verify
 from ..inventory import seen_since
+from ..leave import store as leave
 from ..safelog import Event, Ref
 from ..tagging import registry
 from ..tagging.job import model_versions
@@ -56,8 +57,9 @@ def version(conn: sqlite3.Connection, cfg: Config, h: Hidden, instance: str) -> 
     held = conn.execute(
         "SELECT COUNT(*) FROM safety_holds WHERE instance = ?", (instance,)
     ).fetchone()[0]
+    alone = leave.fingerprint(conn, instance)
     return hashlib.sha256(
-        json.dumps([h.version(), models, held, seen_since(conn, instance)]).encode()
+        json.dumps([h.version(), models, held, alone, seen_since(conn, instance)]).encode()
     ).hexdigest()[:16]
 
 

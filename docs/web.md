@@ -21,7 +21,7 @@ shows a picture.
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
-| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), server load, AI access, safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), the **Leave alone** list, server load, AI access, safety limits, theme |
 
 The page keeps itself up to date: every 5 seconds, or every 2 while a job runs
 or waits. It changes only what is different, and it waits while you type, press
@@ -174,6 +174,33 @@ its own from **Sign in with a passkey**, without the password.
   up (counts only).
 - The authenticator app's secret is kept in Siftar's database as it is, as
   apps need it to make codes. Keep the `data` folder private.
+
+## Leave alone (Settings > Leave alone)
+
+A list for each Immich server of albums, people and your own tags that Siftar
+never touches. Photos and videos in, of or with them are not tagged, moved,
+copied, stacked, trashed or described, and not shown on the Accuracy page. AI
+apps can't change them, and can't name a tag or album that is on the list.
+
+- Add an album or a person by pasting the address of its page in Immich. Siftar
+  keeps only the id in it. It never reads the name, so the list links to Immich
+  instead. Add a tag by its full name; tags below it count too. Siftar's own
+  tags and albums can't go on the list.
+- It counts at once, also for jobs that run or wait. Every job reads the list
+  from Immich before it starts and every ten minutes, and looks at each item
+  again just before it changes it.
+- What Siftar did to these items before stays, and **Undo** still works on it. A
+  burst or a duplicate group with one of them in it isn't stacked at all.
+- If something on the list can't be read, jobs that would change photos on that
+  server pause: the album was deleted, the person was merged into another, or
+  the API key may not read it. Siftar never goes on as if the list were empty.
+  Put it right or take the entry off, press **Read the list again**, then
+  continue the job.
+- After you take something off, each job needs a new dry run before a real run,
+  because the old one didn't show what happens to those items.
+
+The same page shows how many items the check for people under 18 stopped. See
+[Content that is never tagged](tagging.md#content-that-is-never-tagged).
 
 ## AI access (Settings > AI access)
 

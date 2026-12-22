@@ -55,6 +55,7 @@ from ..jobs import (
     job_row,
     recent_dry_run,
 )
+from ..leave import guard as leave_guard
 from ..models import store as mstore
 from ..models.store import ModelError
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
@@ -416,7 +417,16 @@ def run_judge_job(
         if not questions.can_change_a_tag(j.mapping, j.planner.layer, j.questions):
             rep.add("judge_changes_nothing")
 
+    reason = leave_guard.begin(conn, instance, client, runner, shown=live)
+    if reason is not None:
+        j.finish(reason)
+        return job_id, runner.pause(reason)
+
     def wanted(asset_id: str, first: bool, count: bool) -> bool:
+        if safety.left_alone(conn, instance, asset_id):
+            if count:
+                rep.add("assets_left_alone")
+            return False
         if safety.held(conn, instance, asset_id):
             return j.siftar_was_here(asset_id, tags)
         if not j.missing(asset_id)[0]:
@@ -433,6 +443,9 @@ def run_judge_job(
         for asset_id in j.shuffled()[:SAMPLE_SCAN]:
             if len(out) >= cfg.judge.dry_run_sample:
                 break
+            if safety.left_alone(conn, instance, asset_id):
+                rep.add("assets_left_alone")
+                continue
             look, _ = j.planner.look(asset_id)
             if look is Look.CLEARED:
                 out.append(asset_id)
@@ -526,6 +539,10 @@ def run_judge_job(
     def work(asset_id: str, batch: int) -> None:
         j.check()
         brake()
+        leave_guard.look(client, asset_id)  # before the model sees it
+        if safety.left_alone(conn, instance, asset_id):
+            rep.add("assets_left_alone")
+            return
         look, _ = j.planner.look(asset_id)
         if look is Look.HELD:
             if live:

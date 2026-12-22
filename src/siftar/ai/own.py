@@ -24,6 +24,7 @@ from ..config import Config
 from ..db import kv_get, kv_set, tx, utcnow
 from ..immich.client import ImmichClient
 from ..instances import verify
+from ..leave import store as leave
 from ..safelog import Event, Ref
 from ..tagging.safety import text_flagged
 from . import names
@@ -82,6 +83,15 @@ def stored(conn: sqlite3.Connection, cfg: Config, instance: str) -> Own | None:
     ).fetchall()
     if not rows:
         return None
+    # What the operator put on the leave-alone list, no app can name.
+    leave_tags = {fold(t) for t in leave.ids(conn, instance, leave.Kind.TAG)}
+    leave_albums = leave.ids(conn, instance, leave.Kind.ALBUM)
+    rows = [
+        r
+        for r in rows
+        if r["object_id"] not in leave_albums
+        and not (r["kind"] == "tag" and any(_under(r["title"], t) for t in leave_tags))
+    ]
     h = names.filters(conn, cfg)
     ok = names.album_filter(conn, cfg)
     tags = {r["title"]: r["object_id"] for r in rows if r["kind"] == "tag"}

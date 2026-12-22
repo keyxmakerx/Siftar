@@ -2,7 +2,9 @@
 
 Fixed in code, with no setting. A picture is shown only if
 
-* it is not held for safety (text read in it, a description, speech),
+* it is not held for safety (text read in it, a description, speech, someone
+  who was under 18 when it was taken),
+* it is not on the leave-alone list, and that list has been read as it is now,
 * no score any model ever stored for it, in any version, switched on or not,
   trips the minor-safety filter, and
 * every active model with child-safety labels that looks at pictures has
@@ -23,6 +25,7 @@ from collections.abc import Mapping as MappingT
 
 from ..config import Config
 from ..failures import SiftarError
+from ..leave import store as leave
 from ..models.store import ModelStore
 from ..scoring.labels import model_labels
 from ..tagging import safety
@@ -64,6 +67,8 @@ def fingerprint(conn: sqlite3.Connection, mapping: Mapping) -> str:
 def clear(conn: sqlite3.Connection, instance: str, asset_id: str, need: MappingT[str, str]) -> bool:
     """True if the picture passed every check above. Fails closed."""
     if not need or safety.held(conn, instance, asset_id):
+        return False
+    if leave.unread(conn, instance) or leave.listed(conn, instance, asset_id):
         return False
     seen: set[tuple[str, str]] = set()
     rows = conn.execute(

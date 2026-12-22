@@ -49,6 +49,10 @@ probe is treated as a bad asset, not an outage.
 - Pinned identity: each instance's server version and key owner are pinned;
   a change pauses the job.
 
+- Left alone: every client method that changes an item asks the job's guard
+  first (`leave.guard`), and a client without one refuses. Only undo may pass.
+  The job pauses if the leave-alone list can't be read.
+
 ## Code map
 
 | Module | Role |
@@ -62,6 +66,8 @@ probe is treated as a bad asset, not an outage.
 | `jobs` | The runner that fences every asset |
 | `immich.client` | Minimal Immich API client that drops content at parse time |
 | `instances` | Client construction and identity pinning |
+| `leave.store`, `leave.guard` | The leave-alone list and people under 18: what they cover, and the check before every write |
+| `immich.birthdays` | Whether someone was under 18 when an item was taken; only a yes or no leaves it |
 | `inventory` | The first stage of every backfill |
 | `tagging.safety` | The fixed minor-safety filter |
 | `tagging.vocab`, `tagging.plan` | The operator's mapping, and scores to tag paths |

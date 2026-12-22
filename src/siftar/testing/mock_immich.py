@@ -96,6 +96,7 @@ class MockImmich:
     corrupt_originals: set[str] = field(default_factory=set)  # downloads that come back damaged
     upload_status: int | None = None  # fail every upload with this status
     hook: Callable[[httpx.Request], httpx.Response | None] | None = None
+    people_told: bool = True  # answers name the people on an item, with birthdays
     server_ocr: bool = False  # what /server/features says about Immich's own OCR
 
     calls: int = 0
@@ -136,6 +137,15 @@ class MockImmich:
         if self.version[0] < 3:
             return {"ownerId": user_id, "albumUsers": others}
         return {"albumUsers": [{"user": {"id": user_id, "name": CANARY}, "role": "owner"}, *others]}
+
+    def person(self, asset_ids: list[str], *, born: str | None = None) -> str:
+        """Someone the user named in Immich, on these items."""
+        pid = str(uuid.uuid4())
+        for a in asset_ids:
+            self._by_id[a].setdefault("_people", []).append(
+                {"id": pid, "name": f"{CANARY} person", "birthDate": born, "isHidden": False}
+            )
+        return pid
 
     def user_album(self, asset_ids: list[str], *, owner: str | None = None) -> str:
         """An album the user made (tests), named with the canary."""
@@ -222,13 +232,16 @@ class MockImmich:
             return self.videos.get(asset_id, b"video-" + asset_id.encode())
         return self.preview_bytes(asset_id)
 
-    def _fill(self, a: dict[str, Any]) -> dict[str, Any]:
+    def _fill(self, a: dict[str, Any], *, people: bool = False) -> dict[str, Any]:
         """Real checksum and size, worked out when first asked for."""
         if a.get("checksum") == "AAAA":
             data = self.original_bytes(a["id"])
             a["checksum"] = base64.b64encode(hashlib.sha1(data).digest()).decode()  # noqa: S324
             a["exifInfo"]["fileSizeInByte"] = len(data)
-        return {k: v for k, v in a.items() if not k.startswith("_")}
+        out = {k: v for k, v in a.items() if not k.startswith("_")}
+        if people and self.people_told:
+            out["people"] = a.get("_people", [])
+        return out
 
     def by_checksum(self, checksum: str) -> dict[str, Any] | None:
         for a in self.assets:
@@ -621,7 +634,7 @@ class MockImmich:
                 return self._err(self.asset_status[aid])
             for a in self.assets:
                 if a["id"] == aid:
-                    return httpx.Response(200, json=self._fill(a))
+                    return httpx.Response(200, json=self._fill(a, people=True))
             return self._err(404)
         return self._err(404)
 
@@ -650,7 +663,10 @@ class MockImmich:
                     for t in a["tags"]
                 )
             ]
-        items = [self._fill(a) for a in pool[start : start + size]]
+        for person in body.get("personIds") or []:
+            pool = [a for a in pool if any(p["id"] == person for p in a.get("_people", []))]
+        people = bool(body.get("withPeople"))
+        items = [self._fill(a, people=people) for a in pool[start : start + size]]
         more = start + size < len(pool)
         page: dict[str, Any] = {"count": len(items), "items": items, "facets": []}
         if self.cursor_paging:

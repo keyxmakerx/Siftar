@@ -13,6 +13,7 @@ from siftar import worker
 from siftar.ai import changes, marks
 from siftar.db import tx, utcnow
 from siftar.jobs import job_row
+from siftar.leave.guard import UNDO
 from siftar.ledger import Action, Change, record
 from siftar.rails import PAUSE_KV
 from siftar.tagging import layer, safety
@@ -70,6 +71,7 @@ def album(e, title, *, adopted=0, members=()):
             " VALUES ('main', 'album', ?, ?, ?, ?)",
             (aid, adopted, e.job, utcnow()),
         )
+    client.guard = UNDO  # these writes stand for a job that asked
     for a in members:
         client.add_to_album(aid, a)
     return aid, client
@@ -323,9 +325,11 @@ def _apply(e, asset_id, want, *, live=True, **kw):
     from siftar.tagging.writer import TagWriter
 
     job = create_job(e.conn, JobKind.TAG, JobMode.LIVE, instance="main")
+    client = e.factory(e.cfg, "main")
+    client.guard = UNDO
     w = TagWriter(
         e.conn,
-        e.factory(e.cfg, "main"),
+        client,
         "main",
         job_id=job,
         live=live,

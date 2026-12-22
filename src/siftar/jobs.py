@@ -23,6 +23,8 @@ from . import effort, safelog
 from .db import kv_get, kv_set, tx, utcnow
 from .failures import FaultClass, classify, next_retry
 from .health import CircuitBreaker
+from .leave import store as leave_store
+from .leave.store import LeftAlone
 from .rails import KillSwitch, PauseReason, RailTripped
 from .safelog import Event, Level, Ref, Report
 
@@ -162,9 +164,17 @@ def set_state(
 
 
 def recent_dry_run(
-    conn: sqlite3.Connection, kind: JobKind, instance: str, rules_version: str, max_age_h: float
+    conn: sqlite3.Connection,
+    kind: JobKind,
+    instance: str,
+    rules_version: str,
+    max_age_h: float,
+    *,
+    also: tuple[str, ...] = (),
 ) -> bool:
-    """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``."""
+    """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``,
+    and nothing came off the leave-alone list since. ``also``: other servers whose
+    list counts (a transfer reads one server and writes to another)."""
     row = conn.execute(
         "SELECT updated_at FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
         " AND rules_version = ? ORDER BY id DESC LIMIT 1",
@@ -172,6 +182,8 @@ def recent_dry_run(
     ).fetchone()
     if row is None:
         return False
+    if any(leave_store.loosened_since(conn, i, row["updated_at"]) for i in (instance, *also)):
+        return False  # it didn't show what happens to items let go since
     at = _dt.datetime.fromisoformat(row["updated_at"])
     return _dt.datetime.now(_dt.UTC) - at <= _dt.timedelta(hours=max_age_h)
 
@@ -402,6 +414,16 @@ class JobRunner:
                 work(asset_id, batch)
             except (RailTripped, _StopAsked):
                 raise
+            except LeftAlone as left:
+                # Found on the leave-alone list, or a minor on it, just before
+                # the write. Kept, so the next plan knows it too.
+                if left.asset_id is not None:
+                    with tx(self.conn):
+                        leave_store.note(self.conn, left.instance, left.asset_id, left.why)
+                rep.add("assets_left_alone")
+                rep.add("assets_ok")
+                self._tick()
+                return
             except Exception as exc:  # noqa: BLE001
                 fault, code = classify(exc, asset_scoped=True)
                 if fault is FaultClass.SERVICE:

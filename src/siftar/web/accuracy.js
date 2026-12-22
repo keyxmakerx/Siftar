@@ -151,6 +151,13 @@
   function openCard(o, slot) {
     const what = o.kind === "tag" ? `Checking ${o.tag}` : "Quick check";
     const where = o.instance === instanceId() ? "" : ` on ${o.instance}`;
+    if (o.state === "ready" && o.list_unread) {
+      const end = btn("End this check", { kind: "g" });
+      end.addEventListener("click", () => act(end, slot, async () => { await api(`check/rounds/${o.id}/end`, {}); render(true); }));
+      return h("section.card.stack", h("h2", what + where),
+        h("p.say", "No picture is shown until Siftar has read your ", h("a", { href: "#/settings/leave" }, "Leave alone list"), ". That takes a moment after you change it. If it stays like this, look there."),
+        h("div.gate", end), slot);
+    }
     if (o.state === "ready") {
       const go = h("a.btn", { href: "#/accuracy/mark" }, o.answered ? "Carry on" : "Start answering");
       const end = btn("End this check", { kind: "g" });

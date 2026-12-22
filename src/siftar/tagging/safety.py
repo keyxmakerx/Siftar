@@ -139,8 +139,27 @@ def hold(conn, instance: str, asset_id: str, source: str) -> None:  # noqa: ANN0
     )
 
 
+def left_alone(conn, instance: str, asset_id: str) -> bool:  # noqa: ANN001
+    """On the leave-alone list, so nothing about it changes. An item the
+    child-safety filter stops comes first: Siftar's tags still come off it."""
+    from ..leave.store import listed
+    from .scores import safety_flagged
+
+    return (
+        listed(conn, instance, asset_id)
+        and not held(conn, instance, asset_id)
+        and not safety_flagged(conn, instance, asset_id)
+    )
+
+
 def held(conn, instance: str, asset_id: str) -> bool:  # noqa: ANN001
+    """Held by the text or a second opinion, or because it shows someone who was
+    under 18 when it was taken, by the birthdays in Immich (see leave/). The
+    second is worked out again from Immich, so a corrected birthday counts; it
+    never lifts a hold."""
     row = conn.execute(
-        "SELECT 1 FROM safety_holds WHERE instance = ? AND asset_id = ?", (instance, asset_id)
+        "SELECT 1 FROM safety_holds WHERE instance = ? AND asset_id = ?"
+        " UNION ALL SELECT 1 FROM under_18 WHERE instance = ? AND asset_id = ? LIMIT 1",
+        (instance, asset_id, instance, asset_id),
     ).fetchone()
     return row is not None

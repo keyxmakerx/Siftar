@@ -26,6 +26,11 @@ what Siftar did before:
   an item once: if you take its stack apart, it stays apart. Undo takes
   Siftar's stacks apart, unless you changed them.
 
+Items on the leave-alone list are passed over: nothing is done to them, and
+what Siftar did before stays. A stack or duplicate group with one of them in it
+is left out whole. For an item the child-safety filter holds, rules only take
+back what they did.
+
 A live run needs a recent dry run of the same rules, and pauses before any
 write if more than ``large_change_ratio`` of assets would change.
 """
@@ -53,10 +58,11 @@ from ..jobs import (
     create_job,
     recent_dry_run,
 )
+from ..leave import guard as leave_guard
 from ..ledger import Action, Change, current_targets, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import layer as tag_layer
-from ..tagging import registry
+from ..tagging import registry, safety
 from ..tagging import shares as tag_shares
 from . import albums as album_steps
 from . import merged
@@ -268,6 +274,17 @@ def run_rules_job(
     rules = merged.follow(rules, layer)
     names = registry.reverse(conn, instance)
 
+    reason = leave_guard.begin(conn, instance, client, runner, shown=live)
+    if reason is not None:
+        return job_id, runner.pause(reason)
+
+    def alone(asset_id: str) -> bool:
+        return safety.left_alone(conn, instance, asset_id)
+
+    def stopped(asset_id: str) -> bool:
+        """Held by the child-safety filter: rules only take back what they did."""
+        return safety.held(conn, instance, asset_id)
+
     def siftar_tags(asset_id: str, *, with_ai: bool = False) -> set[str]:
         """The tags rules see. ``with_ai``: with what AI apps put on or took off."""
         ids = current_targets(conn, instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE)
@@ -304,6 +321,8 @@ def run_rules_job(
     def to_trash(asset_id: str, asset_type: str) -> bool:
         return (
             trashing
+            and not alone(asset_id)
+            and not stopped(asset_id)
             and wants_trash(
                 rules,
                 siftar_tags(asset_id),
@@ -322,6 +341,9 @@ def run_rules_job(
         done = _siftar_stacked(conn, instance)
         if dup_mode == "stack":
             for ids in dup_groups:
+                if any(alone(a) or stopped(a) for a in ids):
+                    rep.add("dup_left_alone")
+                    continue
                 if any(a in done for a in ids):
                     rep.add("dup_stacked_before")
                     continue
@@ -339,7 +361,7 @@ def run_rules_job(
         )
         for r in rows:
             aid = r["asset_id"]
-            if aid in done or aid in in_dups or to_trash(aid, r["type"]):
+            if aid in done or aid in in_dups or stopped(aid) or to_trash(aid, r["type"]):
                 continue
             tags = siftar_tags(aid)
             for i in stacking:
@@ -354,8 +376,11 @@ def run_rules_job(
             group: list[tuple[float, str]] = []
             for t, aid in [*sorted(per_rule[i]), (float("inf"), "")]:
                 if group and t - group[-1][0] > rules.stack_within_s:
-                    if len(group) >= 2:
-                        ids = [a for _, a in group]
+                    ids = [a for _, a in group]
+                    if any(alone(a) for a in ids):
+                        # One of them is left alone, so all of them are.
+                        rep.add("stacks_left_alone", int(len(ids) >= 2))
+                    elif len(ids) >= 2:
                         out[min(ids)] = ids
                     group = []
                 group.append((t, aid))
@@ -365,6 +390,8 @@ def run_rules_job(
         titles, fields, conflicts = desired(
             rules, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
         )
+        if stopped(asset_id):
+            titles, fields, conflicts = set(), {}, 0
         titles = {rules.resolve(t) for t in titles}
         if dup_album is not None and asset_id in in_dups:
             titles.add(dup_album)
@@ -374,6 +401,8 @@ def run_rules_job(
         return titles, fields, conflicts, have_albums, _holds(conn, instance, asset_id)
 
     def changes(asset_id: str, asset_type: str) -> int:
+        if alone(asset_id):
+            return 0
         if to_trash(asset_id, asset_type):
             return 1
         titles, fields, _, have, holds = plan(asset_id, asset_type)
@@ -420,9 +449,17 @@ def run_rules_job(
         dup_groups = runner.guard(
             lambda: album_steps.duplicate_groups(client, inventoried, rep.add)
         )
+        if dup_mode == "album":
+            whole = [g for g in dup_groups if not any(alone(a) or stopped(a) for a in g)]
+            rep.add("dup_left_alone", len(dup_groups) - len(whole))
+            dup_groups = whole
     in_dups = {a for g in dup_groups for a in g}
     if rules.album_rules("merge"):
-        runner.guard(lambda: steps.plan_merges(inventoried))
+        runner.guard(
+            lambda: steps.plan_merges(
+                inventoried, {a for a in inventoried if alone(a) or stopped(a)}
+            )
+        )
 
     if live:
         row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -562,6 +599,9 @@ def run_rules_job(
         rep.add("items_stacked", len(order))
 
     def work(asset_id: str, batch: int) -> None:
+        if alone(asset_id):
+            rep.add("assets_left_alone")
+            return
         kind = kinds.get(asset_id, "image")
         if sharing and kind == "video" and siftar_tags(asset_id) and not shares_of(asset_id, kind):
             # Tagged before shares were kept: share rules skip it until a tag run.
@@ -616,6 +656,8 @@ def run_rules_job(
             rep.add("fields_restored", sum(1 for f in holds if f not in fields))
             return
 
+        if titles:
+            client.may_change(asset_id)  # before an album is made for it
         budget.acquire()
         want = {album_id(t, batch) for t in titles}
         for aid in sorted(want - have):
@@ -680,7 +722,7 @@ def run_rules_job(
                 rep.add("fields_user_changed")
                 continue
             with tx(conn):
-                client.update_asset(asset_id, **{FIELDS[f]: original})
+                client.update_asset(asset_id, taking_off=True, **{FIELDS[f]: original})
                 record(
                     conn,
                     job_id,

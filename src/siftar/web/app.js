@@ -151,7 +151,8 @@
     operator: "Stopped by you",
     siftar_fault: "Siftar hit a problem",
     confirm_large: "Touches a large part of the library",
-    rules_changed: "Rules or tags changed since the dry run",
+    rules_changed: "Rules, tags or the Leave alone list changed since the dry run",
+    leave_alone: "Siftar can't read your Leave alone list (see Settings > Leave alone)",
     target_space: "The target server is nearly full",
     parked_items: "Items set aside after retries",
     destructive_cap: "Reached the limit for removals in one run",
@@ -200,6 +201,11 @@
     assets_failed: "Failed, will retry",
     assets_parked: "Set aside",
     assets_safety_skipped: "Dropped by child-safety filter",
+    assets_left_alone: "Left alone: on your list, or someone under 18",
+    stacks_left_alone: "Bursts with an item that is left alone, not stacked",
+    dup_left_alone: "Duplicate groups with an item that is left alone",
+    merge_left_alone: "Items left alone, not moved in merges",
+    adopt_left_alone: "Albums on your Leave alone list, not adopted",
     assets_scored: "Items scored",
     assets_sorted: "Items sorted by style",
     examples_used: "Examples learned from",
@@ -391,6 +397,11 @@
     name_not_available: "One of these names can't be used any more.",
     ai_tag: "Type the tag you want to hide.",
     ai_too_many: "That's as many as Siftar keeps. Remove one first.",
+    leave_address: "That isn't the address of an album or person. Open it in Immich and copy the address of the page.",
+    leave_tag: "Type the full name of the tag.",
+    leave_siftars: "That is one of Siftar's own tags or albums. Only your own can go on this list.",
+    leave_there: "That is on the list already.",
+    leave_many: "That's as many as the list holds (200). Take one off first.",
     unauthorised: "That key didn't work.",
     not_found: "That isn't there any more.",
     invalid: "Some of the choices aren't valid.",
@@ -1835,7 +1846,7 @@
 
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
-    if (j.reason === "rules_changed") return "The tag mapping, rules or models changed since its dry run. Start a new dry run to see what they would do now.";
+    if (j.reason === "rules_changed") return "The tag mapping, rules, models or Leave alone list changed since its dry run. Start a new dry run to see what they would do now.";
     if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";

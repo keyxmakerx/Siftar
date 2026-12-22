@@ -9,6 +9,15 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Leave alone**, in Settings: a list of albums, people and your own tags that
+  Siftar never touches. Nothing on it is tagged, moved, copied, stacked or
+  described, or shown on the Accuracy page. What Siftar did before stays, and
+  Undo still works on it. If the list can't be read from Immich, jobs pause.
+- The child-safety filter also stops photos and videos of anyone who was under
+  18 when they were taken, by the birthdays you set in Immich. It is always on,
+  and Siftar's tags come off those items. It only knows people who have a
+  birthday in Immich, and keeps only a yes or no for each item. It needs no new
+  permission.
 - **Server load**, in Settings: let the models work full speed (as before),
   about half or about a quarter of the time. Siftar rests between photos and
   videos to keep to it, on the processor and the graphics card alike. It

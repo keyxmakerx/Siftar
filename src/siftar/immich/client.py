@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -35,11 +35,13 @@ from ..failures import (
     AuthFault,
     ErrorCode,
     FaultClass,
+    InvariantBroken,
     ServiceFault,
     SiftarError,
     classify,
 )
 from ..health import CircuitBreaker
+from .birthdays import under_18
 
 
 class AssetType(enum.StrEnum):
@@ -102,6 +104,47 @@ class _AssetState(AssetRef):
     isFavorite: bool = False  # noqa: N815
     visibility: str = "timeline"
     exifInfo: _Exif | None = None  # noqa: N815 - only the rating is read
+
+
+class _Person(_Lenient):
+    id: str
+    birthDate: str | None = None  # noqa: N815 - only for the yes or no in Seen
+
+
+class _AssetPeople(_AssetWithTags):
+    people: list[_Person] | None = None
+    localDateTime: str | None = None  # noqa: N815
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What decides whether an item is left alone. Birthdays and names of
+    people stay in the parse step."""
+
+    id: str
+    people: frozenset[str]
+    tags: frozenset[str]
+    under_18: bool | None  # someone was, when it was taken (None: not told)
+
+
+def _seen(a: _AssetPeople) -> Seen:
+    minor = None
+    if a.people is not None:
+        minor = under_18([p.birthDate for p in a.people], [a.fileCreatedAt, a.localDateTime])
+    return Seen(
+        id=a.id,
+        people=frozenset(p.id for p in a.people or ()),
+        tags=frozenset(t.id for t in a.tags),
+        under_18=minor,
+    )
+
+
+class WriteCheck(Protocol):
+    """Asked before each write to an item (see siftar.leave.guard)."""
+
+    def may_change(self, asset_ids: list[str], *, taking_off: bool = False) -> None: ...
+
+    def may_use(self, *, album: str | None = None, tags: list[str] | tuple[()] = ()) -> None: ...
 
 
 class _ExifDescription(_Lenient):
@@ -253,6 +296,14 @@ class _SearchResponse(_Lenient):
     assets: _SearchPage
 
 
+class _PeoplePage(_SearchPage):
+    items: list[_AssetPeople]  # type: ignore[assignment]
+
+
+class _PeopleResponse(_Lenient):
+    assets: _PeoplePage
+
+
 class _Version(_Lenient):
     major: int
     minor: int
@@ -299,6 +350,8 @@ class ImmichClient:
             follow_redirects=False,
         )
         self.breaker = breaker
+        # Set by a job that writes. Without one, no item can be changed.
+        self.guard: WriteCheck | None = None
 
     def close(self) -> None:
         self._http.close()
@@ -312,6 +365,15 @@ class ImmichClient:
     def set_key(self, api_key: str) -> None:
         """Swap the key in place (rotation)."""
         self._http.headers["x-api-key"] = api_key
+
+    def may_change(self, *asset_ids: str, taking_off: bool = False) -> WriteCheck:
+        """Raise LeftAlone if one of these items is left alone. Every method
+        below that changes an item asks this first; so does a job before it
+        makes something on the way there (an album, say)."""
+        if self.guard is None:
+            raise InvariantBroken()
+        self.guard.may_change(list(asset_ids), taking_off=taking_off)
+        return self.guard
 
     # -- core request path ------------------------------------------------
 
@@ -495,11 +557,13 @@ class ImmichClient:
         rating = a.exifInfo.rating if a.exifInfo is not None else None
         return AssetState(favorite=a.isFavorite, visibility=a.visibility, rating=rating)
 
-    def update_asset(self, asset_id: str, **fields: Any) -> None:
-        """Set isFavorite, visibility or rating on one asset."""
+    def update_asset(self, asset_id: str, *, taking_off: bool = False, **fields: Any) -> None:
+        """Set isFavorite, visibility or rating on one asset. ``taking_off``:
+        it gets back the value it had before Siftar."""
         allowed = {"isFavorite", "visibility", "rating"}
         if not fields or set(fields) - allowed:
             raise ValueError("unsupported field")
+        self.may_change(asset_id, taking_off=taking_off)
         body = {"ids": [_uuid(asset_id)], **fields}
         self._request("PUT", "/assets", asset_scoped=True, json=body)
 
@@ -512,10 +576,12 @@ class ImmichClient:
         d = a.exifInfo.description if a.exifInfo is not None else None
         return d or ""
 
-    def set_description(self, asset_id: str, text: str) -> None:
-        """Replace the asset's description (see siftar.describe for the rules)."""
+    def set_description(self, asset_id: str, text: str, *, taking_off: bool = False) -> None:
+        """Replace the asset's description (see siftar.describe for the rules).
+        ``taking_off``: a Siftar block comes out and none goes in."""
         if not isinstance(text, str) or len(text) > 64_000:
             raise ValueError("bad description")
+        self.may_change(asset_id, taking_off=taking_off)
         self._request(
             "PUT", f"/assets/{_uuid(asset_id)}", asset_scoped=True, json={"description": text}
         )
@@ -538,6 +604,9 @@ class ImmichClient:
 
     def rename_album(self, album_id: str, title: str) -> None:
         """Give an album a new name. The old name is never read."""
+        if self.guard is None:
+            raise InvariantBroken()
+        self.guard.may_use(album=album_id)
         self._request(
             "PATCH", f"/albums/{_uuid(album_id)}", asset_scoped=False, json={"albumName": title}
         )
@@ -601,6 +670,7 @@ class ImmichClient:
         return [[a.id for a in g.assets] for g in groups]
 
     def add_to_album(self, album_id: str, asset_id: str) -> None:
+        self.may_change(asset_id).may_use(album=album_id)
         self._request(
             "PUT",
             f"/albums/{_uuid(album_id)}/assets",
@@ -609,6 +679,7 @@ class ImmichClient:
         )
 
     def remove_from_album(self, album_id: str, asset_id: str) -> None:
+        self.may_change(asset_id, taking_off=True)
         self._request(
             "DELETE",
             f"/albums/{_uuid(album_id)}/assets",
@@ -621,6 +692,21 @@ class ImmichClient:
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
         a = self._parse(_AssetWithTags, body, asset_scoped=True)
         return a, {t.id for t in a.tags}
+
+    def who_and_what(self, asset_id: str) -> Seen:
+        """The people and tags on one item, and whether someone on it was under 18."""
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        return _seen(self._parse(_AssetPeople, body, asset_scoped=True))
+
+    def iter_people(self, *, page_size: int = 250) -> Iterator[list[Seen]]:
+        """The same for the whole library, a page at a time."""
+        token = None
+        more = {"withPeople": True}
+        while True:
+            page, token = self._search(page_size, token, more, _PeopleResponse)
+            yield [_seen(a) for a in page]
+            if token is None:
+                return
 
     def tags_under(self, parent: str) -> dict[str, str]:
         """Every tag at or below ``parent``: full path -> id. Other tags are dropped unread."""
@@ -673,11 +759,13 @@ class ImmichClient:
         return got
 
     def add_tags(self, asset_id: str, tag_ids: list[str]) -> None:
+        self.may_change(asset_id).may_use(tags=tag_ids)
         body = {"tagIds": [_uuid(t) for t in sorted(tag_ids)], "assetIds": [_uuid(asset_id)]}
         raw = self._request("PUT", "/tags/assets", asset_scoped=True, json=body)
         self._parse(_Count, raw or {}, asset_scoped=True)
 
     def remove_tag(self, asset_id: str, tag_id: str) -> None:
+        self.may_change(asset_id, taking_off=True)
         self._request(
             "DELETE",
             f"/tags/{_uuid(tag_id)}/assets",
@@ -688,6 +776,9 @@ class ImmichClient:
     # -- transfers ----------------------------------------------------------
 
     def source_file(self, asset_id: str) -> SourceFile:
+        """What a copy of this item needs. Asked first, because an item that is
+        left alone isn't copied either."""
+        self.may_change(asset_id)
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
         a = self._parse(_SourceAsset, body, asset_scoped=True)
         ex = a.exifInfo
@@ -742,11 +833,13 @@ class ImmichClient:
 
     def trash(self, asset_ids: list[str]) -> None:
         """Move assets to Immich's trash (recoverable there), never a hard delete."""
+        self.may_change(*asset_ids)
         body = {"ids": [_uuid(a) for a in asset_ids], "force": False}
         self._request("DELETE", "/assets", asset_scoped=True, json=body)
 
     def restore(self, asset_ids: list[str]) -> None:
         """Bring assets back out of Immich's trash."""
+        self.may_change(*asset_ids)
         body = {"ids": [_uuid(a) for a in asset_ids]}
         self._request("POST", "/trash/restore/assets", asset_scoped=True, json=body)
 
@@ -754,6 +847,7 @@ class ImmichClient:
 
     def create_stack(self, asset_ids: list[str]) -> str:
         """Stack these assets; the first one is shown on top."""
+        self.may_change(*asset_ids)
         body = {"assetIds": [_uuid(a) for a in asset_ids]}
         raw = self._request("POST", "/stacks", asset_scoped=True, json=body)
         return self._parse(_StackRef, raw, asset_scoped=True).id
@@ -770,6 +864,7 @@ class ImmichClient:
 
     def delete_stack(self, stack_id: str) -> None:
         """Take a stack apart. The assets themselves stay."""
+        self.may_change(*sorted(self.stack_assets(stack_id) or ()), taking_off=True)
         self._request("DELETE", f"/stacks/{_uuid(stack_id)}", asset_scoped=True)
 
     def free_bytes(self) -> int:
@@ -786,37 +881,44 @@ class ImmichClient:
         start: str | None = None,
         album_id: str | None = None,
         tag_ids: list[str] | None = None,
+        person_id: str | None = None,
     ) -> Iterator[tuple[list[AssetRef], str | None]]:
         """Yield (page of assets, resume token). Supports page and cursor paging.
 
         ``album_id`` limits it to one album, ``tag_ids`` to assets that
-        have all of the tags (a tag below one of them counts as it).
+        have all of the tags (a tag below one of them counts as it),
+        ``person_id`` to assets that show a person.
         """
+        which: dict[str, Any] = {}
+        if updated_after:
+            which["updatedAfter"] = updated_after
+        if album_id:
+            which["albumIds"] = [_uuid(album_id)]
+        if tag_ids:
+            which["tagIds"] = [_uuid(t) for t in tag_ids]
+        if person_id:
+            which["personIds"] = [_uuid(person_id)]
         token = start
         while True:
-            body: dict[str, Any] = {"size": page_size, "withDeleted": False}
-            if updated_after:
-                body["updatedAfter"] = updated_after
-            if album_id:
-                body["albumIds"] = [_uuid(album_id)]
-            if tag_ids:
-                body["tagIds"] = [_uuid(t) for t in tag_ids]
-            if token is not None:
-                if token.startswith("c:"):
-                    body["cursor"] = token[2:]
-                else:
-                    body["page"] = int(token)
-            raw = self._request("POST", "/search/metadata", asset_scoped=False, json=body)
-            page = self._parse(_SearchResponse, raw, asset_scoped=False).assets
-            if page.nextCursor:
-                token = "c:" + page.nextCursor
-            elif page.nextPage:
-                token = page.nextPage
-            else:
-                token = None
-            yield list(page.items), token
+            page, token = self._search(page_size, token, which, _SearchResponse)
+            yield page, token
             if token is None:
                 return
+
+    def _search(
+        self, size: int, token: str | None, which: dict[str, Any], model: type[_Lenient]
+    ) -> tuple[list[Any], str | None]:
+        """One page of a metadata search, and where the next one starts."""
+        body: dict[str, Any] = {"size": size, "withDeleted": False, **which}
+        if token is not None:
+            if token.startswith("c:"):
+                body["cursor"] = token[2:]
+            else:
+                body["page"] = int(token)
+        raw = self._request("POST", "/search/metadata", asset_scoped=False, json=body)
+        page = self._parse(model, raw, asset_scoped=False).assets
+        nxt = "c:" + page.nextCursor if page.nextCursor else page.nextPage or None
+        return list(page.items), nxt
 
 
 class _CheckResult(_Lenient):
