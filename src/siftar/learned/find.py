@@ -135,6 +135,7 @@ class _Search:
     ) -> None:
         self.conn, self.cfg, self.instance, self.runner = conn, cfg, instance, runner
         self.job_id, self.most = job_id, most
+        self.between = runner.between  # while grouping, one that also rests
         self.size = cfg.siftar.batch_size
         self.since = seen_since(conn, instance)
         self.list_version = leave.version(conn, instance)
@@ -253,7 +254,8 @@ class _Search:
             self._save([], code="no_safety_model")
             return [], None
         if cursor == GROUPING:
-            self._group()
+            with self.runner.paced() as self.between:
+                self._group()
             return [], None
         ids = self._page(cursor or "", self.size)
         return ids, (ids[-1] if len(ids) == self.size else GROUPING)
@@ -302,7 +304,7 @@ class _Search:
         out = []
         for i, r in enumerate(rows):
             if i % 500 == 0:
-                self.runner.between()
+                self.between()
             if self._clear(r["asset_id"]):
                 out.append(r["asset_id"])
         return out
@@ -312,7 +314,7 @@ class _Search:
         have: list[str] = []
         rows: list[np.ndarray] = []
         for i in range(0, len(ids), 1000):
-            self.runner.between()
+            self.between()
             got = self.emb.many(ids[i : i + 1000])
             mine = [a for a in ids[i : i + 1000] if a in got]
             have += mine
@@ -338,7 +340,7 @@ class _Search:
             y,
             mean,
             seed=self.job_id,
-            pause=self.runner.between,
+            pause=self.between,
             most=group.MAX_PILES + len(hidden),
         )
         del y

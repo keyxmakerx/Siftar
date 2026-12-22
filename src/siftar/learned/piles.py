@@ -109,10 +109,13 @@ def _recent(at: str | None) -> bool:
 def live(conn: sqlite3.Connection, instance: str) -> bool:
     """Whether a search still needs the embeddings: one that is under way, or one
     that finished or was stopped part way in the last 30 days."""
-    if _finding(conn, instance) is not None:
-        return True
     done = _search(conn, instance)
-    if done is not None and _recent(done["at"]):
+    return (done is not None and _recent(done["at"])) or _begun(conn, instance)
+
+
+def _begun(conn: sqlite3.Connection, instance: str) -> bool:
+    """A search is under way, or was stopped part way in the last 30 days."""
+    if _finding(conn, instance) is not None:
         return True
     begun = conn.execute(
         "SELECT 1 FROM pile_candidates WHERE instance = ? LIMIT 1", (instance,)
@@ -316,24 +319,35 @@ def _delete(conn: sqlite3.Connection, ids: list[int]) -> None:
         conn.execute("DELETE FROM piles WHERE id = ?", (pid,))
 
 
-def _delete_search(conn: sqlite3.Connection, instance: str) -> None:
+def _delete_begun(conn: sqlite3.Connection, instance: str) -> None:
     conn.execute("DELETE FROM pile_candidates WHERE instance = ?", (instance,))
+
+
+def _delete_search(conn: sqlite3.Connection, instance: str) -> None:
+    _delete_begun(conn, instance)
     conn.execute("DELETE FROM pile_searches WHERE instance = ?", (instance,))
 
 
 def tidy(conn: sqlite3.Connection, cfg: Config) -> None:
     """The worker, between jobs: searches older than 30 days go, and so do
-    photos that left Immich."""
+    photos that left Immich. Each goes by its own date: a newer search that is
+    under way or was stopped doesn't keep the piles of the last one."""
     rows = conn.execute(
         "SELECT instance FROM pile_searches UNION SELECT DISTINCT instance FROM pile_candidates"
     ).fetchall()
     for r in rows:
         inst = r["instance"]
-        if live(conn, inst):
+        done = _search(conn, inst)
+        old = done is not None and not _recent(done["at"])
+        begun = _begun(conn, inst)
+        if not old and (begun or done is not None):
             continue
         with tx(conn):
-            _delete(conn, _piles(conn, inst, hidden=False))
-            _delete_search(conn, inst)
+            if old:
+                _delete(conn, _piles(conn, inst, hidden=False))
+                conn.execute("DELETE FROM pile_searches WHERE instance = ?", (inst,))
+            if not begun:
+                _delete_begun(conn, inst)
             embed.drop_unused(conn, inst)
         answers.sweep(conn, cfg)
     _drop_gone(conn)

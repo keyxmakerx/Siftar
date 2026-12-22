@@ -412,6 +412,25 @@ class JobRunner:
         self.check()
         self._beat()
 
+    @contextlib.contextmanager
+    def paced(self) -> Iterator[Callable[[], None]]:
+        """For long work of the whole job, done in blocks. Yields a function to
+        call between two blocks: it stops there if asked to, and rests as after
+        an item (see effort.py)."""
+        with contextlib.ExitStack() as turn:
+            turn.enter_context(self._turn())
+            began = self._clock()
+
+            def between() -> None:
+                nonlocal began
+                self.between()
+                self._rest(self._clock() - began)
+                turn.close()  # another model may work now
+                turn.enter_context(self._turn())
+                began = self._clock()
+
+            yield between
+
     def pause(self, reason: PauseReason) -> JobResult:
         """Pause the job before it starts (a pre-flight check tripped)."""
         return self._pause(reason)

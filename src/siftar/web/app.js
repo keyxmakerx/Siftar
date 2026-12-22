@@ -541,7 +541,7 @@
     // piles of photos without tags
     piles_busy: "A search is already under way. Wait for it, or stop it first.",
     piles_old: "These piles are out of date. Search again.",
-    pile_too_few: "Too few photos of this pile are left to learn from. Siftar needs at least 20 different ones. Nothing was changed.",
+    pile_too_few: "Too few photos of this pile are left to learn from. Siftar needs at least 20. Nothing was changed.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
     check_not_open: "That check isn't open any more, or this picture was already answered.",

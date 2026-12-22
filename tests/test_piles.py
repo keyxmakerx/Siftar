@@ -18,7 +18,7 @@ from test_check import SEES
 from test_learned import ADMIN, ML_URL, MODEL, NAME
 from test_teach import ALBUM, TEnv
 
-from siftar import carry_on, worker
+from siftar import carry_on, effort, worker
 from siftar.api.app import create_app
 from siftar.check import pictures
 from siftar.db import tx, utcnow
@@ -317,6 +317,54 @@ def _stop_after(env, monkeypatch, n: int) -> int:
     return jid
 
 
+@pytest.mark.parametrize(("level", "times"), [("full", 0), ("half", 1), ("quarter", 3)])
+def test_comparing_rests_as_the_server_load_says(env, monkeypatch, level, times):
+    jid = piles.start(env.conn, env.cfg, "main", 0)
+    with tx(env.conn):
+        effort.set_level(env.conn, effort.Effort(level))
+    rested = []
+
+    def busy(y, mean, *, pause, **kw):  # noqa: ANN001, ANN003, ANN202
+        pause()
+        for _ in range(3):
+            env.clock.t += 8  # a block
+            assert effort.TURN.locked() == (level != "full")
+            began = env.clock()
+            pause()
+            rested.append(env.clock() - began)
+        return []
+
+    monkeypatch.setattr(group, "find", busy)
+    assert env.run(jid).state is JobState.DONE
+    assert rested == [8 * times] * 3
+    assert not effort.TURN.locked()
+
+
+def test_a_rest_while_comparing_can_be_stopped(env, monkeypatch):
+    jid = piles.start(env.conn, env.cfg, "main", 0)
+    with tx(env.conn):
+        effort.set_level(env.conn, effort.Effort.QUARTER)
+    real, began = env.clock.sleep, []
+
+    def sleep(s: float) -> None:
+        real(s)
+        if began:  # in the rest after the block
+            with tx(env.conn):
+                ask_stop(env.conn, jid)
+
+    def busy(y, mean, *, pause, **kw):  # noqa: ANN001, ANN003, ANN202
+        env.clock.t += 60
+        began.append(env.clock())
+        pause()
+        raise AssertionError("not stopped")
+
+    monkeypatch.setattr(env.clock, "sleep", sleep)
+    monkeypatch.setattr(group, "find", busy)
+    assert env.run(jid).state is JobState.FAILED
+    assert env.clock() - began[0] < 10  # of a rest of 180 seconds
+    assert not effort.TURN.locked()
+
+
 def test_a_stopped_search_goes_on_where_it_was(env, monkeypatch):
     jid = _stop_after(env, monkeypatch, 40)
     row = job_row(env.conn, jid)
@@ -607,6 +655,30 @@ def test_records_are_kept_for_thirty_days_or_while_a_tag_needs_them(env, monkeyp
     _age(env, 31)
     piles.tidy(env.conn, env.cfg)
     assert not env.embeddings()
+
+
+@pytest.mark.parametrize("state", ["stopped", "paused"])
+def test_a_newer_search_does_not_keep_old_piles(env, monkeypatch, state):
+    env.find()
+    hidden = env.piles()[1]["id"]
+    piles.hide(env.conn, env.cfg, hidden)
+    jid = _stop_after(env, monkeypatch, 40)
+    if state == "paused":
+        with tx(env.conn):
+            env.conn.execute("UPDATE jobs SET state = 'paused' WHERE id = ?", (jid,))
+    begun = env.conn.execute("SELECT COUNT(*) FROM pile_candidates").fetchone()[0]
+    assert begun and len(env.piles()) == 1
+    old = (dt.datetime.now(dt.UTC) - dt.timedelta(days=31)).isoformat(timespec="seconds")
+    with tx(env.conn):
+        env.conn.execute("UPDATE pile_searches SET at = ?", (old,))
+    piles.tidy(env.conn, env.cfg)
+    v = piles.view(env.conn, env.cfg, "main")
+    assert not v["piles"] and v["search"] is None
+    left = {r["pile_id"] for r in env.conn.execute("SELECT pile_id FROM pile_items")}
+    assert left == {hidden}  # only what was marked as not useful
+    # What the newer search has so far stays, and so do the records it needs.
+    assert env.conn.execute("SELECT COUNT(*) FROM pile_candidates").fetchone()[0] == begun
+    assert env.embeddings()
 
 
 def test_an_own_tag_keeps_the_records_and_a_search_does_after_it(env):

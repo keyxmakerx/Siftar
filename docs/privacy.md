@@ -68,7 +68,8 @@ each. They go nowhere else.
 
 - The child-safety check and the Leave alone list come first. A photo that
   isn't clear is never sent for this and is in no pile and no pile's size. The
-  job's report has one number for all that were kept back, without the reasons.
+  job's report has two numbers: how many the child-safety check kept back,
+  without the reasons, and how many were left alone.
 - The database holds which item ids are in which pile, your answers about them,
   and the embeddings. All of it goes 30 days after the search, or at once with
   **Forget these piles**, except the embeddings while one of your own tags on
