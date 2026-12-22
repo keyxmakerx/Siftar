@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess  # noqa: S404 - fixed argument lists, no shell
 import tempfile
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -272,6 +273,11 @@ class Read:
     scene: str  # "cuts", "even" (no cuts found or off) or "fell_back"
 
 
+# One video at a time is held on disk, also with several models at work: the
+# folder is a small RAM disk in the example compose file.
+_one_video = threading.Lock()
+
+
 def read_frames(
     fetch_to: Callable[[Path, int], int],
     vc: VideoConfig,
@@ -284,7 +290,7 @@ def read_frames(
     if tools is None:
         raise FileNotFoundError("ffmpeg")
     ffmpeg, ffprobe = tools
-    with tempfile.TemporaryDirectory(prefix="siftar-", dir=vc.tmp_dir) as tmp:
+    with _one_video, tempfile.TemporaryDirectory(prefix="siftar-", dir=vc.tmp_dir) as tmp:
         os.chmod(tmp, 0o700)
         path = Path(tmp) / "v"
         fetch_to(path, vc.max_bytes)

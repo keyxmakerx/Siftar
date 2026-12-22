@@ -7,12 +7,15 @@ counts and states for the page. ``start`` queues the first job, and the worker
 calls ``go_on`` after each one, which queues the next. It stops at the dry
 run: writing to Immich always takes a separate press of Write for real.
 
+If the operator lets several models work at once (Settings), that many score
+jobs are queued together; the preview still waits for all of them.
+
 The models are the ones the mapping uses, and any other that is switched on and
 knows child-safety labels: it adds no tags, but what it flags gets none either.
 
-Each job is made only when the one before it is done, so a job that pauses,
-fails or is stopped holds up the ones after it instead of letting the preview
-run on half the scores. Every job here is an ordinary one, with the ordinary
+Each job is made only when there is a place for it, so a job that pauses, fails
+or is stopped holds up the ones after it instead of letting the preview run on
+half the scores. Every job here is an ordinary one, with the ordinary
 checks, and none of them writes to Immich.
 """
 
@@ -23,7 +26,7 @@ import sqlite3
 import time
 from typing import Any
 
-from . import safelog
+from . import effort, safelog
 from .config import Config
 from .db import kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -95,12 +98,13 @@ def _unmapped(conn: sqlite3.Connection, versions: dict[str, str]) -> list[str]:
 # -- the order --------------------------------------------------------------------
 
 
-def _open_run(conn: sqlite3.Connection, instance: str) -> sqlite3.Row | None:
-    """The newest unfinished job that belongs to the steps, if any."""
+def _open_runs(conn: sqlite3.Connection, instance: str) -> list[sqlite3.Row]:
+    """The unfinished jobs that belong to the steps: several only while several
+    models look at photos. Running ones first, then queued, then paused."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE instance = ? AND mode = ? AND state IN (?, ?, ?)"
         " AND kind IN (?, ?, ?)"
-        " ORDER BY id DESC",
+        " ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, id",
         (
             instance,
             JobMode.DRY_RUN.value,
@@ -110,7 +114,7 @@ def _open_run(conn: sqlite3.Connection, instance: str) -> sqlite3.Row | None:
             JobKind.TAG.value,
         ),
     )
-    return next((r for r in rows if _params(r).get("steps")), None)
+    return [r for r in rows if _params(r).get("steps")]
 
 
 def _queue(
@@ -129,56 +133,83 @@ def _queue(
     )
 
 
-def start(conn: sqlite3.Connection, cfg: Config, instance: str) -> tuple[int, int | None]:
+def start(conn: sqlite3.Connection, cfg: Config, instance: str) -> tuple[int, list[int]]:
     """Queue the first step. A run that is paused is given up for the new one.
-    Returns the new job and the one given up, if any."""
+    Returns the new job and the ones given up."""
     why = _blocked(conn, cfg, instance)
     if why is not None:
         raise CannotStart(why)
-    now = _open_run(conn, instance)
-    gave_up = None
-    if now is not None:
-        if now["state"] != JobState.PAUSED.value:
-            raise CannotStart("steps_running")
-        with tx(conn):
-            conn.execute(
-                "UPDATE jobs SET state = 'failed', pause_reason = 'operator', updated_at = ?"
-                " WHERE id = ? AND state = 'paused'",
-                (utcnow(), now["id"]),
-            )
-        gave_up = int(now["id"])
+    now = _open_runs(conn, instance)
+    if any(r["state"] != JobState.PAUSED.value for r in now):
+        raise CannotStart("steps_running")
+    gave_up = [int(r["id"]) for r in now]
     with tx(conn):
+        conn.executemany(
+            "UPDATE jobs SET state = 'failed', pause_reason = 'operator', updated_at = ?"
+            " WHERE id = ? AND state = 'paused'",
+            [(utcnow(), jid) for jid in gave_up],
+        )
         ensure_row(conn, instance)
     return _queue(conn, cfg, instance, JobKind.INVENTORY), gave_up
 
 
-def go_on(conn: sqlite3.Connection, cfg: Config, job_id: int) -> int | None:
-    """After a step's job ended: queue the next one, if it is done and there is
-    one. Models go in name order, each once, so an item that keeps failing
-    can't keep the run going round."""
+def go_on(conn: sqlite3.Connection, cfg: Config, job_id: int) -> list[int]:
+    """After a step's job ended: queue what comes next, if it is done."""
     row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if row is None or row["state"] != JobState.DONE.value or not _params(row).get("steps"):
-        return None
-    kind, instance = JobKind(row["kind"]), row["instance"]
-    if kind not in (JobKind.INVENTORY, JobKind.SCORE) or _open_run(conn, instance) is not None:
-        return None
+        return []
+    if JobKind(row["kind"]) not in (JobKind.INVENTORY, JobKind.SCORE):
+        return []
+    return fill(conn, cfg, row["instance"])
+
+
+def fill(conn: sqlite3.Connection, cfg: Config, instance: str) -> list[int]:
+    """Queue the next models of the run under way, as many as may work at once,
+    or the preview when all of them are done. Models go in name order, each
+    once, so an item that keeps failing can't keep the run going round. Only
+    the worker's main thread calls this, so no model is queued twice."""
+    jobs = [
+        r
+        for r in conn.execute(
+            "SELECT * FROM jobs WHERE instance = ? AND mode = ? AND kind IN (?, ?, ?) ORDER BY id",
+            (
+                instance,
+                JobMode.DRY_RUN.value,
+                JobKind.INVENTORY.value,
+                JobKind.SCORE.value,
+                JobKind.TAG.value,
+            ),
+        )
+        if _params(r).get("steps")
+    ]
+    # A run starts with its library check.
+    first = max((i for i, r in enumerate(jobs) if r["kind"] == JobKind.INVENTORY.value), default=-1)
+    if first < 0 or jobs[first]["state"] != JobState.DONE.value:
+        return []
+    looks = jobs[first + 1 :]
+    if any(r["kind"] == JobKind.TAG.value for r in looks):
+        return []
+    if any(r["state"] in (JobState.PAUSED.value, JobState.FAILED.value) for r in looks):
+        return []
+    busy = sum(r["state"] != JobState.DONE.value for r in looks)
     from .tagging.job import safety_only_models
 
     try:
         m = _mapping(cfg)
         if m is None:
-            return None  # the page says the mapping can't be read
+            return []  # the page says the mapping can't be read
         note_models(conn, cfg)
-        after = str(_params(row).get("model", "")) if kind is JobKind.SCORE else ""
+        after = max((str(_params(r).get("model", "")) for r in looks), default="")
         versions = _versions(conn, m)
         look = {**versions, **safety_only_models(conn, cfg, versions)}
-        model = next((n for n in sorted(look) if n > after), None)
-        if model is not None:
-            return _queue(conn, cfg, instance, JobKind.SCORE, model)
-        return _queue(conn, cfg, instance, JobKind.TAG)
+        left = [n for n in sorted(look) if n > after]
+        if left:
+            room = max(0, effort.models_at_once(conn) - busy)
+            return [_queue(conn, cfg, instance, JobKind.SCORE, n) for n in left[:room]]
+        return [] if busy else [_queue(conn, cfg, instance, JobKind.TAG)]
     except (SiftarError, ValueError, OSError) as exc:
         safelog.emit(STEPS_FAILED, **safelog.exc_fields(exc))
-        return None
+        return []
 
 
 # -- which items a model looks at ----------------------------------------------------
@@ -376,11 +407,12 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     models = [{**x, "safety_only": x["name"] in safety_only} for x in looked]
     blocked = _blocked(conn, cfg, instance)
     preview = _preview(conn, cfg, instance, m)
-    run = _open_run(conn, instance)
+    runs = _open_runs(conn, instance)
     left = any(x["seen"] + x["failed"] < x["total"] for x in models)
     written = (preview or {}).get("written")
-    if run is not None:
-        nxt = "paused" if run["state"] == JobState.PAUSED.value else "running"
+    if runs:
+        # Running ones come first: paused only if nothing else is going on.
+        nxt = "paused" if runs[0]["state"] == JobState.PAUSED.value else "running"
     elif blocked is not None:
         nxt = "blocked"
     elif written and written["state"] in OPEN:
@@ -393,6 +425,15 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         nxt = "start" if written["undone"] else "done"
     else:
         nxt = "review"
+    run_docs = [
+        {
+            "job": int(r["id"]),
+            "kind": r["kind"],
+            "state": r["state"],
+            "model": _params(r).get("model"),
+        }
+        for r in runs
+    ]
     return {
         "instance": instance,
         "next": nxt,
@@ -401,12 +442,6 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         "models": models,
         "not_mapped": [n for n in _unmapped(conn, versions) if n not in safety_only],
         "preview": preview,
-        "run": None
-        if run is None
-        else {
-            "job": int(run["id"]),
-            "kind": run["kind"],
-            "state": run["state"],
-            "model": _params(run).get("model"),
-        },
+        "run": run_docs[0] if run_docs else None,
+        "runs": run_docs,  # more than one while several models look at once
     }
