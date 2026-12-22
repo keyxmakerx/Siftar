@@ -66,6 +66,7 @@ from ..jobs import (
     job_row,
 )
 from ..learned import LEARNED_FAMILY
+from ..leave import guard as leave_guard
 from ..ledger import Action, Change, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..rules import albums as album_steps
@@ -738,6 +739,9 @@ def run_change_job(
         if live and fresh and r["decided_at"] <= _iso(_now() - YES_FOR):
             _set(conn, cid, state=State.EXPIRED.value)
             raise RailTripped(PauseReason.OPERATOR)
+        reason = leave_guard.begin(conn, instance, client, runner)
+        if reason is not None:
+            raise RailTripped(reason)
         runner.guard(same_own)
         whole = body["op"] in ("album_new", "album_rename")
         if not live and fresh and not whole:

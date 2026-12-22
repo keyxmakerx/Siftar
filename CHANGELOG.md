@@ -13,6 +13,19 @@ notes on the GitHub releases page.
   at your photos at the same time, on a server with memory to spare. It stays
   one at a time unless you change it. Jobs that write to Immich still run one
   at a time. If the worker runs out of memory, it goes back to one by itself.
+- **Leave alone**, in Settings: a list of albums, people and your own tags that
+  Siftar never touches. Nothing on it is tagged, moved, copied, stacked or
+  described, or shown on the Accuracy page. What Siftar did before stays, and
+  Undo still works on it. If the list can't be read from Immich, jobs pause.
+- The child-safety filter also stops photos and videos of anyone who was under
+  18 when they were taken, by the birthdays you set in Immich. It is always on,
+  and Siftar's tags come off those items. It only knows people who have a
+  birthday in Immich, and keeps only a yes or no for each item. It needs no new
+  permission. **If your library has birthdays of children**, two things change:
+  - The first tag and rules runs after this update take Siftar's tags and album
+    changes off those items.
+  - Transfers no longer copy or move those items. Before, they did, even when a
+    model had flagged an item. In move mode they stay on the source server.
 
 ## [0.1.0-beta.9] - 2026-12-22
 

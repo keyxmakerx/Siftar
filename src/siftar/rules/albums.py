@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from ..ai import marks
 from ..db import tx, utcnow
 from ..immich.client import ImmichClient
+from ..leave import store as leave
 from ..ledger import Action, Change, record
 from ..rails import PauseReason, RailTripped
 from .model import Rules
@@ -106,6 +107,9 @@ class AlbumSteps:
             if aid in amap.values() or _owned(conn, instance, aid) is not None:
                 self.add("adopt_already_siftar")
                 continue
+            if aid in leave.ids(conn, instance, leave.Kind.ALBUM):
+                self.add("adopt_left_alone")
+                continue
             if existing is None:
                 existing = self.client.album_ids()
             if aid not in existing:
@@ -179,8 +183,9 @@ class AlbumSteps:
 
     # -- merges: who moves where ----------------------------------------------
 
-    def plan_merges(self, inventoried: set[str]) -> None:
-        """Which items sit in a merge's old albums. Ids only, listed once."""
+    def plan_merges(self, inventoried: set[str], alone: set[str]) -> None:
+        """Which items sit in a merge's old albums. Ids only, listed once.
+        Those in ``alone`` stay where they are."""
         conn, instance = self.conn, self.instance
         amap = cached(conn, instance) if self.live else planned(conn, instance, self.rules)
         self.members.clear()
@@ -201,6 +206,9 @@ class AlbumSteps:
                 for asset in self.client.album_members(sid):
                     if asset not in inventoried:
                         self.add("merge_not_inventoried")
+                        continue
+                    if asset in alone:
+                        self.add("merge_left_alone")
                         continue
                     self.members.setdefault(asset, []).append((sid, into))
 

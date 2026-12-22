@@ -52,15 +52,19 @@ def settle(
     layer: Layer,
     parent: str,
     wanted: Callable[[str], frozenset[str]],
+    alone: Callable[[str], bool],
 ) -> None:
     """A full live tag run finished. ``wanted`` plans one item (full paths).
 
     Every item still carrying a gone merge's tag is planned again: the run
     skips items it has no scores for, and those may still hold it wrongly.
-    Planning them can take a while, so only the result is written in a
+    ``alone``: items on the leave-alone list keep the tag they have, and no
+    rule touches them either. Planning can take a while, so only the result is written in a
     transaction."""
     pairs = stale(conn, instance, layer)
-    clean = {t for t in {b for _, b in pairs} if _clean(conn, instance, f"{parent}/{t}", wanted)}
+    clean = {
+        t for t in {b for _, b in pairs} if _clean(conn, instance, f"{parent}/{t}", wanted, alone)
+    }
     if not clean:
         return
     with tx(conn):
@@ -76,6 +80,7 @@ def _clean(
     instance: str,
     path: str,
     wanted: Callable[[str], frozenset[str]],
+    alone: Callable[[str], bool],
 ) -> bool:
     row = conn.execute(
         "SELECT tag_id FROM tag_ids WHERE instance = ? AND value = ?", (instance, path)
@@ -91,7 +96,7 @@ def _clean(
         (instance, Action.TAG_ADD.value, tid),
     ).fetchall()
     return all(
-        path in wanted(r["asset_id"])
+        alone(r["asset_id"]) or path in wanted(r["asset_id"])
         for r in ids
         if tid in current_targets(conn, instance, r["asset_id"], Action.TAG_ADD, Action.TAG_REMOVE)
     )

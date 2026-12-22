@@ -499,6 +499,23 @@ def test_no_picture_is_fetched_before_it_is_cleared(env, conn, clock, monkeypatc
     assert L.read_lease(c2.captions.run_dir) is None and kv_get(conn, state.TESTED_KV) is None
 
 
+def test_pictures_left_alone_are_never_shown_to_the_model(env, conn, clock):
+    """On the leave-alone list, or of someone who was under 18 (see test_leave.py)."""
+    from siftar.leave import store as leave
+
+    c2, client, immich, ids = env
+    on(conn)
+    who = immich.person([ids[0]], born="1980-06-01")
+    leave.add(conn, "main", leave.Kind.PERSON, who, "Siftar")
+    immich.person([ids[1]], born="2015-06-01")
+    looked: list[str] = []
+    real = client.preview
+    client.preview = lambda a: (looked.append(a), real(a))[1]
+    _, res = go(conn, c2, client, clock)
+    assert res.state is JobState.DONE and res.report["assets_left_alone"] == 1
+    assert set(looked) == set(ids[2:])
+
+
 def test_the_gate_is_checked_again_for_every_picture(env, conn, clock):
     """A flag stored after the run began still keeps the picture from the model."""
     c2, client, _, ids = env

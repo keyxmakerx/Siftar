@@ -39,6 +39,7 @@ class PauseReason(enum.StrEnum):
     JUDGE_HOLDS = "judge_holds"  # second opinions: far more pictures held than expected
     CAPTION_ANSWERS = "caption_answers"  # descriptions: the model's answers can't be used
     JUDGE_ANSWERS = "judge_answers"  # second opinions: the model's answers can't be used
+    LEAVE_ALONE = "leave_alone"  # the leave-alone list can't be read from Immich
     WHISPER_MISSING = "whisper_missing"  # speech: no whisper-cli or ffmpeg in this image
 
 

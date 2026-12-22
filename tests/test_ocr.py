@@ -25,6 +25,7 @@ from siftar.describe.job import DryRunRequired, SwitchedOff, set_on
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
 from siftar.jobs import JobKind, JobMode, JobState, create_job
+from siftar.leave.guard import UNDO
 from siftar.ledger import Action
 from siftar.models import store as ms
 from siftar.models.catalogue import CATALOGUE_DIR
@@ -470,6 +471,7 @@ def test_safety_hit_in_text_removes_siftar_tags_and_holds(env, conn, clock, monk
         budget=WriteBudget(WriteLimits()),
         report=Report(JobKind.TAG),
     )
+    client.guard = UNDO  # stands for a tag job that asked
     w.apply(kid, ["Siftar/Scene/Sky"], 1)
     assert "Siftar/Scene/Sky" in immich.tag_values(kid)
     run(conn, c2, client, clock)

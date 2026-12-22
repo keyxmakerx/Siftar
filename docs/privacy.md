@@ -48,7 +48,8 @@ a picture.
 - The child-safety check runs when the sample is drawn, when a picture is
   fetched and each time it is served. A picture that any model ever flagged,
   that is held, or that an active model with the child-safety labels hasn't
-  scored is never shown. Without such a model there are no checks at all.
+  scored is never shown. Neither is one on the Leave alone list, or any at all
+  while a change to that list hasn't been read yet. Without such a model there are no checks at all.
 - Like any memory, a RAM disk can reach the swap file of a machine that is
   short of memory. Encrypt or switch off swap if that matters to you.
 
@@ -103,7 +104,10 @@ If you let an app use your own tags and albums, the database holds the names of
 those for an hour at most, and they are deleted at once when no app may see them
 any more. A change that uses such a name keeps it, and so does the ledger entry
 of a renamed album, so that you can see and undo it. None of these names are ever
-logged. Immich responses are parsed into models
+logged. The Leave alone list holds the ids of albums and people and the names of
+the tags you typed, with the ids of the items they cover. For the check for people
+under 18 it holds only the ids of the items that didn't pass: never a birthday, a
+name, an age or which person it was. Immich responses are parsed into models
 that keep only the fields Siftar needs, so the rest never exists in memory
 beyond the parse.
 

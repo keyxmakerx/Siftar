@@ -122,7 +122,7 @@ class DescribeWriter:
             rep.add("assets_changed_while_reading")
             return None
         with tx(self.conn):
-            self.client.set_description(asset_id, after)
+            self.client.set_description(asset_id, after, taking_off=not body)
             record(
                 self.conn,
                 self.job_id,

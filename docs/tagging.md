@@ -461,6 +461,27 @@ Labels that suggest a minor are checked against a fixed list in
 A tag path that itself names a minor is never written either. There is no
 setting to change this.
 
+The same goes for a photo or video of someone who was under 18 when it was
+taken, by the birthdays in Immich. This only adds to the filter: it never clears
+an item the filter stopped.
+
+- It only knows people who have a birthday in Immich. For anyone else, the
+  labels are all there is.
+- Someone who is under 18 today counts whatever date the item has, so an item
+  with no date taken is covered too. A later scan of an adult's childhood photo
+  isn't, unless you set its date in Immich.
+- The 18th birthday itself still counts, and so does a date Siftar can't read.
+- Each job looks through the library first, at most once an hour, and at each
+  item again before it changes it. Correct a birthday in Immich and the next
+  look counts it.
+- Siftar keeps a yes or no for each item. Birthdays, names and ages are dropped
+  when Immich's answer is read.
+- If Immich doesn't tell about birthdays, Settings > Leave alone says that the
+  check can't run. Everything else goes on.
+
+To have Siftar pass over items for any other reason, use the
+[Leave alone list](web.md#leave-alone-settings--leave-alone).
+
 ## What the reports show
 
 Counts only: photos changed or unchanged, tags added, removed, kept or

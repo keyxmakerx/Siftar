@@ -622,6 +622,19 @@ def tend_learned(
         safelog.emit(LEARNED_CHECK_FAILED, **safelog.exc_fields(exc))
 
 
+def tend_leave(
+    conn: sqlite3.Connection, cfg: Config, *, client_factory: ClientFactory = _default_client
+) -> None:
+    """The leave-alone list: read it from Immich when it changed."""
+    from .leave.guard import LIST_FAILED, tend
+    from .server_settings import effective
+
+    try:
+        tend(conn, effective(cfg, conn), client_factory)
+    except (SiftarError, KeyError, ValueError, OSError, sqlite3.Error) as exc:
+        safelog.emit(LIST_FAILED, **safelog.exc_fields(exc))
+
+
 def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
     """Accuracy check: delete pictures nobody needs any more, close rounds
     whose job ended badly."""
@@ -663,6 +676,7 @@ def loop(
             last_ping = time.monotonic()
             tend_disk(conn, cfg)
         tend_servers(conn, cfg, keyring, ping=due)
+        tend_leave(conn, cfg)
         tend_learned(conn, cfg)
         tend_check(conn, cfg)
         tend_ai(conn, cfg)

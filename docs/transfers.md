@@ -67,6 +67,9 @@ moving part of live photos, face names, stacks, shared-album membership and
 descriptions edited in Immich (descriptions written into the file travel
 with it). Each is counted on the result page.
 
+Items on the source server's Leave alone list aren't copied or moved, and neither
+are items of someone who was under 18 when they were taken.
+
 ## Undo
 
 Undo moves Siftar's copies to the target's trash, where Immich keeps them

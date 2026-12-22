@@ -38,6 +38,7 @@ from ..jobs import (
     create_job,
     recent_dry_run,
 )
+from ..leave import guard as leave_guard
 from ..rails import KillSwitch, PauseReason, SameTagStop, WriteBudget, WriteLimits
 from ..safelog import Report
 from ..tagging import safety, scores
@@ -188,18 +189,22 @@ def run_describe_job(
         done = len(ids) < want or (not live and seen >= p.sample)
         return ids, (None if done else ids[-1])
 
-    def safety_stop(asset_id: str, before: str, batch: int) -> None:
+    def safety_stop(asset_id: str, before: str, batch: int, *, keep: bool = True) -> None:
         rep.add("assets_safety_skipped")
         if not live:
             return
-        with tx(conn):
-            safety.hold(conn, instance, asset_id, p.kind.value)
+        if keep:
+            with tx(conn):
+                safety.hold(conn, instance, asset_id, p.kind.value)
         # Siftar's own block of this kind comes off, and so do its tags
         # and what AI apps put on it.
         writer.apply(asset_id, before, "", batch)
         tags.apply(asset_id, [], batch, safety_skip=True)
 
     session = p if hasattr(p, "begin") else None
+    reason = leave_guard.begin(conn, instance, client, runner, whole=False, shown=live)
+    if reason is not None:
+        return job_id, runner.pause(reason)
 
     def work(asset_id: str, batch: int) -> None:
         if session is not None:
@@ -207,9 +212,16 @@ def run_describe_job(
         if writer.released(asset_id):
             rep.add("assets_left_to_you")
             return
+        if not safety.left_alone(conn, instance, asset_id):
+            leave_guard.look(client, asset_id)  # before a model reads it
+        if safety.left_alone(conn, instance, asset_id):
+            rep.add("assets_left_alone")
+            return
         before = client.description(asset_id)
-        if safety.held(conn, instance, asset_id) or scores.safety_flagged(conn, instance, asset_id):
-            safety_stop(asset_id, before, batch)
+        flagged = scores.safety_flagged(conn, instance, asset_id)
+        if flagged or safety.held(conn, instance, asset_id):
+            # Held already: a birthday in Immich never becomes a hold for good.
+            safety_stop(asset_id, before, batch, keep=flagged)
             return
         lines = p.read(asset_id, rep)
         body = blocks.clean(lines, max_chars=p.max_chars)

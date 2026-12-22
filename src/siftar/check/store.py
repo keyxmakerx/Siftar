@@ -23,6 +23,7 @@ from ..db import kv_get, kv_set, tx, utcnow
 from ..jobs import JobKind, JobMode, JobState, create_job
 from ..judge import state as judge_state
 from ..learned import is_learned
+from ..leave import store as leave
 from ..rails import PauseReason
 from ..tagging import layer as tag_layer
 from ..tagging.plan import Resolver, judge_may_add
@@ -189,6 +190,9 @@ def next_item(conn: sqlite3.Connection, cfg: Config, round_id: int) -> dict[str,
     if rnd["state"] == "ready" and not gate.round_current(conn, cfg, rnd):
         close(conn, cfg, round_id, "models_changed")
         rnd = round_row(conn, round_id)
+    if rnd["state"] == "ready" and leave.unread(conn, rnd["instance"]):
+        # The leave-alone list changed: no picture until the worker has read it.
+        return {**out, **progress(conn, round_id), "state": "waiting"}
     if rnd["state"] == "ready":
         for it in _items(conn, round_id, "ready"):
             if not gate.may_show(conn, cfg, rnd, it["asset_id"]):
@@ -693,6 +697,7 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
             "state": rnd["state"],
             "job": rnd["job_id"],
             "job_state": job["state"] if job else None,
+            "list_unread": leave.unread(conn, rnd["instance"]),
             **progress(conn, rnd["id"]),
         }
     else:

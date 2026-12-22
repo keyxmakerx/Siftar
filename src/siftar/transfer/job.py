@@ -46,6 +46,7 @@ from ..jobs import (
     create_job,
     recent_dry_run,
 )
+from ..leave import guard as leave_guard
 from ..ledger import Action, Change, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from .spec import TransferSpec, check_roles
@@ -120,7 +121,12 @@ def run_transfer_job(
         ensure_row(conn, spec.target)
     if job_id is None:
         if live and not recent_dry_run(
-            conn, JobKind.TRANSFER, spec.target, version, tc.dry_run_max_age_h
+            conn,
+            JobKind.TRANSFER,
+            spec.target,
+            version,
+            tc.dry_run_max_age_h,
+            also=(spec.source,),
         ):
             raise DryRunRequired()
         job_id = create_job(
@@ -167,6 +173,12 @@ def run_transfer_job(
         **kwargs,
     )
     rep = runner.report
+
+    for name, one in ((spec.source, source), (spec.target, target)):
+        # Each item is looked at before it is copied (source_file asks).
+        reason = leave_guard.begin(conn, name, one, runner, whole=False, shown=live)
+        if reason is not None:
+            return job_id, runner.pause(reason)
 
     tag_ids: list[str] = []
     if spec.tags:

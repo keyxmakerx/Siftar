@@ -24,6 +24,7 @@ from .failures import ErrorCode, SiftarError
 from .immich.client import AssetState, ImmichClient
 from .instances import verify
 from .jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
+from .leave.guard import UNDO
 from .ledger import Action, Change, Entry, entries, inverse, mark_undone, record
 from .rails import KillSwitch, WriteBudget, WriteLimits
 from .safelog import Report
@@ -497,7 +498,15 @@ def run_undo(
                     count(c)
                 mark_undone(conn, e.id, job_id)
 
-    return job_id, runner.run(fetch, work, remaining=lambda c: max(0, len(order) - int(c or 0)))
+    # Undo works on items that are left alone too: it only takes back what Siftar did.
+    before = {n: c.guard for n, c in clients.items()}
+    try:
+        for c in clients.values():
+            c.guard = UNDO
+        return job_id, runner.run(fetch, work, remaining=lambda c: max(0, len(order) - int(c or 0)))
+    finally:
+        for n, c in clients.items():
+            c.guard = before[n]
 
 
 def _undo_block(

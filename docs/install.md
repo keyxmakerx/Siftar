@@ -104,6 +104,7 @@ later and paste it in with **Edit** on the web page.
 | AI access: names and counts | nothing more; if you hide tags, `tag.read` and `asset.read`; if you open your own tags and albums to an app, `tag.read` and `album.read` |
 | AI access: changing tags | `asset.read`, `tag.read`, `tag.create`, `tag.asset` |
 | AI access: changing albums | `asset.read`, `tag.read`, `album.read`, `album.create`, `album.update` (rename), `albumAsset.create`, `albumAsset.delete` |
+| Leave alone list, and the check for people under 18 | `asset.read`; for albums on the list also `album.read`, for tags `tag.read`. No permission for people is needed |
 | Transfers: the source server | `asset.read`, `asset.download`, `album.read`, `tag.read` |
 | Transfers: the target server | `asset.read`, `asset.upload`, `asset.update`, `asset.delete`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` (undo), `server.storage` |
 | Transfers in move mode: also on the source | `asset.delete` |

@@ -233,6 +233,20 @@ def test_new_uploads_are_tagged_in_live_batches(on):
     assert on.view()["state"] == "watching"
 
 
+def test_new_uploads_that_are_left_alone_get_no_tags(on):
+    """On the leave-alone list, or showing someone who was under 18 (see test_leave.py)."""
+    from siftar.leave import store as leave
+
+    who = on.immich.person(on.immich.asset_ids()[:1], born="1980-06-01")
+    leave.add(on.conn, "main", leave.Kind.PERSON, who, "Siftar")
+    new = on.immich.add_uploads(3, updated_at=_later(1))
+    on.immich._by_id[new[0]]["_people"] = [{"id": who, "birthDate": "1980-06-01"}]
+    on.immich.person([new[1]], born="2015-06-01")
+    on.tend()
+    on.work()
+    assert [bool(on.tags(a)) for a in new] == [False, False, True]
+
+
 def test_own_tag_writes_do_not_loop(on):
     """Siftar's tag writes bump updatedAt in Immich. That must not queue the item again."""
     new = on.immich.add_uploads(2, updated_at=_later(1))

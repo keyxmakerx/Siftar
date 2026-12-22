@@ -24,8 +24,9 @@ from ..failures import AssetFault, ErrorCode, SiftarError
 from ..immich.client import ImmichClient
 from ..instances import verify
 from ..jobs import JobResult, JobRunner, JobState, RunnerLimits, job_row
+from ..leave import guard as leave_guard
 from ..rails import KillSwitch
-from ..tagging import scores
+from ..tagging import safety, scores
 from ..tagging.job import _Planner, model_categories, model_versions
 from ..tagging.plan import Resolver
 from ..tagging.safety import flagged, indicates_minor
@@ -70,6 +71,10 @@ def run_check_job(
         probe=client.ping,
         **kw,
     )
+    # Pictures are about to be shown: the leave-alone list must be read first.
+    reason = leave_guard.begin(conn, instance, client, runner)
+    if reason is not None:
+        return job_id, runner.pause(reason)
     part = _Round(conn, cfg, client, rnd, runner, rng or random.SystemRandom())
     result = runner.run(part.fetch, part.work, remaining=part.remaining)
     if result.state is JobState.DONE:
@@ -208,7 +213,9 @@ class _Round:
 
     def _clear(self, asset_id: str) -> bool:
         ok = gate.clear(self.conn, self.instance, asset_id, self.need)
-        if not ok:
+        if not ok and safety.left_alone(self.conn, self.instance, asset_id):
+            self.runner.report.add("assets_left_alone")
+        elif not ok:
             self.runner.report.add("pictures_kept_back_for_safety")
         return ok
 
@@ -300,11 +307,11 @@ class _Round:
         if self._full(it["ord"]):
             self._set(item_id, "dropped", None)
             return
-        if not gate.clear(self.conn, self.instance, it["asset_id"], self.need):
-            self.runner.report.add("pictures_kept_back_for_safety")
-            self._set(item_id, "dropped", None)
-            return
         try:
+            leave_guard.look(self.client, it["asset_id"])
+            if not self._clear(it["asset_id"]):
+                self._set(item_id, "dropped", None)
+                return
             data = pictures.shrink(self.client.preview(it["asset_id"]))
         except AssetFault:
             # Not the item's failure in the usual sense: it is only left out.

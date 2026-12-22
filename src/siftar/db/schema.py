@@ -746,4 +746,30 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX ai_tokens_conn ON ai_tokens(conn_id, kind)
     """,
+    # 25: what Siftar leaves alone (see leave/). "target": an album's or person's
+    # Immich id, or the name of one of the operator's own tags. leave_alone_items:
+    # the items the list covers, as last read. under_18: items that show someone
+    # who was under 18 when they were taken: the yes only, never who or how old.
+    """
+    CREATE TABLE leave_alone (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        kind        TEXT NOT NULL,                  -- album, person, tag
+        target      TEXT NOT NULL,
+        state       TEXT NOT NULL,                  -- new, ok, gone, refused
+        items       INTEGER,
+        added_at    TEXT NOT NULL,
+        UNIQUE (instance, kind, target)
+    );
+    CREATE TABLE leave_alone_items (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE under_18 (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID
+    """,
 ]

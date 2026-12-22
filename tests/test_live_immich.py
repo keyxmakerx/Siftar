@@ -36,9 +36,12 @@ import pytest
 from PIL import Image
 from test_scoring import NAME, install_model
 
+from siftar.db import connect, tx
 from siftar.describe import blocks
 from siftar.health import BreakerConfig, CircuitBreaker
 from siftar.immich.client import ImmichClient
+from siftar.leave import store as leave
+from siftar.leave.guard import UNDO
 from siftar.models.store import ModelStore
 
 URL = os.environ.get("SIFTAR_LIVE_IMMICH", "").rstrip("/")
@@ -58,6 +61,7 @@ USER_TAG = "My own/Tag"
 KEYS = {
     "main": ["Every key", "Tagging", "Rules: albums", "Rules: archive, favourite, rating"]
     + ["Rules: stacks", "Rules: trash", "Rules: rename", "Rules: duplicates as stacks"]
+    + ["Leave alone"]
     + ["Transfers: the source", "Transfers in move mode"],
     "backup": ["Every key", "Transfers: the target"],
 }
@@ -436,6 +440,80 @@ def test_transfer_and_undo(live, mode, colour):
     assert main.snapshot() == before
 
 
+def test_the_leave_alone_list_and_birthdays(live):
+    """People, albums and tags as Immich really tells them, with a key that has
+    only the documented permissions: none for people."""
+    main, s = live.main, live.siftar
+    s.undo("tag", tag_everything(live)[0], "--instance", "main")
+    child, adult = main.ids["Sky"][2], main.ids["Sunset"][0]
+    listed, plain = main.ids["Grass"][0], main.ids["Grass"][1]
+    people = {}
+    for name, born, asset in (("Child", "2015-06-01", child), ("Adult", "1980-06-01", adult)):
+        who = main.call("POST", "/people", json={"name": name, "birthDate": born})["id"]
+        box = {"imageWidth": 64, "imageHeight": 64, "x": 8, "y": 8, "width": 16, "height": 16}
+        main.call("POST", "/faces", json={"assetId": asset, "personId": who, **box})
+        people[name] = who
+    album = main.call("POST", "/albums", json={"albumName": "Mine", "assetIds": [listed]})["id"]
+
+    # Reading alone is enough to know, without person.read.
+    key = main.api_key(documented_permissions(["Leave alone"]))
+    assert "person.read" not in documented_permissions([*KEYS["main"], "Leave alone"])
+    breaker = CircuitBreaker("main", BreakerConfig(consecutive_failures=5, cooldown_s=300))
+    with ImmichClient(URL, key, breaker) as c:
+        told = {x.id: x for page in c.iter_people(page_size=5) for x in page}
+        assert {i for i, x in told.items() if x.under_18} == {child}
+        assert all(x.under_18 is not None for x in told.values())
+        for i, minor in ((child, True), (adult, False), (plain, False)):
+            assert c.who_and_what(i).under_18 is minor
+        assert people["Adult"] in c.who_and_what(adult).people
+        # Someone hidden in Immich's list of people still counts.
+        main.call("PUT", f"/people/{people['Child']}", json={"isHidden": True})
+        told = {x.id for page in c.iter_people() for x in page if x.under_18}
+        assert (told, c.who_and_what(child).under_18) == ({child}, True)
+        main.call("PUT", f"/people/{people['Child']}", json={"isHidden": False})
+        found = [x.id for p, _ in c.iter_assets(person_id=people["Adult"]) for x in p]
+        assert found == [adult]
+        nobody = [
+            x for p, _ in c.iter_assets(person_id="00000000-0000-4000-8000-000000000000") for x in p
+        ]
+        assert nobody == []
+
+    before = main.snapshot()
+    conn = connect(s.home / "data" / "siftar.db")
+    try:
+        with tx(conn):  # as an hour later
+            conn.execute("DELETE FROM kv WHERE key LIKE 'leave.birthdays%'")
+        leave.add(conn, "main", leave.Kind.ALBUM, album, "Siftar")
+        leave.add(conn, "main", leave.Kind.PERSON, people["Adult"], "Siftar")
+        leave.add(conn, "main", leave.Kind.TAG, USER_TAG, "Siftar")
+    finally:
+        conn.close()
+    plan = s("tag", "plan", "--instance", "main")["counts"]
+    alone = {listed, adult, *main.ids["Sky"][:2]}
+    assert plan["assets_left_alone"] == len(alone) and plan["assets_safety_skipped"] == 1
+    done = s("tag", "apply", "--instance", "main")
+    want = {i: dict(v) for i, v in before.items()}
+    for colour, ids in main.ids.items():
+        for i in ids:
+            if i not in alone | {child}:
+                want[i]["tags"] = sorted([*before[i]["tags"], f"Siftar/Scene/{colour}"])
+    settles_at(main, want)
+    s.undo("tag", done["job"], "--instance", "main")
+    settles_at(main, before)
+
+    # An album that is gone stops the next job.
+    main.call("DELETE", f"/albums/{album}")
+    assert s("tag", "plan", "--instance", "main", code=2)["state"] == "paused"
+    conn = connect(s.home / "data" / "siftar.db")
+    try:
+        for e in leave.entries(conn, "main"):
+            leave.remove(conn, e["id"])
+    finally:
+        conn.close()
+    for who in people.values():
+        main.call("DELETE", f"/people/{who}")
+
+
 def test_the_other_calls_siftar_makes(live):
     """Client calls the jobs above don't reach, against the real answers."""
     main = live.main
@@ -443,6 +521,7 @@ def test_the_other_calls_siftar_makes(live):
     a, b = main.ids["Sky"][1], main.ids["Sky"][0]
     breaker = CircuitBreaker("main", BreakerConfig(consecutive_failures=5, cooldown_s=300))
     with ImmichClient(URL, live.keys["main"], breaker) as c:
+        c.guard = UNDO  # stands for the check a job puts in (see test_leave.py)
         assert c.identity().key_owner == main.user_id
         assert c.key_permissions() == documented_permissions(KEYS["main"])
         assert isinstance(c.server_ocr(), bool)

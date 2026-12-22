@@ -16,9 +16,10 @@ from siftar.rules.model import Then, When
 APP_JS = (WEB_DIR / "app.js").read_text()
 ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
 AI_JS = (WEB_DIR / "ai.js").read_text()
+LEAVE_JS = (WEB_DIR / "leave.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
 MOTION = (WEB_DIR / "motion.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + MAP + MOTION
+JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + MAP + MOTION
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
@@ -163,7 +164,7 @@ def test_tag_places_dont_move_or_overlap():
 
 def test_every_progress_bar_has_a_name():
     # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
-    for js in (APP_JS, ACCURACY_JS, AI_JS):
+    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS):
         for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
             assert call[-1] in '`"', call
 

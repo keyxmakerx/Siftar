@@ -89,6 +89,11 @@ for tagging.
   the value it set. When no rule wants that field any more, the old value
   comes back, but only if the field still has the value Siftar set. If you
   changed it yourself, your choice stays and Siftar lets go of it.
+- **Nothing on your Leave alone list** (Settings > Leave alone). What rules did
+  to those items before stays. A burst or duplicate group with one of them in it
+  is left out whole, and an album on the list can't be adopted.
+- For an item the child-safety filter holds, rules only take back what they did
+  before.
 
 ## Trash
 
