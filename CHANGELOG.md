@@ -9,6 +9,10 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Models at once**, in Settings under Server load: let up to four models look
+  at your photos at the same time, on a server with memory to spare. It stays
+  one at a time unless you change it. Jobs that write to Immich still run one
+  at a time. If the worker runs out of memory, it goes back to one by itself.
 - **Leave alone**, in Settings: a list of albums, people and your own tags that
   Siftar never touches. Nothing on it is tagged, moved, copied, stacked or
   described, or shown on the Accuracy page. What Siftar did before stays, and
@@ -22,6 +26,29 @@ notes on the GitHub releases page.
     changes off those items.
   - Transfers no longer copy or move those items. Before, they did, even when a
     model had flagged an item. In move mode they stay on the source server.
+
+## [0.1.0-beta.9] - 2026-12-22
+
+The ninth public beta. The web page has a new look with clearer layouts, also
+on a phone, and a setting for how hard Siftar works your server.
+
+Coming from beta 8, nothing else changes: the compose file, the database
+(version 24) and the Immich API key's permissions stay as they are, so you can
+also go back to beta 8. From an older version, read the notes of the versions
+in between too. As always, it is wise to copy the `data`, `keyring`, `config`,
+`rules` and `secrets` folders while Siftar is stopped.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.9/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.9` (CPU),
+`0.1.0-beta.9-vulkan`, `0.1.0-beta.9-rocm`, and the model converter
+`0.1.0-beta.9-converter`.
+
+### Added
+
 - **Server load**, in Settings: let the models work full speed (as before),
   about half or about a quarter of the time. Siftar rests between photos and
   videos to keep to it, on the processor and the graphics card alike. It
@@ -655,7 +682,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.8...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.9...HEAD
+[0.1.0-beta.9]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.9
 [0.1.0-beta.8]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7
 [0.1.0-beta.6]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.6

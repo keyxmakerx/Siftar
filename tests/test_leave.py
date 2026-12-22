@@ -726,6 +726,8 @@ def test_the_worker_reads_a_new_entry_by_itself(env, logbuf):  # noqa: F811
     tend_leave(env.conn, env.cfg, client_factory=factory)
     v = store.view(env.conn, "main")
     assert env.immich.calls == calls and v["unread"] and not v["reading"]
+    # It may run while models look at photos, so it only ever reads.
+    assert env.immich.writes == 0
 
 
 def test_the_page_links_entries_to_the_servers_address(cfg, conn):

@@ -122,14 +122,17 @@ def worker(conn: sqlite3.Connection) -> dict[str, Any]:
             state = "running" if age <= WORKER_GONE_S else "stopped"
         except (ValueError, TypeError):  # not a time, or one without a zone
             seen = None
-    busy = conn.execute(
-        "SELECT id FROM jobs WHERE state = 'running' ORDER BY id LIMIT 1"
-    ).fetchone()
+    busy = [
+        r["id"] for r in conn.execute("SELECT id FROM jobs WHERE state = 'running' ORDER BY id")
+    ]
+    if state == "stopped":
+        busy = []
     queued = conn.execute("SELECT COUNT(*) FROM jobs WHERE state = 'pending'").fetchone()[0]
     return {
         "state": state,
         "seen_at": seen,
-        "job": busy["id"] if busy and state != "stopped" else None,
+        "job": busy[0] if busy else None,
+        "jobs": busy,  # more than one while several models look at once
         "queued": queued,
     }
 
@@ -187,6 +190,9 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "paused": ks.engaged(),
         "paused_by_you": by_you,
         "effort": effort.level(conn).value,  # how much of the server model jobs may use
+        "models_at_once": effort.models_set(conn),
+        # When the worker went back to one model by itself, if it did.
+        "models_lowered_at": kv_get(conn, effort.LOWERED_KV),
         "write_cap_per_minute": cfg.rails.writes_per_minute,
         "write_cap_per_run": cfg.rails.max_writes_per_run,
         "instances": [

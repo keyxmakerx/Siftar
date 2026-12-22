@@ -5,6 +5,8 @@ claims it, runs it with the same code the CLI uses, and the job row holds
 the outcome. A live tag or rules job whose mapping or rules file changed
 since its dry run is not run: it pauses with ``rules_changed``. So does a
 batch of tag new uploads whose model versions changed since it was queued.
+Jobs run one at a time, except that several models may look at photos at the
+same time, each in a thread of its own, if the operator allows it (see Pool).
 When idle, the worker also tends model updates and tag new uploads; between
 jobs it runs learned tags' example checks.
 """
@@ -13,13 +15,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import queue
 import sqlite3
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import safelog, steps
+from . import effort, safelog, steps
 from .config import Config
 from .db import connect, kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -43,21 +46,36 @@ def _default_client(cfg: Config, instance: str) -> ImmichClient:
     return make_client(cfg, cfg.instance(instance))
 
 
-# The job the worker is running, so a worker that was stopped part way
-# (a restart, an upgrade) can put it back in the queue when it starts again.
+# The jobs the worker is running ("12" or "12,13"), so a worker that was stopped part way
+# (a restart, an upgrade) can put them back in the queue when it starts again.
 CLAIMED_KV = "worker.claimed"
 # How often in a row the worker came back to the same job at the same batch.
 # A job that takes the worker down each time is paused, not tried for ever.
+# "job:batch:tries", one for each job, with commas between.
 RECOVERED_KV = "worker.recovered"
 RECOVER_TRIES = 3
 WORKER_RESUMED = Event("worker.resumed")
 
 
-def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
+def _claimed(conn: sqlite3.Connection) -> list[int]:
+    raw = kv_get(conn, CLAIMED_KV) or ""
+    return [int(x) for x in raw.split(",") if x.isdecimal()]
+
+
+def _note_claimed(conn: sqlite3.Connection, jobs: list[int]) -> None:
+    """Call inside a transaction."""
+    kv_set(conn, CLAIMED_KV, ",".join(str(j) for j in jobs) or None)
+
+
+def claim(
+    conn: sqlite3.Connection, fits: Callable[[sqlite3.Row], bool] | None = None
+) -> sqlite3.Row | None:
+    """Take the oldest queued job. If it doesn't fit next to what is running,
+    take none: a later job never overtakes it."""
     row = conn.execute(
         "SELECT * FROM jobs WHERE state = ? ORDER BY id LIMIT 1", (JobState.PENDING.value,)
     ).fetchone()
-    if row is None:
+    if row is None or (fits is not None and not fits(row)):
         return None
     with tx(conn):
         cur = conn.execute(
@@ -65,37 +83,50 @@ def claim(conn: sqlite3.Connection) -> sqlite3.Row | None:
             (JobState.RUNNING.value, row["id"], JobState.PENDING.value),
         )
         if cur.rowcount == 1:
-            kv_set(conn, CLAIMED_KV, str(int(row["id"])))
+            _note_claimed(conn, [*_claimed(conn), int(row["id"])])
     return row if cur.rowcount == 1 else None
 
 
-def recover(conn: sqlite3.Connection) -> int | None:
-    """At start: a job the worker was running when it stopped goes back in the
-    queue. It carries on from its last saved batch (writes are idempotent).
-    After RECOVER_TRIES starts without finishing a batch it is paused instead.
-    Jobs run from the command line are never touched."""
-    raw = kv_get(conn, CLAIMED_KV)
-    if raw is None or not raw.isdigit():
-        return None
-    job_id = int(raw)
-    row = conn.execute("SELECT state, batch FROM jobs WHERE id = ?", (job_id,)).fetchone()
-    if row is None or row["state"] != JobState.RUNNING.value:
-        with tx(conn):
-            kv_set(conn, CLAIMED_KV, None)
-        return None
-    here = f"{job_id}:{row['batch']}:"
-    last = kv_get(conn, RECOVERED_KV) or ""
-    tries = int(last.removeprefix(here)) + 1 if last.startswith(here) else 1
+def _let_go(conn: sqlite3.Connection, job_id: int) -> None:
+    """Still "running" means it was cut off: leave the note for recover()."""
     with tx(conn):
-        if tries > RECOVER_TRIES:
-            set_state(conn, job_id, JobState.PAUSED, PauseReason.SIFTAR_FAULT)
-            kv_set(conn, RECOVERED_KV, None)
-        else:
-            set_state(conn, job_id, JobState.PENDING)
-            kv_set(conn, RECOVERED_KV, f"{here}{tries}")
-        kv_set(conn, CLAIMED_KV, None)
-    safelog.emit(WORKER_RESUMED, job=Ref(f"job-{job_id}"), tries=tries)
-    return job_id
+        row = conn.execute("SELECT state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None or row["state"] != JobState.RUNNING.value:
+            _note_claimed(conn, [j for j in _claimed(conn) if j != job_id])
+
+
+def recover(conn: sqlite3.Connection) -> list[int]:
+    """At start: the jobs the worker was running when it stopped go back in the
+    queue. They carry on from their last saved batch (writes are idempotent).
+    After RECOVER_TRIES starts without finishing a batch a job is paused instead.
+    Jobs run from the command line are never touched.
+
+    If the worker stopped twice without getting further while several models
+    were at work, the likely cause is memory: it goes back to one at a time."""
+    cut = []
+    for job_id in _claimed(conn):
+        row = conn.execute("SELECT state, batch FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is not None and row["state"] == JobState.RUNNING.value:
+            cut.append((job_id, f"{job_id}:{row['batch']}:"))
+    last = (kv_get(conn, RECOVERED_KV) or "").split(",")
+    notes, all_tries = [], {}
+    with tx(conn):
+        for job_id, here in cut:
+            before = next((x.removeprefix(here) for x in last if x.startswith(here)), "0")
+            tries = all_tries[job_id] = int(before) + 1
+            if tries > RECOVER_TRIES:
+                set_state(conn, job_id, JobState.PAUSED, PauseReason.SIFTAR_FAULT)
+            else:
+                set_state(conn, job_id, JobState.PENDING)
+                notes.append(f"{here}{tries}")
+        if cut:
+            kv_set(conn, RECOVERED_KV, ",".join(notes) or None)
+        if len(cut) > 1 and max(all_tries.values()) > 1:
+            effort.set_models(conn, 1, by_itself=True)
+        _note_claimed(conn, [])
+    for job_id, tries in all_tries.items():
+        safelog.emit(WORKER_RESUMED, job=Ref(f"job-{job_id}"), tries=tries)
+    return list(all_tries)
 
 
 def run_one(
@@ -116,13 +147,85 @@ def run_one(
         steps.go_on(conn, cfg, job_id)
         return job_id
     finally:
-        # Still "running" means it was cut off: leave the note for recover().
-        with tx(conn):
-            conn.execute(
-                "DELETE FROM kv WHERE key = ? AND NOT EXISTS"
-                " (SELECT 1 FROM jobs WHERE id = ? AND state = ?)",
-                (CLAIMED_KV, int(row["id"]), JobState.RUNNING.value),
+        _let_go(conn, int(row["id"]))
+
+
+class Pool:
+    """Runs the queue for ``loop``: one job at a time, or several models at once.
+
+    Only score jobs (a model looking at photos) run side by side: they write
+    nothing to Immich, and each keeps its own scores. Each has its own thread,
+    database connection and Immich client. Everything else runs alone, in the
+    order it was queued. With one model at a time, the default, there is never
+    more than one job.
+    """
+
+    def __init__(
+        self, cfg: Config, *, client_factory: ClientFactory = _default_client, poll_s: float = 1.0
+    ) -> None:
+        self.cfg = cfg
+        self.client_factory = client_factory
+        self.poll_s = poll_s
+        self.running: dict[int, sqlite3.Row] = {}
+        self._ended: queue.SimpleQueue[tuple[int, BaseException | None]] = queue.SimpleQueue()
+        self._room = 1
+
+    def step(self, conn: sqlite3.Connection) -> bool:
+        """Start what may start, then wait until a job has ended. False if
+        there was nothing to do."""
+        while True:
+            self._start(conn)
+            if not self.running:
+                # Any other job runs here, by itself.
+                return run_one(conn, self.cfg, client_factory=self.client_factory) is not None
+            try:
+                job_id, fault = self._ended.get(timeout=self.poll_s)
+            except queue.Empty:
+                continue  # look again: a new job, or a changed setting
+            del self.running[job_id]
+            if fault is not None:
+                raise fault  # as if it had run here: the worker starts again
+            steps.go_on(conn, self.cfg, job_id)
+            return True
+
+    def _start(self, conn: sqlite3.Connection) -> None:
+        room = effort.models_at_once(conn)
+        if room > self._room:
+            # More at once from now on: the run under way needn't wait for its next step.
+            for instance in sorted({r["instance"] for r in self.running.values()}):
+                steps.fill(conn, self.cfg, instance)
+        self._room = room
+
+        def fits(row: sqlite3.Row) -> bool:
+            if row["kind"] != JobKind.SCORE.value:
+                return False
+            same = any(
+                (r["instance"], _model(r)) == (row["instance"], _model(row))
+                for r in self.running.values()
             )
+            return len(self.running) < room and not same
+
+        while (row := claim(conn, fits)) is not None:
+            self.running[int(row["id"])] = row
+            threading.Thread(
+                target=self._work, args=(row,), name=f"job-{int(row['id'])}", daemon=True
+            ).start()
+
+    def _work(self, row: sqlite3.Row) -> None:
+        job_id, fault = int(row["id"]), None
+        try:
+            with contextlib.closing(connect(self.cfg.db_path)) as conn:
+                try:
+                    _run_claimed(conn, self.cfg, row, self.client_factory, None, None)
+                finally:
+                    _let_go(conn, job_id)
+        except BaseException as exc:  # noqa: BLE001 - raised again by step()
+            fault = exc
+        self._ended.put((job_id, fault))
+
+
+def _model(row: sqlite3.Row) -> str:
+    return str(json.loads(row["params"] or "{}").get("model", ""))
 
 
 def _run_claimed(
@@ -566,6 +669,7 @@ def loop(
     keyring = Keyring.for_config(cfg)
     start_alive(cfg.db_path)
     recover(conn)
+    pool = Pool(cfg)
     while True:
         due = time.monotonic() - last_ping >= tend_every_s
         if due:
@@ -576,7 +680,7 @@ def loop(
         tend_learned(conn, cfg)
         tend_check(conn, cfg)
         tend_ai(conn, cfg)
-        if run_one(conn, cfg) is None:
+        if not pool.step(conn):
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()
                 tend_models(conn, cfg)

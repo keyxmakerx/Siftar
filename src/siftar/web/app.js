@@ -770,6 +770,7 @@
     if (W.state === "stopped") return h("p.note.warn", `Queued, but Siftar's worker hasn't checked in for ${span(secsSince(W.seen_at) || 0)}. The job starts when the worker runs again.`);
     if (W.state === "unknown") return h("p.note", "Queued. It starts when Siftar's worker picks it up.");
     const ahead = (S.jobs || []).filter((x) => x.state === "pending" && x.id < j.id).length;
+    if ((W.jobs || []).length > 1) return h("p.note", ahead ? `Queued: starts after the running jobs and ${num(ahead)} more ${ahead === 1 ? "job" : "jobs"} ahead of it.` : "Queued: starts when a running job is done.");
     if (W.job && W.job !== j.id) {
       return h("p.note", ahead ? `Queued: starts after job #${W.job} and ${num(ahead)} more ${ahead === 1 ? "job" : "jobs"} ahead of it.` : `Queued: starts when job #${W.job} is done.`);
     }
@@ -1044,6 +1045,8 @@
   function workerState(W) {
     if (!W || W.state === "unknown") return ["muted", "Worker: not seen yet", "Siftar's worker hasn't checked in yet. Jobs wait in the queue until it does."];
     if (W.state === "stopped") return ["warn", "Worker not running", `Siftar's worker last checked in ${span(secsSince(W.seen_at) || 0)} ago. Jobs wait in the queue until it is running again.`];
+    const many = (W.jobs || []).length;
+    if (many > 1) return ["busy", `Working on ${num(many)} jobs`, W.queued ? `${num(W.queued)} more in the queue.` : "Nothing else in the queue."];
     if (W.job) return ["busy", `Working on job #${W.job}`, W.queued ? `${num(W.queued)} more in the queue.` : "Nothing else in the queue."];
     return ["ok", "Worker: idle", W.queued ? `${num(W.queued)} in the queue, starting now.` : "Ready. Nothing in the queue."];
   }
@@ -1053,7 +1056,7 @@
     const dot = h(kind === "ok" ? "span.dot" : kind === "busy" ? "span.dot.busy" : `span.dot.${kind}`, { "aria-hidden": "true" });
     const inner = [dot, h("span", label)];
     return W && W.job
-      ? h("a.wk", { href: `#/plan/${W.job}`, title }, ...inner)
+      ? h("a.wk", { href: (W.jobs || []).length > 1 ? "#/jobs" : `#/plan/${W.job}`, title }, ...inner)
       : h("span.wk", { title, class: kind === "warn" ? "wk warn" : "wk" }, ...inner);
   }
 
@@ -2167,6 +2170,9 @@
   function stepsCard(v, list) {
     const slot = h("div.slot");
     const run = v.run && list.find((j) => j.id === v.run.job);
+    // More than one while several models look at once (Settings > Server load).
+    const runs = (v.runs || []).map((r) => list.find((j) => j.id === r.job)).filter(Boolean);
+    const several = runs.length > 1;
     const busy = (kind) => v.run && v.run.kind === kind;
     const p = v.preview;
     const w = p && p.written;
@@ -2195,9 +2201,24 @@
         if (v.blocked === "no_models") acts.push(linkBtn("Open Models", "#/models"));
         break;
       case "running":
-        title = at === 0 ? "Finding your photos" : at === 1 ? `${v.run.model || "A model"} is looking at your photos` : "Working out the tags";
+        title = at === 0 ? "Finding your photos" : at === 1 ? (several ? `${one(runs.filter((j) => j.state !== "paused").length, "model")} looking at your photos` : `${v.run.model || "A model"} is looking at your photos`) : "Working out the tags";
         say = "It stops at the preview, so you can check the tags before anything is written.";
-        if (run) {
+        if (several) {
+          const stop = btn("Stop…", { kind: "g", icon: "stop" });
+          stop.addEventListener("click", () => act(stop, slot, async () => {
+            const yes = await confirmDialog({
+              title: `Stop all ${num(runs.length)} models?`,
+              body: ["Each stops after the item it is on. Nothing has been written: these jobs only look."],
+              ok: "Stop them",
+            });
+            if (!yes) return;
+            // One that ended meanwhile needs no stop.
+            for (const j of runs) await api(`jobs/${j.id}/stop`, {}).catch((e) => { if (e.code !== "not_stoppable") throw e; });
+            await refresh();
+          }));
+          if (!runs.every((j) => j.stopping)) acts.push(stop);
+          acts.push(linkBtn("Open jobs", "#/jobs", "o"));
+        } else if (run) {
           acts.push(stopButton(run, (label, opts, fn) => {
             const b = btn(label, opts);
             b.addEventListener("click", () => act(b, slot, async () => { await fn(); await refresh(); }));
@@ -2235,7 +2256,7 @@
     const seen = v.models.filter(LOOKED).length;
     const under = [
       found ? items(total) : "Not yet",
-      at === 1 && run && run.progress && run.progress.total ? `${Math.floor((run.progress.done / run.progress.total) * 100)}%` : v.models.length ? `${num(seen)} of ${one(v.models.length, "model")} done` : "No model yet",
+      at === 1 && !several && run && run.progress && run.progress.total ? `${Math.floor((run.progress.done / run.progress.total) * 100)}%` : v.models.length ? `${num(seen)} of ${one(v.models.length, "model")} done` : "No model yet",
       at === 2 && busy("tag") ? "Working" : previewed ? `${num((p.tags_added || 0) + (p.tags_removed || 0))} changes` : p ? "Out of date" : "Not yet",
       wrote ? "Written" : nothing ? "Nothing to write" : v.next === "writing" ? "Writing" : previewed && w && w.undone ? "Undone" : "After your OK",
     ];
@@ -2248,12 +2269,15 @@
         h("b", t), h("span.note.n", under[i]));
     }));
     const job = run || (v.next === "writing" && list.find((j) => j.id === w.job));
-    const moving = job ? (["running", "paused"].includes(job.state) ? progressBlock(job) : queueLine(job)) : null;
+    const how = (j) => (["running", "paused"].includes(j.state) ? progressBlock(j) : queueLine(j));
+    const moving = several
+      ? h("div.looks", ...runs.map((j) => h("div", h("a", { href: `#/plan/${j.id}` }, j.model || jobTitle(j)), how(j))))
+      : job ? how(job) : null;
     const looks = v.models.length ? h("details.fold", { "data-fold": "looks" },
       h("summary", `What each model has looked at (${num(seen)} of ${num(v.models.length)} done)`),
       h("div.looks", ...v.models.map((m) => lookLine(m)),
         v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null)) : null;
-    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${run ? `${run.id} ${jobNow(run)}` : ""}` },
+    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${(several ? runs : run ? [run] : []).map((j) => `${j.id} ${jobNow(j)}${j.stopping ? " stopping" : ""}`).join(" ")}` },
       h("div.head", h("div.lead", h("h2", title), h("p", say)), h("div.end", ...acts)),
       slot, track, moving, looks);
   }
@@ -2325,7 +2349,7 @@
     if (flow) out.push(stepsCard(flow, list));
     // The steps card shows its own job.
     const writing = flow && flow.next === "writing" ? flow.preview.written.job : null;
-    const others = [...running, ...queued.slice(0, 3)].filter((j) => j.id !== writing && !(flow && flow.run && flow.run.job === j.id));
+    const others = [...running, ...queued.slice(0, 3)].filter((j) => j.id !== writing && !(flow && (flow.runs || []).some((r) => r.job === j.id)));
     for (const r of others) out.push(jobCard(r, () => refresh()));
     if (queued.length > 3) out.push(h("p.note", h("a", { href: "#/jobs" }, `${num(queued.length - 3)} more in the queue`)));
 
@@ -4677,7 +4701,14 @@
     return box;
   }
 
-  function loadCard(now) {
+  function loadCard(st) {
+    const now = st.effort;
+    const at = st.models_at_once || 1;
+    const again = (sel) => {
+      const next = loadCard(st);
+      box.replaceWith(next);
+      next.querySelector(`${sel} .chip.cur`).focus();
+    };
     // Settings doesn't redraw by itself, so the card replaces itself.
     const slot = h("div.slot", { role: "status" });
     const cur = EFFORT.find(([k]) => k === now) || EFFORT[0];
@@ -4686,20 +4717,37 @@
         type: "button", "aria-pressed": k === cur[0] ? "true" : "false",
         onclick: () => act(b, slot, async () => {
           const r = await api("effort", { level: k });
-          if (S.status) S.status.effort = r.effort;
-          const next = loadCard(r.effort);
-          box.replaceWith(next);
-          next.querySelector(".chip.cur").focus();
+          st.effort = r.effort;
+          again(".load");
         }),
       }, label);
       return b;
     });
+    const several = [1, 2, 3, 4].map((n) => {
+      const b = h(n === at ? "button.chip.cur" : "button.chip", {
+        type: "button", "aria-pressed": n === at ? "true" : "false",
+        onclick: () => act(b, slot, async () => {
+          st.models_at_once = (await api("models-at-once", { models: n })).models_at_once;
+          st.models_lowered_at = null;
+          again(".atonce");
+        }),
+      }, n === 1 ? "One at a time" : `Up to ${n}`);
+      return b;
+    });
     const box = card("Server load",
       h("p", "How much of the time Siftar keeps your server busy while models look at your photos and videos."),
-      h("div.chips", { role: "group", "aria-label": "Server load" }, ...chips),
+      h("div.chips.load", { role: "group", "aria-label": "Server load" }, ...chips),
       h("p", cur[2]),
       slot,
-      h("p.note", "A change takes effect right away, also for a job that is running. The tags come out the same. It doesn't change how much memory a model needs, and it doesn't slow down copying between servers or writing tags."));
+      h("p.note", "A change takes effect right away, also for a job that is running. The tags come out the same. It doesn't change how much memory a model needs, and it doesn't slow down copying between servers or writing tags."),
+      h("h3.second", "Models at once"),
+      h("p", "How many models may look at your photos at the same time."),
+      h("div.chips.atonce", { role: "group", "aria-label": "Models at once" }, ...several),
+      st.models_lowered_at ? h("p.note.warn", `Siftar went back to one at a time ${when(st.models_lowered_at)}: its worker stopped twice while several models were running, most likely because it ran out of memory.`) : null,
+      at > 1 && now !== "full" ? h("p.note.warn", "Below full speed, models still work one at a time.") : null,
+      h("p.note", at > 1
+        ? "Each model keeps its own memory, so the worker's memory limit (mem_limit in compose.yaml) must have room for all of them. On one graphics card, or a processor that is already busy, several at once may not finish any sooner. Only looking at photos runs side by side; everything that writes to Immich still runs one job at a time."
+        : "One at a time is right for most servers. More can finish sooner on a server with processor cores and memory to spare."));
     return box;
   }
 
@@ -4707,7 +4755,7 @@
     const st = S.status;
     return [
       card("Look", themeChips()),
-      loadCard(st.effort),
+      loadCard(st),
       card("Safety",
         checkLine("ok", "Write limit", `Up to ${num(st.write_cap_per_minute)} writes a minute and ${num(st.write_cap_per_run)} in one run.`),
         checkLine("ok", "Child-safety filter", "Always on. It can't be turned off."),

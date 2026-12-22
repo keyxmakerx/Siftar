@@ -16,7 +16,7 @@ import enum
 import json
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from . import effort, safelog
@@ -292,10 +292,11 @@ class JobRunner:
                 for asset_id in ids:
                     self.kill.check()
                     self._check_stop()
-                    began, self._waited = self._clock(), 0.0
-                    self._one(asset_id, batch, work, batch_report)
-                    if asset_id != ids[-1] or next_cursor is not None:
-                        self._rest(self._clock() - began - self._waited)
+                    with self._turn():
+                        began, self._waited = self._clock(), 0.0
+                        self._one(asset_id, batch, work, batch_report)
+                        if asset_id != ids[-1] or next_cursor is not None:
+                            self._rest(self._clock() - began - self._waited)
                 self._batch_report = None
                 self.report.merge(batch_report)
                 self._checkpoint(next_cursor, batch, batch_report)
@@ -356,6 +357,26 @@ class JobRunner:
             self.kill.check()
             self._check_stop()
             self._beat()
+
+    @contextlib.contextmanager
+    def _turn(self) -> Iterator[None]:
+        """Below full speed, one model works or rests at a time (see effort.py).
+        Otherwise one model would work through another one's rest."""
+        held = False
+        while self._rests and effort.level(self.conn) is not effort.Effort.FULL:
+            held = effort.TURN.acquire(blocking=False)
+            if held:
+                break
+            self._sleep(REST_STEP_S)
+            self.kill.check()
+            self._check_stop()
+            self._beat()
+            self._tick()
+        try:
+            yield
+        finally:
+            if held:
+                effort.TURN.release()
 
     def _rest(self, worked_s: float) -> None:
         """Leave the server alone for a while after an item, as set on the page."""
@@ -452,27 +473,37 @@ class JobRunner:
         if self.instance is None:
             rep.add("assets_failed")
             return
-        row = self.conn.execute(
-            "SELECT tries FROM assets WHERE instance = ? AND asset_id = ?",
-            (self.instance, asset_id),
-        ).fetchone()
-        tries = (row["tries"] if row else 0) + 1
-        when = next_retry(tries, _dt.datetime.now(_dt.UTC), self.limits.retry_schedule_s)
-        status = AssetStatus.PARKED if when is None else AssetStatus.FAILED
         with tx(self.conn):
-            self.conn.execute(
-                "UPDATE assets SET status = ?, tries = ?, next_retry = ?, error_class = ?,"
-                " error_code = ? WHERE instance = ? AND asset_id = ?",
-                (
-                    status.value,
-                    tries,
-                    when.isoformat(timespec="seconds") if when else None,
-                    FaultClass.ASSET.value,
-                    code,
-                    self.instance,
-                    asset_id,
-                ),
-            )
+            row = self.conn.execute(
+                "SELECT status, tries, next_retry FROM assets WHERE instance = ? AND asset_id = ?",
+                (self.instance, asset_id),
+            ).fetchone()
+            tries = (row["tries"] if row else 0) + 1
+            when = next_retry(tries, _dt.datetime.now(_dt.UTC), self.limits.retry_schedule_s)
+            status = AssetStatus.PARKED if when is None else AssetStatus.FAILED
+            if (
+                self.kind is JobKind.SCORE
+                and row is not None
+                and row["status"] == AssetStatus.FAILED.value
+                and (row["next_retry"] or "") > utcnow()
+            ):
+                # Another model, working at the same time, failed on it just
+                # now. That is one try, not two: it keeps its retry time.
+                tries, status = row["tries"], AssetStatus.FAILED
+            else:
+                self.conn.execute(
+                    "UPDATE assets SET status = ?, tries = ?, next_retry = ?, error_class = ?,"
+                    " error_code = ? WHERE instance = ? AND asset_id = ?",
+                    (
+                        status.value,
+                        tries,
+                        when.isoformat(timespec="seconds") if when else None,
+                        FaultClass.ASSET.value,
+                        code,
+                        self.instance,
+                        asset_id,
+                    ),
+                )
         rep.add("assets_parked" if status is AssetStatus.PARKED else "assets_failed")
         rep.add(f"error.{code}")
         safelog.emit(ASSET_FAILED, job=self._ref(), asset=_safe_ref(asset_id), tries=tries)

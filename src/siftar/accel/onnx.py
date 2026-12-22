@@ -7,6 +7,7 @@ CPU timings.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,24 @@ MIGRAPHX = "MIGraphXExecutionProvider"
 CPU = "CPUExecutionProvider"
 
 _webgpu_registered = False
+# Models that work at the same time (see worker.py) take turns on the graphics
+# card, for loading too: not every provider's sessions are known to be safe to
+# use from several threads, and a card does one thing at a time anyway.
+_gpu = threading.RLock()
+
+
+class _TakesTurns:
+    """A GPU session whose runs wait for the card."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    def run(self, *args: Any, **kw: Any) -> Any:
+        with _gpu:
+            return self._session.run(*args, **kw)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._session, name)
 
 
 @dataclass
@@ -83,9 +102,9 @@ def open_session(
     if backend is Backend.CPU:
         return Opened(_cpu(path, threads), Backend.CPU, False)
     try:
-        if backend is Backend.VULKAN:
-            return Opened(_webgpu(path, threads, device), backend, False)
-        return Opened(_migraphx(path, threads, device), backend, False)
+        with _gpu:
+            open_on = _webgpu if backend is Backend.VULKAN else _migraphx
+            return Opened(_TakesTurns(open_on(path, threads, device)), backend, False)
     except Exception:  # noqa: BLE001 - any GPU failure means: use the CPU
         if not allow_fallback:
             raise

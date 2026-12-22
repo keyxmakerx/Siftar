@@ -118,6 +118,28 @@ the results are the same.
   in `compose.yaml` (and `cpu_threads` in `siftar.toml`).
 - Jobs that run only at night get less done per night.
 
+### Models at once
+
+By default one model looks at your photos at a time, and the next one starts
+when it is done. A server with processor cores and memory to spare can run up
+to four at once: pick a number under **Models at once**.
+
+- Only looking at photos (Look at photos, and that step of Tag your library)
+  runs side by side. Every other job, and everything that writes to Immich,
+  still runs alone. The preview waits until every model is done.
+- Each model keeps its own memory. Raise `mem_limit` (and `cpus`) for the
+  worker in `compose.yaml` first; the example's 6 GB is meant for one model.
+  Each model uses `cpu_threads` threads of its own.
+- On one graphics card the models take turns, so it only helps when the card
+  would otherwise wait for pictures to be fetched and opened. Videos are read
+  one at a time.
+- Below full speed, models work one at a time whatever the number is.
+- A higher number applies within seconds. With a lower one, models already
+  running finish first.
+- If the worker stops twice without getting further while several models run,
+  most likely because memory ran out, Siftar goes back to one at a time and
+  says so here. The jobs carry on by themselves.
+
 ## Immich servers
 
 **Settings → Immich servers** lists every server, whether it was added on the
