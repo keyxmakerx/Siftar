@@ -97,7 +97,7 @@ Their messages go to `/dev/null`; only exit codes are logged.
 
 Ids, scores, plans, the ledger, history and your answers in accuracy checks. No table has a column for a file
 name, path, caption or description. With AI access on, it also keeps the
-names you gave your connections (their keys only as a hash), the tags you hid,
+names you gave your connections (their keys and sign-in tokens only as a hash), the tags you hid,
 the changes AI apps asked for with their reasons, and a list of their last calls.
 If you let an app use your own tags and albums, the database holds the names of
 those for an hour at most, and they are deleted at once when no app may see them

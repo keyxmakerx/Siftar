@@ -7,7 +7,7 @@
 "use strict";
 
 (window.siftarPages = window.siftarPages || []).push((app) => {
-  const { h, btn, pill, card, num, when, api, act, confirmDialog, passwordDialog, checkLine, SETTINGS_SECTIONS } = app;
+  const { h, btn, pill, card, num, when, api, act, confirmDialog, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS } = app;
 
   const PERMS = {
     see_tags: ["See tag names", "The names of Siftar's tags. Your own Immich tags aren't in it."],
@@ -206,6 +206,23 @@
 
   // ------------------------------------------------------------- connections
 
+  // Where an app that signs in stands, and a way to link it again.
+  function linkRow(c, key, slot) {
+    if (!c.link) return null;
+    const again = btn("Link again", { kind: "g", onclick: () => act(again, slot, () => withPassword({
+      title: `Link ${c.name} again?`, body: "For an hour, you can connect it from Claude again. The link you have now keeps working until the new one is made.", ok: "Link again",
+    }, async (password) => {
+      const r = await api(`ai/connections/${c.id}/link`, { password });
+      paint(r, key, checkLine("ok", "Ready to link.", "Press Connect in Claude within the hour."));
+      const now = r.connections.find((x) => x.id === c.id);
+      if (now && now.link) await linkDialog(c.name, now.link.client_id, r);
+    })) });
+    const line = c.link.open_until
+      ? checkLine("warn", c.link.linked ? "Linked. Can be linked again" : "Not linked yet", `Add it in Claude within the hour, with this client ID: ${c.link.client_id}`)
+      : c.link.linked ? checkLine("ok", "Linked to Claude") : checkLine("warn", "Not linked", "Press Link again, then connect it from Claude.");
+    return h("div", line, c.link.open_until ? null : h("div.head", again));
+  }
+
   function connectionCard(v, c) {
     const key = `conn-${c.id}`;
     const slot = slotFor(key);
@@ -224,11 +241,12 @@
       return withPassword({ title: `Set everything to "${label}"?`, body: to === "allowed" ? `${c.name} can then see and change everything in this list without asking, except your own tags and albums. Large changes, and adding to an album other people can see, still ask you first.` : `${c.name}: every permission becomes "${label}", except the one for your own tags and albums.`, ok: "Save" }, save);
     });
     const off = btn("Disconnect", { kind: "x", onclick: () => act(off, slot, async () => {
-      const yes = await confirmDialog({ title: `Disconnect ${c.name}?`, body: "Its key stops working at once. To use the app again, add a new connection.", ok: "Disconnect", danger: true });
+      const yes = await confirmDialog({ title: `Disconnect ${c.name}?`, body: `${c.link ? "Its link" : "Its key"} stops working at once. To use the app again, add a new connection.`, ok: "Disconnect", danger: true });
       if (yes) paint(await api(`ai/connections/${c.id}/disconnect`, {}), "new", checkLine("ok", "Disconnected."));
     }) });
     return h("section.card", h("div.head", h("h2", c.name), h("div.end", off)),
       h("p.note", `Server: ${c.instance}. ${c.last_used ? `Last used ${when(c.last_used)}.` : "Not used yet."}`),
+      linkRow(c, key, slot),
       setAll(all),
       h("div.perms", ...v.permissions.map((p) => {
         const id = `p-${c.id}-${p}`;
@@ -237,15 +255,40 @@
       })), slot);
   }
 
+  // Buttons that copy a text, and the line that says how it went.
+  function copier() {
+    const said = h("p.note", { role: "status" });
+    const copy = (what, text) => btn(`Copy ${what}`, { kind: "g", onclick: async () => {
+      try { await navigator.clipboard.writeText(text); said.textContent = "Copied."; }
+      catch { said.textContent = "Couldn't copy. Select it and copy it by hand."; }
+    } });
+    return [copy, said];
+  }
+
+  function linkDialog(name, id, v) {
+    return new Promise((resolve) => {
+      const url = `${v.public_url}/mcp`;
+      const d = h("dialog.wide", { "aria-labelledby": "ai-l" });
+      const [copy, said] = copier();
+      const done = () => { d.close(); d.remove(); resolve(); };
+      d.append(h("h2", { id: "ai-l" }, `Connect ${name}`),
+        h("p.say", "In Claude, open Customize > Connectors and press Add custom connector. Enter this address, and the client ID as the OAuth client ID (it may be under Advanced settings). Leave the secret empty. Then press Connect: Claude opens Siftar, where you say yes."),
+        h("p.note", "Address"), h("p.key", url),
+        h("p.note", "Client ID"), h("p.key", id),
+        h("div.head", copy("address", url), copy("client ID", id)), said,
+        h("p.note", "You have an hour. After that, press Link again on this page."),
+        h("div.end", btn("Done", { onclick: done })));
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(); });
+      document.body.appendChild(d);
+      d.showModal();
+    });
+  }
+
   function keyDialog(name, key, v) {
     return new Promise((resolve) => {
       const url = `${v.public_url || location.origin}/mcp`;
       const d = h("dialog.wide", { "aria-labelledby": "ai-k" });
-      const said = h("p.note", { role: "status" });
-      const copy = (what, text) => btn(`Copy ${what}`, { kind: "g", onclick: async () => {
-        try { await navigator.clipboard.writeText(text); said.textContent = "Copied."; }
-        catch { said.textContent = "Couldn't copy. Select it and copy it by hand."; }
-      } });
+      const [copy, said] = copier();
       d.append(h("h2", { id: "ai-k" }, `Connect ${name}`),
         h("p.say", "In the AI app, add an MCP server with this address and key. Use the key as a \"Bearer\" token in the Authorization header."),
         h("p.note", "Address"), h("p.key", url),
@@ -266,19 +309,26 @@
     if (!v.servers.length) return card("Connect an AI app", h("p.note", "Add an Immich server first, in Settings > Immich servers."), slot);
     const name = h("input.in", { id: "ai-name", type: "text", maxlength: "60", required: true, autocomplete: "off", placeholder: "For example: Claude on my laptop" });
     const server = h("select.in", { id: "ai-server" }, ...v.servers.map((s) => h("option", { value: s }, s)));
+    const how = h("select.in", { id: "ai-how" },
+      h("option", { value: "key" }, "With a key: Claude Code and other apps"),
+      h("option", { value: "sign", disabled: !v.can_sign_in }, "By signing in: Claude on the web or phone"));
+    const howNote = v.can_sign_in ? null : h("p.note", "Claude on the web or phone needs Siftar at an https address that can be reached from the internet, set as [api] public_url in the settings file.");
     const chosen = Object.fromEntries(v.permissions.map((p) => [p, p === OWN ? "denied" : "ask"]));
     const ownNote = h("p.note.warn", { hidden: true, role: "status" }, OWN_WARNING);
     const b = h("button.btn", { type: "submit" }, "Add connection");
     const form = h("form.ed", { onsubmit: (e) => {
       e.preventDefault();
-      act(b, slot, () => withPassword({ title: `Connect ${name.value.trim()}?`, body: "You get a key to put in the AI app.", ok: "Add connection" }, async (password) => {
-        const r = await api("ai/connections", { name: name.value, instance: server.value, permissions: chosen, password });
-        await keyDialog(name.value.trim(), r.key, r);
+      act(b, slot, () => withPassword({ title: `Connect ${name.value.trim()}?`, body: how.value === "sign" ? "You get an address and a client ID to enter in Claude." : "You get a key to put in the AI app.", ok: "Add connection" }, async (password) => {
+        const signs = how.value === "sign";
+        const r = await api("ai/connections", { name: name.value, instance: server.value, permissions: chosen, signs_in: signs, password });
+        if (signs) await linkDialog(name.value.trim(), r.connections.find((c) => c.id === r.connection).link.client_id, r);
+        else await keyDialog(name.value.trim(), r.key, r);
         r.key = "";
         paint(r, "new", checkLine("ok", "Connection added."));
       }));
     } },
     h("div.g2", h("label.f", { for: "ai-name" }, "Name, for you to tell apps apart", name), h("label.f", { for: "ai-server" }, "Server it may see", server)),
+    h("label.f", { for: "ai-how" }, "How it connects", how), howNote,
     setAll((to) => { for (const p of covered(v, to)) { chosen[p] = to; document.getElementById(`new-${p}`).value = to; } if (to === "denied") ownNote.hidden = true; }),
     h("div.perms", ...v.permissions.map((p) => {
       const id = `new-${p}`;
@@ -397,6 +447,42 @@
     paint(await api("ai"));
     return [root];
   }
+
+  // ------------------------------------------------- an app asks to be linked
+
+  // "/link#/link/<what the app asked for>": /oauth/authorize sends the browser here.
+  // The server checks all of it again; what is shown comes from the server.
+  SCREENS.link = async (arg) => {
+    const box = (...kids) => [h("div.sec", h("section.card", ...kids))];
+    const closed = () => box(h("h2", "This link can't be used"),
+      h("p.say", "It is too old, was used already, or isn't for a connection you made here. Nothing was connected."),
+      h("p.note", "If you were connecting Claude: open Settings > AI access, press Link again at that connection, then Connect in Claude."),
+      h("div.head", h("a.btn", { href: "#/settings/ai" }, "Open AI access")));
+    let ask;
+    try {
+      const raw = atob(String(arg || "").replace(/-/g, "+").replace(/_/g, "/"));
+      ask = JSON.parse(raw);
+    } catch { return closed(); }
+    let v;
+    try { v = await api("ai/oauth/look", ask); } catch (err) {
+      if (err.code === "unauthorised") throw err;
+      return closed();
+    }
+    const go = (r) => location.replace(r.go);
+    if (v.go) { go(v); return box(h("p.note", "Going back to Claude.")); }
+    const slot = h("div", { role: "status" });
+    const yes = btn("Allow", { onclick: () => act(yes, slot, () => withPassword({
+      title: `Link ${v.name}?`, body: `${v.to} can then use Siftar as set below, until you disconnect it.`, ok: "Allow",
+    }, async (password) => go(await api("ai/oauth/allow", { ...ask, password })))) });
+    const no = btn("Cancel", { kind: "g", onclick: () => act(no, slot, async () => go(await api("ai/oauth/deny", ask))) });
+    return box(h("h2", `Let ${v.to} use Siftar?`),
+      h("p.say", `This links your connection "${v.name}" to the Claude account you are signed in to there. Server: ${v.instance}.`),
+      checkLine("warn", "Only go on if you just pressed Connect in Claude yourself", "If someone sent you a link to this page, press Cancel."),
+      h("div.scroll", h("table", h("thead", h("tr", h("th", "It may"), h("th", "Setting"))),
+        h("tbody", ...Object.entries(v.permissions).map(([p, s]) => h("tr", h("td", permName(p)), h("td", SETTINGS.find((x) => x[0] === s)[1])))))),
+      h("p.note", "You can change these at any time in Settings > AI access."),
+      h("div.head", yes, no), slot);
+  };
 
   SETTINGS_SECTIONS.splice(2, 0, ["ai", "AI access", section]);
 });

@@ -173,7 +173,10 @@ def test_route_job_sorts_and_keeps_only_style_names(env, conn, clock, breaker, l
     cols = [r[1] for r in conn.execute("PRAGMA table_info(asset_styles)")]
     assert cols == ["instance", "asset_id", "styles", "confidence", "router", "at"]
     # Embeddings are used and dropped: none are kept, and none are logged.
-    assert "0.995" not in logbuf.getvalue()
+    # (The time of a line is left out: it can end in 00.995.)
+    lines = [json.loads(line) for line in logbuf.getvalue().splitlines()]
+    assert lines and all(line.pop("ts") for line in lines)
+    assert "0.995" not in json.dumps(lines)
     # Done once: a second run sorts nothing and asks for the sentences no more.
     texts = ml.text_calls
     _, again = route(conn, cfg, client, ml, clock, breaker)

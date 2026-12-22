@@ -724,4 +724,26 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, kind, object_id)
     ) WITHOUT ROWID
     """,
+    # 24: AI apps that sign in instead of using a key (see ai/oauth.py).
+    # "client_id": what the operator types into the app (NULL: this connection
+    # has a key). "link_until": until when it may be linked (NULL: it may not).
+    # ai_tokens: codes and tokens as SHA-256 hashes; "bound" is JSON of what a
+    # code is tied to. Used ones stay for a while, to notice them coming back.
+    """
+    ALTER TABLE ai_connections ADD COLUMN client_id TEXT;
+    ALTER TABLE ai_connections ADD COLUMN link_until TEXT;
+    CREATE UNIQUE INDEX ai_connections_client ON ai_connections(client_id);
+    CREATE TABLE ai_tokens (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        conn_id     INTEGER NOT NULL REFERENCES ai_connections(id),
+        kind        TEXT NOT NULL,                  -- code, access or refresh
+        hash        TEXT NOT NULL UNIQUE,
+        bound       TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        expires_at  TEXT NOT NULL,
+        used_at     TEXT,                           -- the first time
+        uses        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX ai_tokens_conn ON ai_tokens(conn_id, kind)
+    """,
 ]

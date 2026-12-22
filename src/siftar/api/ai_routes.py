@@ -12,15 +12,16 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from ..ai import changes, names, store
+from ..ai import changes, names, oauth, store
 from ..ai.hidden import TAG_MAX, Scope
-from ..ai.permissions import Permission, Setting
+from ..ai.permissions import Permission, Setting, read
 from ..ai.store import MAX_HIDDEN, AiRefused, Answer
 from ..auth.store import AuthRefused, require_password
 from ..config import Config
@@ -40,6 +41,23 @@ class ConnectBody(_Body):
     name: str = Field(min_length=1, max_length=200)
     instance: str = Field(min_length=1, max_length=64)
     permissions: dict[Permission, Setting]
+    signs_in: bool = False
+
+
+class LinkBody(_Body):
+    """What the app asked for at /oauth/authorize, as the page passes it on.
+    Checked again from scratch here."""
+
+    client_id: str = Field("", max_length=200)
+    redirect_uri: str = Field("", max_length=2000)
+    response_type: str = Field("", max_length=100)
+    code_challenge: str = Field("", max_length=200)
+    code_challenge_method: str = Field("", max_length=20)
+    resource: str = Field("", max_length=2000)
+    state: str = Field("", max_length=4096)
+
+    def link(self) -> oauth.Link:
+        return oauth.Link(**self.model_dump(exclude={"password"}))
 
 
 class PermissionsBody(_Body):
@@ -119,6 +137,7 @@ def routes(
             "changes": changes.view(conn, cfg),
             "servers": [i.name for i in eff.instances],
             "public_url": cfg.api.public_url,
+            "can_sign_in": oauth.issuer(cfg) is not None,
         }
 
     def get_view(conn, request, body):  # noqa: ANN001, ANN202
@@ -145,9 +164,48 @@ def routes(
     def post_connect(conn, request, body):  # noqa: ANN001, ANN202
         b = ConnectBody.model_validate(body)
         servers(conn).instance(b.instance)  # KeyError -> 404
+        if b.signs_in and oauth.issuer(cfg) is None:
+            raise AiRefused("ai_needs_https")
         require_password(conn, b.password)
-        cid, key = store.create(conn, b.name, b.instance, b.permissions)
-        return JSONResponse({**view(conn), "connection": cid, "key": key}, status_code=201)
+        cid, key = store.create(conn, b.name, b.instance, b.permissions, signs_in=b.signs_in)
+        out = {**view(conn), "connection": cid}
+        return JSONResponse(out if b.signs_in else {**out, "key": key}, status_code=201)
+
+    def post_link_open(conn, request, body):  # noqa: ANN001, ANN202
+        b = _Body.model_validate(body)
+        if oauth.issuer(cfg) is None:
+            raise AiRefused("ai_needs_https")
+        require_password(conn, b.password)
+        oauth.open_window(conn, _id(request))
+        return shown(conn)
+
+    def linking(fn):  # noqa: ANN001, ANN202
+        """An app's request to be linked. What it got wrong goes back to it."""
+
+        def run(conn, request, body):  # noqa: ANN001, ANN202
+            b = LinkBody.model_validate(body)
+            try:
+                return JSONResponse(fn(conn, b, oauth.check(conn, cfg, b.link())))
+            except oauth.LinkRefused as exc:
+                return JSONResponse({"go": oauth.back(cfg, b.link(), error=exc.code)})
+
+        return run
+
+    def link_look(conn, b, r):  # noqa: ANN001, ANN202
+        """What the page asks the operator, from Siftar's own records."""
+        return {
+            "name": r["name"],
+            "instance": r["instance"],
+            "permissions": {p.value: s.value for p, s in read(r["permissions"]).items()},
+            "to": urlsplit(oauth.REDIRECT).hostname,
+        }
+
+    def link_allow(conn, b, r):  # noqa: ANN001, ANN202
+        require_password(conn, b.password)
+        return {"go": oauth.allow(conn, cfg, b.link())}
+
+    def link_deny(conn, b, r):  # noqa: ANN001, ANN202
+        return {"go": oauth.back(cfg, b.link(), error="access_denied")}
 
     def post_permissions(conn, request, body):  # noqa: ANN001, ANN202
         b = PermissionsBody.model_validate(body)
@@ -235,6 +293,10 @@ def routes(
         Route("/api/ai/connections", guarded(post_connect), methods=["POST"]),
         Route("/api/ai/connections/{id}/permissions", guarded(post_permissions), methods=["POST"]),
         Route("/api/ai/connections/{id}/disconnect", guarded(post_revoke), methods=["POST"]),
+        Route("/api/ai/connections/{id}/link", guarded(post_link_open), methods=["POST"]),
+        Route("/api/ai/oauth/look", guarded(linking(link_look)), methods=["POST"]),
+        Route("/api/ai/oauth/allow", guarded(linking(link_allow)), methods=["POST"]),
+        Route("/api/ai/oauth/deny", guarded(linking(link_deny)), methods=["POST"]),
         Route("/api/ai/requests", guarded(post_answers), methods=["POST"]),
         Route("/api/ai/changes", guarded(post_changes), methods=["POST"]),
         Route("/api/ai/hidden/show", guarded(post_show_many), methods=["POST"]),

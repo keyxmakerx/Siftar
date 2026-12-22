@@ -8,9 +8,10 @@ sessions, no streams and no notifications: one JSON answer per request.
 Order of checks, before anything is looked up:
 
 1. A browser's Origin must be the page's own address.
-2. The key in ``Authorization: Bearer`` must be a live connection's. That key
-   works here and nowhere else; the page's cookie and any other key don't
-   work here. While AI access is off, the endpoint isn't there (404).
+2. The key in ``Authorization: Bearer`` must be a live connection's, or the
+   token of one that signed in (see ai/oauth.py). They work here and nowhere
+   else; the page's cookie and any other key don't work here. While AI access
+   is off, the endpoint isn't there (404).
 3. The rate limit of that connection.
 
 Then each tool checks its own permission (ai/store.py), and every name goes
@@ -39,13 +40,14 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .. import __version__
-from ..ai import changes, counts, names, own, store
+from ..ai import changes, counts, names, oauth, own, store
 from ..ai.changes import State
 from ..ai.permissions import Permission, Setting
 from ..ai.store import AiRefused, Connection, Kind, Outcome
 from ..auth.store import AuthRefused
 from ..config import Config
 from . import auth_routes
+from . import oauth as oauth_routes
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18")
@@ -667,11 +669,13 @@ def routes(cfg: Config, db: Callable[[], sqlite3.Connection]) -> list[Route]:
             # wrong keys must never lock a right one out, and 256 random bits
             # can't be guessed. The limit only slows wrong keys down.
             if scheme.lower() == "bearer" and key:
-                c = store.by_key(conn, key.strip())
+                key = key.strip()
+                c = store.by_key(conn, key) or oauth.by_token(conn, key)
             if c is None:
+                ask = oauth_routes.challenge(cfg, bad=bool(key))
                 if key and not bad_keys.take(0):
                     return _refuse(429, "Too many tries", {"Retry-After": "60"})
-                return _refuse(401, "A valid key is needed", {"WWW-Authenticate": "Bearer"})
+                return _refuse(401, "A valid key is needed", {"WWW-Authenticate": ask})
             if not calls.take(c.id):
                 return _refuse(429, "Too many calls", {"Retry-After": "60"})
             raw = await _body(request)
@@ -713,4 +717,7 @@ def routes(cfg: Config, db: Callable[[], sqlite3.Connection]) -> list[Route]:
             return JSONResponse(body, status_code=exc.status)
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 
-    return [Route("/mcp", endpoint, methods=["GET", "POST", "DELETE"])]
+    return [
+        Route("/mcp", endpoint, methods=["GET", "POST", "DELETE"]),
+        *oauth_routes.routes(cfg, db, RateLimit(BAD_KEYS_PER_MINUTE)),
+    ]

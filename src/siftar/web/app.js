@@ -381,6 +381,8 @@
   const ERRORS = {
     // AI access
     ai_name: "Give the connection a name.",
+    ai_link_closed: "This link can't be used any more. Press Link again in Settings > AI access, then connect from Claude.",
+    ai_needs_https: "Siftar needs an https address first: [api] public_url in the settings file.",
     ai_not_allowed: "This app may no longer do that. Change its permission first.",
     name_not_available: "One of these names can't be used any more.",
     ai_tag: "Type the tag you want to hide.",
@@ -5018,6 +5020,11 @@
   window.addEventListener("hashchange", () => {
     if (location.hash.startsWith("#/reset/")) {
       boot();
+      return;
+    }
+    // /link is only for the page an AI app opens (see api/oauth.py).
+    if (location.pathname.endsWith("/link") && page() !== "link") {
+      location.replace(`./${location.hash}`);
       return;
     }
     if (!mainEl) return;

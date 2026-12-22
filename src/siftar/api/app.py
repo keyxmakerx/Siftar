@@ -4,8 +4,8 @@ Auth: every ``/api`` request outside ``/api/auth`` needs a signed-in session
 (the ``siftar_session`` cookie, HttpOnly and SameSite=Strict), made by
 first-run setup or sign-in (see ``auth_routes``). A POST whose Origin doesn't
 match the address it was sent to is refused. The one other way in is ``/mcp``,
-for AI apps the operator connected, with keys that work only there (see
-``mcp``); it is off by default. The app binds to localhost by
+for AI apps the operator connected, with keys or tokens that work only there
+(see ``mcp`` and ``oauth``); it is off by default. The app binds to localhost by
 default. No CORS headers are sent, so other sites can't read responses.
 
 Actions never run a job here. They queue a pending job (always a dry run
@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
 from ..auth import store as auth_store
@@ -47,6 +47,7 @@ from . import (
     mcp,
     model_routes,
     notify_routes,
+    oauth,
     server_routes,
     text_routes,
     views,
@@ -101,17 +102,21 @@ CSP = (
     " connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';"
     " frame-ancestors 'none'"
 )
+OPENER = b"cross-origin-opener-policy"
 HEADERS = [
     (b"content-security-policy", CSP.encode()),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-frame-options", b"DENY"),
-    (b"cross-origin-opener-policy", b"same-origin"),
+    (OPENER, b"same-origin"),
 ]
 
 
 class SecurityHeaders:
-    """Adds fixed security headers to every response; API answers are never cached."""
+    """Adds fixed security headers to every response; API answers are never cached.
+
+    The two addresses an AI app's sign-in window passes through go without the
+    opener policy (see api/oauth.py)."""
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -120,14 +125,16 @@ class SecurityHeaders:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        api = scope["path"].startswith("/api") or scope["path"] == "/mcp"
+        path = scope["path"]
+        fresh = path.startswith(("/api", "/oauth/", "/.well-known/", "/mcp")) or path == oauth.PAGE
+        popup = path in oauth.POPUP
 
         async def wrapped(message: Any) -> None:
             if message["type"] == "http.response.start":
                 names = {k for k, _ in HEADERS} | {b"cache-control"}
                 headers = [(k, v) for k, v in message.get("headers", []) if k not in names]
-                headers += HEADERS
-                if api:
+                headers += [x for x in HEADERS if not (popup and x[0] == OPENER)]
+                if fresh:
                     headers.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": headers}
             await send(message)
@@ -575,5 +582,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles
 
+        # The same page, at an address of its own for the sake of its headers.
+        routes.append(Route(oauth.PAGE, lambda _: FileResponse(WEB_DIR / "index.html")))
         routes.append(Mount("/", StaticFiles(directory=WEB_DIR, html=True)))
     return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])
