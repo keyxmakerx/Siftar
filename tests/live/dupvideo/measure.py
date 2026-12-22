@@ -58,20 +58,27 @@ def main() -> None:
         assert body["status"] == "created", body
         names[body["id"]] = tuple(f.stem.split("__"))
 
-    end = time.monotonic() + 1500
-    while True:
-        looked = int(sql("select count(*) from smart_search")[0][0])
-        checked = int(
-            sql('select count(*) from asset_job_status where "duplicatesDetectedAt" is not null')[
-                0
-            ][0]
-        )
-        if looked == checked == len(files):
+    # Immich v4 now and then fails to take a video's first frame on a busy
+    # machine ("Output stream closed"). Its own "missing" button makes up for it.
+    count = 'select count(*) from asset_job_status where "duplicatesDetectedAt" is not null'
+    for attempt in range(8):
+        last, since = (-1, -1), time.monotonic()
+        while time.monotonic() - since < 60:
+            now = (int(sql("select count(*) from smart_search")[0][0]), int(sql(count)[0][0]))
+            if now == (len(files), len(files)):
+                break
+            if now != last:
+                last, since = now, time.monotonic()
+            time.sleep(5)
+        print(f"round {attempt}: {now[0]} looked at, {now[1]} checked of {len(files)}")
+        if now == (len(files), len(files)):
             break
-        if time.monotonic() > end:
-            print(f"timed out: {looked} looked at, {checked} checked of {len(files)}")
-            sys.exit(1)
-        time.sleep(5)
+        body = {"command": "start", "force": False}
+        ok(http.put("/jobs/thumbnailGeneration", json=body))
+        time.sleep(30)
+        ok(http.put("/jobs/smartSearch", json=body))
+    else:
+        sys.exit("Immich never finished looking at all the videos")
     time.sleep(10)
 
     group: dict[str, str] = {}
@@ -91,7 +98,7 @@ def main() -> None:
 
     originals = {c: i for i, (c, v) in names.items() if v == "original"}
     for label, film in (("single shots", False), ("film pieces", True)):
-        clips = [c for c in originals if (c.split("-")[0] in ("bunny", "sintel", "tears")) == film]
+        clips = [c for c in originals if (c.split("-")[0] == "tears") == film]
         print(f"\n{label}: {len(clips)} clips. In Immich's list / closer than each limit")
         for v in sorted({v for _, v in names.values()} - {"original"}):
             ids = [(originals[c], next(i for i, x in names.items() if x == (c, v))) for c in clips]

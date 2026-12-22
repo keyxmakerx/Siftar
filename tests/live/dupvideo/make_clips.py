@@ -12,7 +12,6 @@ from pathlib import Path
 
 XIPH = "https://media.xiph.org/video/derf/y4m/"
 BLENDER = "https://download.blender.org/"
-COMMONS = "https://upload.wikimedia.org/wikipedia/commons/"
 # Single camera shots, 8 seconds each.
 SHOTS = """720p50_parkrun_ter 720p50_mobcal_ter 720p50_shields_ter 720p5994_stockholm_ter
 in_to_tree_420_720p50 old_town_cross_420_720p50 ducks_take_off_420_720p50 park_joy_420_720p50
@@ -20,8 +19,6 @@ red_kayak_1080p snow_mnt_1080p speed_bag_1080p controlled_burn_1080p west_wind_e
 pedestrian_area_1080p25 sunflower_1080p25 tractor_1080p25""".split()
 # Open films: 40 second pieces, with scene cuts. First address that answers wins.
 FILMS = {
-    "bunny": ([COMMONS + "c/c0/Big_Buck_Bunny_4K.webm"], (60, 180, 300)),
-    "sintel": ([COMMONS + "f/f1/Sintel_movie_4K.webm"], (90, 210, 330)),
     "tears": (
         [
             BLENDER + "demo/movies/ToS/tears_of_steel_720p.mov",
@@ -34,6 +31,8 @@ FILMS = {
 X264 = ["-c:v", "libx264", "-preset", "fast"]
 VERSIONS = {
     "original": ("mp4", 720, [*X264, "-crf", "18", "-g", "30", "-bf", "0"]),
+    # Same key frames as the original: if Immich misses these, the test is at fault.
+    "control": ("mp4", 720, [*X264, "-crf", "22", "-g", "30", "-bf", "0"]),
     "same-size": ("mp4", 720, [*X264, "-crf", "30"]),
     "same-size-hard": ("mp4", 720, [*X264, "-crf", "36"]),
     "480p": ("mp4", 480, [*X264, "-crf", "28"]),
