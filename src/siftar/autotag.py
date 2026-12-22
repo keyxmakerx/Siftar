@@ -184,12 +184,14 @@ def start_cursor(conn: sqlite3.Connection, instance: str) -> str | None:
 # -- switching on and off --------------------------------------------------------
 
 
-def _auto_jobs(conn: sqlite3.Connection, instance: str, *states: JobState) -> list[sqlite3.Row]:
+def _auto_jobs(
+    conn: sqlite3.Connection, instance: str, *states: JobState, kind: JobKind = JobKind.TAG
+) -> list[sqlite3.Row]:
     marks = ",".join("?" * len(states))
     rows = conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ?"  # noqa: S608
         f" AND state IN ({marks}) ORDER BY id",
-        (JobKind.TAG.value, JobMode.LIVE.value, instance, *[s.value for s in states]),
+        (kind.value, JobMode.LIVE.value, instance, *[s.value for s in states]),
     ).fetchall()
     return [r for r in rows if json.loads(r["params"] or "{}").get("auto")]
 
@@ -393,7 +395,9 @@ def _note(
     return cur.rowcount == 1
 
 
-def _window_batches(conn: sqlite3.Connection, instance: str) -> list[tuple[str, int]]:
+def _window_batches(
+    conn: sqlite3.Connection, instance: str, kind: JobKind = JobKind.TAG
+) -> list[tuple[str, int]]:
     """(created at, items) of this server's batches in the last 24 hours, oldest first."""
     since = (_now() - _dt.timedelta(hours=24)).isoformat(timespec="seconds")
     out = []
@@ -401,22 +405,24 @@ def _window_batches(conn: sqlite3.Connection, instance: str) -> list[tuple[str, 
         "SELECT created_at, caps, params FROM jobs WHERE kind = ? AND mode = ? AND instance = ?"
         " AND created_at >= ? AND NOT (state = 'failed' AND pause_reason = 'operator')"
         " ORDER BY id",
-        (JobKind.TAG.value, JobMode.LIVE.value, instance, since),
+        (kind.value, JobMode.LIVE.value, instance, since),
     ):
         if json.loads(r["params"] or "{}").get("auto"):
             out.append((r["created_at"], int(json.loads(r["caps"] or "{}").get("items", 0))))
     return out
 
 
-def items_today(conn: sqlite3.Connection, instance: str) -> int:
+def items_today(conn: sqlite3.Connection, instance: str, kind: JobKind = JobKind.TAG) -> int:
     """Items sent to batches on this server in the last 24 hours (a rolling day)."""
-    return sum(n for _, n in _window_batches(conn, instance))
+    return sum(n for _, n in _window_batches(conn, instance, kind))
 
 
-def limit_frees_at(conn: sqlite3.Connection, cfg: Config, instance: str) -> str | None:
+def limit_frees_at(
+    conn: sqlite3.Connection, cfg: Config, instance: str, kind: JobKind = JobKind.TAG
+) -> str | None:
     """When the daily limit next has room, if it is full now."""
     used = 0
-    batches = _window_batches(conn, instance)
+    batches = _window_batches(conn, instance, kind)
     total = sum(n for _, n in batches)
     if total < cfg.autotag.max_items_per_day:
         return None
@@ -427,18 +433,18 @@ def limit_frees_at(conn: sqlite3.Connection, cfg: Config, instance: str) -> str 
     return None
 
 
-def _clear_done(conn: sqlite3.Connection, instance: str) -> None:
-    """Items of finished batches leave the queue, except those that failed in
-    that batch and will be tried again (once their retry time comes)."""
+def _finished(
+    conn: sqlite3.Connection, instance: str, queue: str = "autotag_queue"
+) -> tuple[list[str], list[str]]:
+    """Items of finished batches: (those that failed in that batch and will be
+    tried again once their retry time comes, the rest)."""
     rows = conn.execute(
-        "SELECT q.asset_id, j.created_at, a.status, a.next_retry FROM autotag_queue q"
+        f"SELECT q.asset_id, j.created_at, a.status, a.next_retry FROM {queue} q"  # noqa: S608
         " JOIN jobs j ON j.id = q.job_id"
         " LEFT JOIN assets a ON a.instance = q.instance AND a.asset_id = q.asset_id"
         " WHERE q.instance = ? AND j.state = 'done'",
         (instance,),
     ).fetchall()
-    if not rows:
-        return
     retry = [
         r["asset_id"]
         for r in rows
@@ -446,8 +452,20 @@ def _clear_done(conn: sqlite3.Connection, instance: str) -> None:
         and r["next_retry"] is not None
         and _ts(r["next_retry"]) > _ts(r["created_at"])
     ]
-    done = [r["asset_id"] for r in rows if r["asset_id"] not in set(retry)]
+    again = set(retry)
+    return retry, [r["asset_id"] for r in rows if r["asset_id"] not in again]
+
+
+def _clear_done(conn: sqlite3.Connection, instance: str) -> None:
+    """Items of finished batches leave the queue. If the server's rules run by
+    themselves, those items are next for them (see autorules.py)."""
+    from . import autorules
+
+    retry, done = _finished(conn, instance)
+    if not retry and not done:
+        return
     with tx(conn):
+        autorules.hand_on(conn, instance, done)
         conn.executemany(
             "UPDATE autotag_queue SET job_id = NULL WHERE instance = ? AND asset_id = ?",
             [(instance, a) for a in retry],
@@ -470,6 +488,48 @@ def _set_waiting(conn: sqlite3.Connection, instance: str, why: Waiting | None) -
             _save(conn, instance, st)
         if why is not None:
             safelog.emit(AUTOTAG_WAITING, instance=Ref(instance), reason=why)
+
+
+class Last(enum.Enum):
+    """What the newest batch means for the next one."""
+
+    FINE = enum.auto()
+    GOES_ON = enum.auto()  # it was paused, and has just been queued again
+    NOT_YET = enum.auto()  # paused for something that passes by itself
+    PAUSED = enum.auto()  # the operator has to look at it
+    FAILED = enum.auto()
+
+
+def _last_batch(
+    conn: sqlite3.Connection, cfg: Config, instance: str, kind: JobKind, queue: str
+) -> Last:
+    states = (JobState.PAUSED, JobState.FAILED, JobState.DONE, JobState.RUNNING)
+    last = _auto_jobs(conn, instance, *states, kind=kind)
+    if not last:
+        return Last.FINE
+    r = last[-1]
+    why = r["pause_reason"]
+    if r["state"] == JobState.PAUSED.value:
+        age = (_now() - _ts(r["updated_at"])).total_seconds()
+        if why == PauseReason.KILL_SWITCH.value or (
+            why == PauseReason.BREAKER.value and age >= cfg.breaker.cooldown_s
+        ):
+            with tx(conn):
+                conn.execute(
+                    "UPDATE jobs SET state = 'pending', pause_reason = NULL, updated_at = ?"
+                    " WHERE id = ?",
+                    (utcnow(), r["id"]),
+                )
+            return Last.GOES_ON
+        return Last.NOT_YET if why in SELF_HEALING else Last.PAUSED
+    if r["state"] == JobState.FAILED.value and why != PauseReason.OPERATOR.value:
+        held = conn.execute(
+            f"SELECT 1 FROM {queue} WHERE job_id = ? LIMIT 1",  # noqa: S608
+            (r["id"],),
+        ).fetchone()
+        if held:
+            return Last.FAILED
+    return Last.FINE
 
 
 def schedule(conn: sqlite3.Connection, cfg: Config, instance: str) -> int | None:
@@ -496,37 +556,18 @@ def schedule(conn: sqlite3.Connection, cfg: Config, instance: str) -> int | None
     ).fetchone()
     if busy:
         return None
-    last = _auto_jobs(
-        conn, instance, JobState.PAUSED, JobState.FAILED, JobState.DONE, JobState.RUNNING
-    )
-    if last:
-        r = last[-1]
-        if r["state"] == JobState.PAUSED.value:
-            age = (_now() - _ts(r["updated_at"])).total_seconds()
-            heal = r["pause_reason"] == PauseReason.KILL_SWITCH.value or (
-                r["pause_reason"] == PauseReason.BREAKER.value and age >= cfg.breaker.cooldown_s
-            )
-            if heal:
-                with tx(conn):
-                    conn.execute(
-                        "UPDATE jobs SET state = 'pending', pause_reason = NULL, updated_at = ?"
-                        " WHERE id = ?",
-                        (utcnow(), r["id"]),
-                    )
-                _set_waiting(conn, instance, None)
-                return None
-            if r["pause_reason"] in SELF_HEALING:
-                return None  # not yet
-            _set_waiting(conn, instance, Waiting.BATCH_PAUSED)
-            return None
-        if r["state"] == JobState.FAILED.value and r["pause_reason"] != PauseReason.OPERATOR.value:
-            held = conn.execute(
-                "SELECT 1 FROM autotag_queue WHERE job_id = ? LIMIT 1", (r["id"],)
-            ).fetchone()
-            if held:
-                _set_waiting(conn, instance, Waiting.BATCH_FAILED)
-                return None
+    last = _last_batch(conn, cfg, instance, JobKind.TAG, "autotag_queue")
+    if last is Last.NOT_YET:
+        return None
+    if last is Last.PAUSED:
+        _set_waiting(conn, instance, Waiting.BATCH_PAUSED)
+        return None
+    if last is Last.FAILED:
+        _set_waiting(conn, instance, Waiting.BATCH_FAILED)
+        return None
     _set_waiting(conn, instance, None)
+    if last is Last.GOES_ON:
+        return None
     with tx(conn):
         # Items of a batch the operator stopped are let go: they stay untagged
         # here, and a normal tag job can still pick them up.
@@ -585,6 +626,7 @@ def tend(
     force: bool = False,
 ) -> None:
     """The worker's step for every switched-on server: check if due, then schedule."""
+    from . import autorules
     from .server_settings import effective
 
     if KillSwitch(Path(cfg.siftar.data_dir), conn).engaged():
@@ -618,6 +660,8 @@ def tend(
                 _note_error(conn, inst.name, code.value)
                 safelog.emit(AUTOTAG_FAILED, instance=Ref(inst.name), **safelog.exc_fields(exc))
                 continue
+        # What the last batch tagged is sorted before the next one is tagged.
+        autorules.schedule(conn, cfg, inst.name)
         schedule(conn, cfg, inst.name)
 
 
@@ -931,25 +975,61 @@ class NothingToUndo(SiftarError):
     pass
 
 
-def day_batches(conn: sqlite3.Connection, instance: str, day: str) -> list[int]:
+def day_batches(
+    conn: sqlite3.Connection, instance: str, day: str, kind: JobKind = JobKind.TAG
+) -> list[int]:
     """Live batches of this server that day (UTC) with changes not yet undone,
     newest first."""
     rows = conn.execute(
         "SELECT DISTINCT j.id, j.params FROM jobs j JOIN ledger l ON l.job_id = j.id"
         " WHERE j.kind = ? AND j.mode = ? AND j.instance = ? AND substr(j.created_at, 1, 10) = ?"
         " AND l.undone_by IS NULL AND l.action NOT LIKE '%.create' ORDER BY j.id DESC",
-        (JobKind.TAG.value, JobMode.LIVE.value, instance, day),
+        (kind.value, JobMode.LIVE.value, instance, day),
     ).fetchall()
     return [int(r["id"]) for r in rows if json.loads(r["params"] or "{}").get("auto")]
 
 
-def undo_day(conn: sqlite3.Connection, instance: str, day: str, *, live: bool) -> list[int]:
+def sorted_since(conn: sqlite3.Connection, instance: str, job_ids: Iterable[int]) -> int:
+    """How many items of these tag batches still have changes that rules on new
+    uploads made. Undoing the tags doesn't take those back."""
+    sorters = [
+        r["id"]
+        for r in _auto_jobs(
+            conn,
+            instance,
+            JobState.DONE,
+            JobState.FAILED,
+            JobState.PAUSED,
+            JobState.RUNNING,
+            kind=JobKind.REORGANIZE,
+        )
+    ]
+    out: set[str] = set()
+    for j in job_ids:
+        rows = conn.execute(
+            "SELECT DISTINCT s.asset_id, s.job_id FROM ledger t JOIN ledger s"
+            " ON s.instance = t.instance AND s.asset_id = t.asset_id AND s.undone_by IS NULL"
+            " WHERE t.job_id = ? AND s.job_id > t.job_id",
+            (j,),
+        )
+        out |= {r["asset_id"] for r in rows if r["job_id"] in set(sorters)}
+    return len(out)
+
+
+def undo_day(
+    conn: sqlite3.Connection,
+    instance: str,
+    day: str,
+    *,
+    live: bool,
+    kind: JobKind = JobKind.TAG,
+) -> list[int]:
     """Queue an undo of each of that day's batches, newest first.
 
     A dry run first: ``live`` needs a finished undo dry run of every batch.
     Each batch keeps its own undo job underneath. Returns the undo jobs' ids.
     """
-    targets = day_batches(conn, instance, day)
+    targets = day_batches(conn, instance, day, kind)
     if not targets:
         raise NothingToUndo()
     if live:

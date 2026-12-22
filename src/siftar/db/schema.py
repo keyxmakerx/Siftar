@@ -772,6 +772,28 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, asset_id)
     ) WITHOUT ROWID
     """,
+    # 26: rules on new uploads (see autorules.py). The queue holds items that
+    # tag new uploads has finished with; first_job is the first batch that
+    # tried an item, if it failed there. The window is which rules (by their
+    # place in the rules file) matched the last few new items.
+    """
+    CREATE TABLE autorules_queue (
+        instance   TEXT NOT NULL REFERENCES instances(id),
+        asset_id   TEXT NOT NULL,
+        found_at   TEXT NOT NULL,
+        job_id     INTEGER REFERENCES jobs(id),    -- the batch it is in (NULL: waiting)
+        first_job  INTEGER,
+        PRIMARY KEY (instance, asset_id)
+    );
+    CREATE INDEX autorules_queue_job ON autorules_queue(job_id);
+    CREATE TABLE autorules_window (
+        instance   TEXT NOT NULL,
+        asset_id   TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        rules      TEXT NOT NULL,                   -- space-separated numbers
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID
+    """,
     # 27: yes or no answers about the operator's own tags (see learned/answers.py).
     # Per-asset results: they stay in this database, never in logs, reports, job
     # params or audit rows. Not the accuracy check's: nothing there reads them.

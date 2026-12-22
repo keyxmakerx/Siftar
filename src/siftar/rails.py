@@ -30,6 +30,7 @@ class PauseReason(enum.StrEnum):
     SIFTAR_FAULT = "siftar_fault"
     CONFIRM_LARGE = "confirm_large"
     RULES_CHANGED = "rules_changed"  # the mapping or rules changed since the dry run
+    RULE_JUMP = "rule_jump"  # rules on new uploads: one rule matches far more than usual
     TARGET_SPACE = "target_space"  # the target server is running out of disk
     DESTRUCTIVE_CAP = "destructive_cap"  # removals in one run reached rails.destructive_cap
     TRASH_OFF = "trash_off"  # a rule wants the trash, but rules.allow_trash is off

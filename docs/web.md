@@ -15,9 +15,9 @@ shows a picture.
 
 | Screen | What you can do |
 |---|---|
-| Overview | Tag your library step by step; see what is running, what waits for you, the latest changes (each with **Undo…**) and how much of the library has tags; switch **Tag new uploads** on or off and see its counts; one line says whether all is well |
+| Overview | Tag your library step by step; see what is running, what waits for you, the latest changes (each with **Undo…**) and how much of the library has tags; switch **Tag new uploads** on or off and see its counts, and let your rules sort them; one line says whether all is well |
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
-| History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads (dry run first, then for real) |
+| History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads or of sorting them (dry run first, then for real) |
 | Rules | Add, change, reorder, switch off and delete rules; save (always followed by a dry run); undo a save |
 | Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; compare versions and switch |
 | Transfers | Copy an album to another Immich server (dry run first) |

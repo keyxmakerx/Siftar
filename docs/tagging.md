@@ -425,6 +425,8 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   on their own.
 - **Undo:** each batch can be undone like any job. History groups a day's
   batches into one row, with **Undo this day** (dry run first).
+- **Your rules can sort them next:** see
+  [Rules on new uploads](rules.md#rules-on-new-uploads).
 - Polling is the only source. Siftar keeps the last check time, the cursor
   (an Immich time), counts and item ids; nothing else.
 

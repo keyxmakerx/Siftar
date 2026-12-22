@@ -7,13 +7,14 @@ import json
 import sqlite3
 from typing import Any
 
-from .. import autotag, effort
+from .. import autorules, autotag, effort
 from ..ai import changes as ai_changes
 from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
 from ..rails import PAUSE_KV, KillSwitch
+from ..rules.job import HITS_KEY
 from ..tagging.job import GROUP_KEY, group_counts
 
 PAGE = 50
@@ -41,6 +42,9 @@ def _progress(r: sqlite3.Row) -> dict[str, Any] | None:
     return out
 
 
+AUTO_KINDS = (JobKind.TAG.value, JobKind.REORGANIZE.value)
+
+
 def _job(r: sqlite3.Row) -> dict[str, Any]:
     params = json.loads(r["params"] or "{}")
     counts = json.loads(r["counters"] or "{}")
@@ -56,8 +60,9 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
         # rules that send items to the trash: writing needs the server's name typed
         "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
-        # a batch of tag new uploads (see autotag.py)
-        "auto": r["kind"] == JobKind.TAG.value and bool(params.get("auto")),
+        # a batch of tag new uploads, or of rules on new uploads (see autotag.py
+        # and autorules.py)
+        "auto": r["kind"] in AUTO_KINDS and bool(params.get("auto")),
         # a learn job that only gets pictures ready to answer yes or no about
         "asks": r["kind"] == JobKind.LEARN.value and params.get("step") == "ask",
         "id": r["id"],
@@ -67,8 +72,9 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "state": r["state"],
         "reason": r["pause_reason"],
         "batch": r["batch"],
-        # counts by tag group are in the plan, with the groups' names
-        "counts": {k: n for k, n in counts.items() if not k.startswith(GROUP_KEY)},
+        # counts by tag group are in the plan, with the groups' names; counts by
+        # rule are for rules on new uploads only
+        "counts": {k: n for k, n in counts.items() if not k.startswith((GROUP_KEY, HITS_KEY))},
         "progress": _progress(r),
         # a live job: the dry run it was written from (None: from before, or not one)
         "from_job": r["from_job"],
@@ -159,6 +165,11 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         at = autotag.load(conn, i.name)
         if at.get("on") and at.get("waiting"):
             waiting.append({"reason": f"autotag_{at['waiting']}", "instance": i.name, "servers": 1})
+        ar = autorules.load(conn, i.name)
+        if ar["on"] and at.get("on") and ar.get("waiting"):
+            waiting.append(
+                {"reason": f"autorules_{ar['waiting']}", "instance": i.name, "servers": 1}
+            )
     asks = ai_store.waiting(conn) + ai_changes.waiting(conn) * ai_store.enabled(conn)
     if asks:
         waiting.append({"reason": "ai_requests", "requests": asks})
@@ -207,6 +218,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
                 # ok, failing or unknown: from the worker's calls in the health window
                 "health": hl.get(i.name, {}).get("state", "unknown"),
                 "autotag": autotag.view(conn, cfg, i.name),  # tag new uploads
+                "autorules": autorules.view(conn, cfg, i.name),  # and sort them with rules
             }
             for i in cfg.instances
         ],
@@ -391,8 +403,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
 
 def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = None) -> dict:
     """Changes by job, newest first, with how many batches each made. Tag new
-    uploads makes many small jobs, so those are grouped by server and day
-    (UTC), with the day's jobs listed."""
+    uploads, and rules on new uploads, make many small jobs, so those are
+    grouped by server and day (UTC), with the day's jobs listed."""
     sql = (
         "SELECT l.job_id, l.batch, j.kind, j.instance, j.params, j.mode, j.created_at,"
         " MIN(l.at) AS at, l.action, COUNT(*) AS n,"
@@ -400,10 +412,11 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
         " GROUP BY l.job_id, l.batch, l.action ORDER BY l.job_id DESC, l.batch DESC"
     )
     autos = {
-        r["id"]
+        r["id"]: r["kind"]
         for r in conn.execute(
-            "SELECT id, params FROM jobs WHERE kind = ? AND mode = ? AND params LIKE '%\"auto\"%'",
-            (JobKind.TAG.value, JobMode.LIVE.value),
+            "SELECT id, kind, params FROM jobs WHERE kind IN (?, ?) AND mode = ?"
+            " AND params LIKE '%\"auto\"%'",
+            (*AUTO_KINDS, JobMode.LIVE.value),
         )
         if json.loads(r["params"] or "{}").get("auto")
     }
@@ -416,7 +429,9 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
             row["kind"] == JobKind.UNDO.value and params.get("target") in autos
         )
         day = row["created_at"][:10]
-        key = (row["kind"], row["instance"], day) if auto else (row["job_id"],)
+        # what the batches did; for an undo, what the undone ones did
+        did = autos.get(row["job_id"]) or autos.get(params.get("target"))
+        key = (row["kind"], row["instance"], day, did) if auto else (row["job_id"],)
         g = groups.setdefault(
             key,
             {
@@ -437,7 +452,7 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
         seen.setdefault(key, set()).add((row["job_id"], row["batch"]))
         g["at"] = min(g["at"], row["at"])
         if auto:
-            g.update(auto=True, day=day)
+            g.update(auto=True, day=day, of=did)
             g.setdefault("jobs", [])
             if row["job_id"] not in g["jobs"]:
                 g["jobs"].append(row["job_id"])

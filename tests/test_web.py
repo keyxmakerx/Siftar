@@ -238,11 +238,17 @@ def test_parts_that_keep_their_buttons_say_what_those_act_on():
     )
     named = card.split("const now = [")[1].split("]")[0]
     assert quoted and all(f"at.{x}" in named for x in quoted | {"on", "can_switch_on"})
+    card = APP_JS.split("function autorulesCard(")[1].split('"data-k"')[0]
+    quoted = set(
+        re.findall(r"\bar\.(\w+)", APP_JS.split("function autorulesOn(")[1].split("\n  }\n")[0])
+    )
+    named = card.split("const now = [")[1].split("]")[0]
+    assert all(f"ar.{x}" in named for x in quoted | {"on", "can_switch_on", "refused"})
     keyed = {"yes": set(), "no": set()}
     for line in APP_JS.splitlines():
         if at := re.search(r'"data-k": [`"](\w+)', line):
             keyed["yes" if '"data-v"' in line else "no"].add(at[1])
-    assert keyed["yes"] == {"job", "steps", "uploads"}
+    assert keyed["yes"] == {"job", "steps", "uploads", "sorting"}
     # These hold only links, and without data-v the refresh keeps no button.
     assert keyed["no"] == {"wait", "chg", "row", "day"}
 
