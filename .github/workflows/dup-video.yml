@@ -1,0 +1,60 @@
+name: dup-video
+
+# A one-off measurement: does Immich's own duplicate list find compressed
+# copies of a video? Public test videos only. Not meant to be merged.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dup-video-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      - run: python3 tests/live/dupvideo/make_clips.py "$RUNNER_TEMP/clips" "$RUNNER_TEMP/work"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: ${{ runner.temp }}/clips
+          retention-days: 1
+          compression-level: 0
+
+  immich:
+    name: immich ${{ matrix.immich }}
+    needs: clips
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - immich: v3
+            db: 14-vectorchord0.4.3-pgvectors0.2.0
+          - immich: v4
+            db: 19-vectorchord1.5.0-upgrade
+    env:
+      IMMICH_VERSION: ${{ matrix.immich }}
+      IMMICH_DB_TAG: ${{ matrix.db }}
+      COMPOSE_FILE: tests/live/immich.compose.yaml:tests/live/dupvideo/ml.compose.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips
+          path: ${{ runner.temp }}/clips
+      - run: pip install httpx
+      - run: docker compose pull --quiet || (sleep 60 && docker compose pull --quiet)
+      - run: docker compose up -d --wait --wait-timeout 300 --pull never
+      - run: python tests/live/dupvideo/measure.py "$RUNNER_TEMP/clips"
+      - name: Immich's log (public test videos only)
+        if: failure()
+        run: docker compose logs --tail 150

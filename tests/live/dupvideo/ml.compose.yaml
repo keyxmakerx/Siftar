@@ -1,0 +1,4 @@
+# Adds Immich's own model service to tests/live/immich.compose.yaml.
+services:
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-v4}
