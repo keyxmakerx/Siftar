@@ -21,7 +21,7 @@ shows a picture.
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | Models, versions, self-test result and what they run on |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
-| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), AI access, safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), server load, AI access, safety limits, theme |
 
 ## Tag your library
 
@@ -83,6 +83,28 @@ The pictures are held in memory only (see
 [privacy.md](privacy.md#pictures-in-the-accuracy-check)). This needs the
 `siftar-check` volume in `compose.yaml`; see
 [install.md](install.md#accuracy-check).
+
+## Server load (Settings)
+
+Choose how much of the time Siftar keeps the server busy while models look at
+your library: **Full speed** (the default), **About half** or **About a
+quarter**. Below full speed, Siftar rests after each photo or video, for as
+long as it worked on it (half) or three times as long (quarter), but never
+longer than 5 minutes at once. Jobs take about two or four times as long, and
+the results are the same.
+
+- It applies to every job where a model looks at items: Look at photos, sort by
+  style, learned tags, text in pictures, describing pictures, speech, second
+  opinions, and tag new uploads. It counts on the processor and the graphics
+  card alike.
+- It applies right away, also to a running job, and needs no restart.
+- Finding photos, writing tags, rules, copying between servers, the
+  self-test of a new model and the one-time model converter are not slowed
+  down.
+- While Siftar works on an item it still uses all it is allowed to, and a
+  loaded model keeps its memory. To lower those, change `cpus` and `mem_limit`
+  in `compose.yaml` (and `cpu_threads` in `siftar.toml`).
+- Jobs that run only at night get less done per night.
 
 ## Immich servers
 

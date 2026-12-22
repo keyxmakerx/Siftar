@@ -7,6 +7,18 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Server load**, in Settings: let the models work full speed (as before),
+  about half or about a quarter of the time. Siftar rests between photos and
+  videos to keep to it, on the processor and the graphics card alike. It
+  applies right away, also to a job that is running, and changes only how long
+  jobs take, not the tags.
+
+### Fixed
+
+- The theme buttons in Settings show the new choice as soon as you press one.
+
 ## [0.1.0-beta.8] - 2026-12-22
 
 The eighth public beta. Tagging is now four steps with one button, the

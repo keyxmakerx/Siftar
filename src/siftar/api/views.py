@@ -7,7 +7,7 @@ import json
 import sqlite3
 from typing import Any
 
-from .. import autotag
+from .. import autotag, effort
 from ..ai import changes as ai_changes
 from ..ai import store as ai_store
 from ..config import Config
@@ -183,6 +183,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     return {
         "paused": ks.engaged(),
         "paused_by_you": by_you,
+        "effort": effort.level(conn).value,  # how much of the server model jobs may use
         "write_cap_per_minute": cfg.rails.writes_per_minute,
         "write_cap_per_run": cfg.rails.max_writes_per_run,
         "instances": [

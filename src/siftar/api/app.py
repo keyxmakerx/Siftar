@@ -28,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
-from .. import steps
+from .. import effort, steps
 from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
@@ -87,6 +87,10 @@ class NewJob(_Body):
 
 class StepsBody(_Body):
     instance: str
+
+
+class EffortBody(_Body):
+    level: effort.Effort
 
 
 class WriteBody(_Body):
@@ -285,6 +289,14 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             kv_set(conn, PAUSE_KV, None)
             audit(conn, "resume")
         return JSONResponse({"paused": False})
+
+    def post_effort(conn, request, body):  # noqa: ANN001, ANN202
+        # Speed only: nothing is written to Immich, and the page sets it back.
+        to = EffortBody.model_validate(body).level
+        with tx(conn):
+            effort.set_level(conn, to)
+            audit(conn, f"effort.{to.value}")
+        return JSONResponse({"effort": to.value})
 
     def post_job(conn, request, body):  # noqa: ANN001, ANN202
         nj = NewJob.model_validate(body)
@@ -594,6 +606,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/rules/saves/{id}/undo", endpoint(post_rules_undo), methods=["POST"]),
         Route("/api/pause", endpoint(post_pause), methods=["POST"]),
         Route("/api/resume", endpoint(post_resume), methods=["POST"]),
+        Route("/api/effort", endpoint(post_effort), methods=["POST"]),
         *model_routes.routes(cfg, endpoint),
         *auth_routes.routes(cfg, public, endpoint),
         *server_routes.routes(cfg, endpoint),
