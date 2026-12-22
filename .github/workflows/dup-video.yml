@@ -37,8 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - immich: v3
-            db: 14-vectorchord0.4.3-pgvectors0.2.0
+          # v3 (14-vectorchord0.4.3-pgvectors0.2.0) is measured: run 51185105918.
           - immich: v4
             db: 19-vectorchord1.5.0-upgrade
     env:

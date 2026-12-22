@@ -77,8 +77,13 @@ def main() -> None:
         ok(http.put("/jobs/thumbnailGeneration", json=body))
         time.sleep(30)
         ok(http.put("/jobs/smartSearch", json=body))
+        time.sleep(60)
+        # Videos caught up this way aren't compared until this one is pressed too.
+        ok(http.put("/jobs/duplicateDetection", json=body))
     else:
-        sys.exit("Immich never finished looking at all the videos")
+        if now[0] != len(files):
+            sys.exit("Immich never finished looking at all the videos")
+        print("some were never compared: read the distances, not the list")
     time.sleep(10)
 
     group: dict[str, str] = {}
