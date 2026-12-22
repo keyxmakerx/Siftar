@@ -265,7 +265,7 @@ def run_rules_job(
                     (json.dumps(params, sort_keys=True), job_id),
                 )
 
-    if not live:
+    if scope is None:
         _note_tags(conn, cfg, instance, job_id, layer)
 
     kwargs = {}
@@ -849,11 +849,13 @@ def run_rules_job(
 def _note_tags(
     conn: sqlite3.Connection, cfg: Config, instance: str, job_id: int, layer: tag_layer.Layer
 ) -> None:
-    """Which tag setup a dry run started with, so rules on new uploads can tell
-    whether it changed since. The first note stays if the run goes on later."""
+    """Which tag setup a full run started with, dry or real, so rules on new
+    uploads can tell whether it changed since. A run that goes on after its
+    first batch keeps its note; one written from the page has its dry run's
+    until here."""
     row = conn.execute("SELECT batch, params FROM jobs WHERE id = ?", (job_id,)).fetchone()
     params = json.loads(row["params"] or "{}")
-    if "tags" in params or row["batch"] > 0:
+    if row["batch"] > 0:
         return
     params["tags"] = tag_rules_version(conn, cfg.tagging.mapping, instance, layer)
     with tx(conn):

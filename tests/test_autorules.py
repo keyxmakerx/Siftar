@@ -408,6 +408,45 @@ def test_a_changed_mapping_waits_for_a_new_approval(on, tmp_path):
     _waits_and_goes_on(on, 1)
 
 
+def test_a_real_run_from_before_the_tags_changed_does_not_count(on, tmp_path):
+    autorules.switch_off(on.conn, "main")
+    path = tmp_path / "mapping.toml"
+    path.write_text(path.read_text() + "# changed\n")
+    on.upload(4)
+    on.backfill()
+    autotag.switch_on(on.conn, on.cfg, "main")
+    _, dry = on.rules(False)
+    assert dry.report["assets_changed"] == 4
+    assert on.refused() == "needs_real_run"
+    run, _ = on.rules(True, confirm_large=True)
+    assert on.refused() is None
+    assert autorules.load(on.conn, "main")["approved"]["run"] == run
+
+
+def test_new_items_since_the_real_run_do_not_ask_for_another(on):
+    full = autorules.load(on.conn, "main")["approved"]["run"]
+    autorules.switch_off(on.conn, "main")
+    on.upload(3)
+    on.go()  # tagged, not sorted
+    _, dry = on.rules(False)
+    assert dry.report["assets_changed"] == 3
+    assert on.refused() is None
+    assert autorules.load(on.conn, "main")["approved"]["run"] == full
+
+
+def test_a_real_run_written_from_the_page_notes_the_tags_it_started_with(env, tmp_path):
+    """The page copies the dry run's settings. The tags may have changed since."""
+    dry, _ = env.rules(False)
+    path = tmp_path / "mapping.toml"
+    path.write_text(path.read_text() + "# changed\n")
+    with TestClient(create_app(env.cfg, admin_key=KEY)) as c:
+        r = c.post(f"/api/jobs/{dry}/write", json={}, headers=AUTH)
+        assert r.status_code == 201
+    env.work()
+    tags = [json.loads(job_row(env.conn, j)["params"])["tags"] for j in (dry, r.json()["job"])]
+    assert tags[0] != tags[1] == autorules.fingerprint(env.conn, env.cfg, "main")[1]
+
+
 def test_undoing_the_real_run_stops_it(on):
     full = autorules.load(on.conn, "main")["approved"]["run"]
     run_undo(on.conn, on.cfg, "main", on.client, full, live=True, **on.kw())

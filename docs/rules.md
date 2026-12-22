@@ -89,8 +89,8 @@ which sort just those, for real.
 
 - **Before it can be switched on**, Tag new uploads must be on, a full dry run
   of the rules must have finished within `dry_run_max_age_h`, with the rules,
-  merged tags and tag setup in use now, and the same rules must have been
-  written for real once. A dry run that finds nothing to change is enough by
+  merged tags and tag setup in use now, and the same must have been written
+  for real once. A dry run that finds nothing to change is enough by
   itself.
 - **Any change to the rules, merged tags or tag setup** (the mapping, your own
   tags, second opinions) makes it wait, and so does undoing that real run. New

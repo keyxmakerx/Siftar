@@ -9,7 +9,7 @@ never takes anything back.
 Safety:
 
 * Switching on needs a recent full dry run of the rules, merges and tag setup
-  in use now, and a full real run of the same rules that wasn't undone. A dry
+  in use now, and a full real run of the same that wasn't undone. A dry
   run with nothing to change is as good as a real run.
 * If any of these change, or that real run is undone, new items wait until the
   operator approves again, which needs the same.
@@ -160,7 +160,8 @@ def _undone(conn: sqlite3.Connection, job_id: int) -> bool:
 
 def _applied(conn: sqlite3.Connection, instance: str, dry: sqlite3.Row) -> sqlite3.Row | None:
     """The run that brought the whole library in line with these rules: the last
-    full real run, or the dry run itself if it found nothing to change."""
+    full real run with the same rules and tag setup, or the dry run itself if it
+    found nothing to change. New items since that real run don't matter."""
     counts = json.loads(dry["counters"] or "{}")
     if not any(counts.get(k) for k in _CHANGES):
         return dry
@@ -169,7 +170,9 @@ def _applied(conn: sqlite3.Connection, instance: str, dry: sqlite3.Row) -> sqlit
         " AND rules_version = ? ORDER BY id DESC",
         (KIND.value, JobMode.LIVE.value, instance, JobState.DONE.value, dry["rules_version"]),
     ):
-        if not _params(r).get("auto") and not _undone(conn, r["id"]):
+        p = _params(r)
+        same = p.get("tags") == _params(dry).get("tags")
+        if same and not p.get("auto") and not _undone(conn, r["id"]):
             return r
     return None
 

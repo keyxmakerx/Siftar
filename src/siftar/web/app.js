@@ -2389,7 +2389,7 @@
         h("span.ic", icon(KIND_ICON[b.kind] || "list")),
         h("div.t", h("b", b.auto ? `${b.kind === "undo" ? "Undo: " : ""}${autoName(b.of)}` : kindName(b.kind)), h("span", `${what || "No changes"} on ${b.instance}`)),
         h("span.when", when(b.at)),
-        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
+        isUndone(b) ? pill("Undone") : b.kind === "undo" ? null : h("a.btn.g.sm", { href: "#/history", "aria-label": `Undo ${b.auto ? autoName(b.of) : kindName(b.kind)}…` }, icon("undo"), h("span", "Undo…")))]);
     }
 
     const t = st.totals || {};
