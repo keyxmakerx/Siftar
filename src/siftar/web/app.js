@@ -496,6 +496,7 @@
     check_not_open: "That check isn't open any more, or this picture was already answered.",
     check_working: "Siftar is still getting the pictures. Wait, or stop the job first.",
     tag_unknown: "Siftar doesn't know that tag yet. Do a quick check first, then pick it from the list.",
+    suggestion_changed: "That suggestion has changed since this page loaded. Reload the page to see it as it is now.",
     no_last_answer: "There is no answer left to take back.",
     models_changed: "A model was switched since this check began, so it was ended. Start a new one.",
     pictures_no_folder: "Siftar has no memory folder to hold the pictures in yet. The Accuracy page says what to add.",

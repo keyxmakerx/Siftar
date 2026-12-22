@@ -250,6 +250,10 @@ dialog .qr-box{width:fit-content;margin:10px auto}
 
 /* accuracy check */
 .acc td.n,.acc th{white-space:nowrap}
+.acc td.adv{min-width:220px}
+.acc b.up{color:var(--pr)}
+.top-r{margin-bottom:6px}
+.top-r h2{margin:0 auto 0 0}
 .rng{position:relative;height:8px;border-radius:99px;background:color-mix(in srgb,var(--muted) 22%,var(--gray));min-width:120px}
 .rng i{position:absolute;top:0;bottom:0;border-radius:99px;background:color-mix(in srgb,var(--pr) 50%,var(--gray))}
 .rng b{position:absolute;top:-3px;bottom:-3px;width:4px;margin-left:-2px;border-radius:2px;background:var(--pr)}
@@ -269,7 +273,11 @@ dialog .qr-box{width:fit-content;margin:10px auto}
 .ask kbd{font:inherit;font-size:12px;opacity:.75}
 .ask .why{display:flex;gap:8px}
 @media (max-width:720px){
-  .acc .w{display:none}
+  .acc .w,.acc.tg thead{display:none}
+  .acc.tg tr{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+  .acc.tg td{border:0;padding:0}
+  .acc.tg td:empty{display:none}
+  .acc.tg td.adv{flex:1 0 100%}
   .mark-g{grid-template-columns:minmax(0,1fr);gap:12px}
   .shot{height:46vh;min-height:220px;border-radius:16px}
   .ask kbd,.ask .why{display:none}

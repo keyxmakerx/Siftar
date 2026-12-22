@@ -221,7 +221,11 @@ class _Round:
         info: dict[str, Any]
         if self.kind == store.QUICK:
             drawn = [(a, tag, 1.0, json.dumps(list(models))) for a, tag, models in self.pool.draw()]
-            info = {"pairs": self.pool.seen, "tags": dict(self.tags)}
+            info = {
+                "pairs": self.pool.seen,
+                "tags": dict(self.tags),
+                "judges": sorted(self.planner.judges),
+            }
         else:
             srcs = sorted(self.sources.values(), key=lambda s: (-s.above, s.model, s.label))
             srcs = srcs[:MAX_SOURCES]

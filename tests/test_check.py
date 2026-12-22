@@ -23,7 +23,7 @@ from siftar.api.app import create_app
 from siftar.auth import store as auth_store
 from siftar.check import gate, pictures, store
 from siftar.check import job as cjob
-from siftar.check.sample import Reservoir, Source, draw_tag, rate
+from siftar.check.sample import Reservoir, Source, advise, draw_tag, rate
 from siftar.config import Config
 from siftar.db import tx, utcnow
 from siftar.describe import state as dstate
@@ -37,6 +37,7 @@ from siftar.models.catalogue import CATALOGUE_DIR
 from siftar.models.manifest import Manifest, dump_manifest, load_manifest
 from siftar.models.store import ModelStore
 from siftar.rails import PAUSE_KV
+from siftar.tagging import layer as tag_layer
 from siftar.tagging import safety, scores
 from siftar.tagging.job import model_versions
 from siftar.tagging.vocab import load_mapping
@@ -381,6 +382,124 @@ def test_tag_round_shows_each_model_at_its_cutoff(env):
     assert s["cutoff"] == 0.76 and s["figure"]["share"] == 1.0
 
 
+# -- suggested cutoffs --------------------------------------------------------------------
+
+
+def test_a_suggested_cutoff_is_as_good_as_promised():
+    """A made-up library where the truth is known: right more often the higher
+    the score. The cutoffs suggested must be right about 9 times in 10."""
+    rng = random.Random(3)
+    src, truth = Source("a", "x", 0.4), {}
+    for i in range(6000):
+        s = rng.uniform(0.3, 1.0)
+        truth[str(i)] = rng.random() < min(1.0, s * 1.25 - 0.1)
+        src.scored.append((s, str(i)))
+
+    def real(c: float) -> float:
+        over = [truth[a] for s, a in src.scored if s >= c]
+        return sum(over) / len(over)
+
+    assert real(0.4) < 0.8 < 0.9 < real(0.75)
+    got = []
+    for seed in range(200):
+        drawn = draw_tag([src], random.Random(seed))
+        a = advise([(d.scores[0], truth[d.asset_id], d.weight) for d in drawn], 0.4)
+        if a.state == "raise":
+            assert a.of >= 15 and a.right <= a.of and 0 < a.pictures < 1 and a.kept >= a.pictures
+            got.append(real(a.at))
+    assert len(got) > 120
+    # With 40 answers a single suggestion can be off; on average it is close.
+    assert sum(got) / len(got) > 0.85 and sorted(got)[len(got) // 10] > 0.79
+
+
+def test_advice_says_when_it_cannot_help():
+    def rows(n: int, right) -> list:  # noqa: ANN001
+        return [(0.5 + i * 0.5 / n, right(i), 1.0) for i in range(n)]
+
+    assert advise(rows(10, lambda i: True), 0.5).state == "few"
+    assert advise(rows(40, lambda i: True), 0.5).state == "good"
+    assert advise(rows(40, lambda i: i % 2 == 0), 0.5).state == "none"
+    # Right only for the few highest scores: not enough answers up there.
+    assert advise(rows(40, lambda i: i >= 30), 0.5).state == "few"
+    up = advise(rows(40, lambda i: i >= 20), 0.5)
+    assert (up.state, up.at, up.right, up.of, up.kept) == ("raise", 0.75, 20, 20, 1.0)
+    # Scores under the cutoff never count, and a lower one is never suggested.
+    low = [(0.4, True, 5.0)] * 30 + rows(40, lambda i: i >= 20)
+    assert advise(low, 0.5) == up
+
+
+def _advised(env) -> dict:
+    """Beach is wrong for SEES under 0.76; the other model is right."""
+    rid = _tag_round(env)
+    where = {a: i for i, a in enumerate(env.ids)}
+    env.answer_all(rid, lambda it: "yes" if where[it["asset_id"]] >= 20 else "no")
+    (got,) = env.view()["checked"]
+    return {s["model"]: s for s in got["sources"]}
+
+
+def _cut(env) -> dict:
+    return dict(tag_layer.load(env.conn).cutoffs)
+
+
+def test_use_a_suggested_cutoff_and_switch_back(env, logbuf):
+    s = _advised(env)[SEES]
+    a = s["advice"]
+    assert a["state"] == "raise" and s["cutoff"] < a["at"] <= 0.7
+    assert a["pictures_then"] < a["pictures_now"] == 28 and a["right"] / a["of"] >= 0.9
+    body = {"instance": "main", "cutoffs": [{"model": SEES, "label": "beach", "at": a["at"]}]}
+    # Only what is suggested right now is taken.
+    for bad in ({"at": 0.95}, {"label": "sky"}, {"model": OTHER}):
+        r = env.web.post(
+            "/api/check/cutoffs", json={**body, "cutoffs": [{**body["cutoffs"][0], **bad}]}
+        )
+        assert (r.status_code, r.json()) == (409, {"error": "suggestion_changed"})
+    assert _cut(env) == {} and not env.view()["can_switch_back"]
+
+    r = env.web.post("/api/check/cutoffs", json=body)
+    assert r.status_code == 201 and _cut(env) == {(SEES, "beach"): a["at"]}
+    job = job_row(env.conn, r.json()["job"])
+    assert (job["kind"], job["mode"], job["state"]) == ("tag", "dry_run", "pending")
+    assert env.immich.writes == 0
+    v = env.view()
+    s = next(s for s in v["checked"][0]["sources"] if s["model"] == SEES)
+    assert s["cutoff"] == a["at"] and s["advice"]["state"] == "good" and v["can_switch_back"]
+
+    r = env.web.post("/api/check/cutoffs/back", json={"instance": "main"})
+    assert r.status_code == 201 and _cut(env) == {}
+    assert job_row(env.conn, r.json()["job"])["mode"] == "dry_run"
+    r = env.web.post("/api/check/cutoffs/back", json={"instance": "main"})
+    assert (r.status_code, r.json()) == (409, {"error": "changed_since"})
+    rows = [tuple(x) for x in env.conn.execute("SELECT * FROM audit")]
+    text = logbuf.getvalue() + json.dumps(rows, default=str)
+    assert CANARY not in text and "beach" not in text
+
+
+def test_switch_back_never_drops_a_later_change(env):
+    a = _advised(env)[SEES]["advice"]
+    store.use_cutoffs(env.conn, env.cfg, "main", [(SEES, "beach", a["at"])])
+    base = tag_layer.version(tag_layer.load(env.conn))
+    change = {"op": "cutoff", "model": SEES, "label": "sky", "at": 0.8}
+    tag_layer.save(env.conn, env.cfg, {"base": base, "changes": [change]})
+    assert not env.view()["can_switch_back"]
+    with pytest.raises(store.CheckRefused, match="changed_since"):
+        store.switch_back(env.conn)
+    assert len(_cut(env)) == 2
+
+
+def test_no_cutoff_is_suggested_where_models_agree_well(env):
+    with env.cfg.tagging.mapping.open("a") as fh:
+        fh.write(f'\n[min_sources]\n"{TAG}" = 2\n')
+    rid = _tag_round(env)
+    # Wrong whenever only one of the two says so, right when both do.
+    both = {a for i, a in enumerate(env.ids) if i % 2 and i >= 12}
+    env.answer_all(rid, lambda it: "yes" if it["asset_id"] in both else "no")
+    (got,) = env.view()["checked"]
+    few = got["overall"]["few"]
+    assert got["overall"]["share"] == 1.0
+    states = {s["advice"]["state"] for s in got["sources"]}
+    assert (states == {"good"}) is (not few)
+
+
 def _judge(env) -> list:
     """A second opinion that is on, and what it is asked."""
     m = load_manifest(CATALOGUE_DIR / "qwen4-35b.toml")
@@ -411,6 +530,8 @@ def test_a_second_opinion_in_a_tag_round_never_shows_its_label(env, logbuf):
     by = {s["model"]: s for s in got["sources"]}
     assert by["qwen4-35b"]["second_opinion"] and by["qwen4-35b"]["label"] is None
     assert not by[SEES]["second_opinion"] and by[SEES]["label"] == "beach"
+    # A yes or no has no cutoff to move, and can't be given one here.
+    assert by["qwen4-35b"]["advice"] is None and by[SEES]["advice"]
     assert by["qwen4-35b"]["figure"]["of"] == len(env.items(rid))
     # Together: only where a tagger says so too, as in the tag plan.
     assert got["overall"]["of"] == by[SEES]["figure"]["of"] < by["qwen4-35b"]["figure"]["of"]

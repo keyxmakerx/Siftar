@@ -20,6 +20,9 @@ from dataclasses import dataclass, field
 BANDS = 4
 MARGIN = 0.15  # how far under the cutoff a tag round looks
 MAX_SOURCES = 6
+TARGET = 0.9  # a suggested cutoff is right at least this often (as learned/probe.py)
+MIN_ANSWERS = 15  # and has at least this many answers at or above it
+STEP = 0.05
 Z = 1.96  # 95%
 
 
@@ -141,3 +144,85 @@ def rate(answers: Iterable[tuple[bool, float]]) -> Rate | None:
     return Rate(
         sum(1 for y, _ in rows if y), len(rows), p, max(0.0, mid - half), min(1.0, mid + half)
     )
+
+
+@dataclass(frozen=True)
+class Advice:
+    """What to do about one cutoff. ``state``:
+
+    * ``good``: right often enough as it is,
+    * ``raise``: ``at`` is the lowest higher cutoff that gets there,
+    * ``few``: too few answers to say,
+    * ``none``: no cutoff gets there.
+    """
+
+    state: str
+    at: float | None = None
+    right: int = 0  # answers at or above ``at``
+    of: int = 0
+    pictures: float = 0.0  # share of the pictures tagged now that keep the tag
+    kept: float = 0.0  # share of the rightly tagged pictures that keep it
+
+
+def _rising(rows: Sequence[tuple[float, bool, float]]) -> list[tuple[float, float, float]]:
+    """(score, weight, chance of a yes) with a chance that never falls as the
+    score rises: the closest such fit to the answers (pool adjacent violators).
+    A lucky run of answers then can't make a low cutoff look better than a
+    higher one."""
+    by_score: dict[float, list[float]] = {}
+    for s, yes, w in rows:
+        got = by_score.setdefault(s, [0.0, 0.0])
+        got[0] += w
+        got[1] += w if yes else 0.0
+    blocks: list[tuple[list[tuple[float, float]], float, float]] = []
+    for s in sorted(by_score):
+        w, y = by_score[s]
+        points = [(s, w)]
+        while blocks and blocks[-1][2] / blocks[-1][1] >= y / w:
+            before, bw, by = blocks.pop()
+            points, w, y = before + points, w + bw, y + by
+        blocks.append((points, w, y))
+    return [(s, pw, y / w) for points, w, y in blocks for s, pw in points]
+
+
+def advise(rows: Sequence[tuple[float, bool, float]], at: float) -> Advice:
+    """The lowest cutoff, from ``at`` up in steps of STEP, that is right often
+    enough. ``rows``: (score, answered yes, weight). Never a lower one: just
+    under the cutoff too few pictures are asked about to promise anything."""
+    rows = now = [r for r in rows if r[0] >= at]
+    if len(now) < MIN_ANSWERS:
+        return Advice("few")
+    fit = _rising(rows)
+
+    def right(c: float) -> float:
+        """The lower of what the answers say and what the smoothed fit says, so
+        neither a lucky run nor the smoothing can promise too much."""
+        over = [(w, p) for s, w, p in fit if s >= c]
+        said = [(w, y) for s, y, w in rows if s >= c]
+        total = sum(w for w, _ in over)
+        return min(sum(w * p for w, p in over), sum(w for w, y in said if y)) / total
+
+    if right(at) >= TARGET - 1e-9:
+        return Advice("good", at, sum(1 for r in now if r[1]), len(now), 1.0, 1.0)
+    all_w = sum(w for _, _, w in now)
+    yes_w = sum(w for _, y, w in now if y)
+    for n in range(1, round(1 / STEP)):
+        c = round(n * STEP, 2)
+        if c <= at + 1e-9:
+            continue
+        over = [r for r in rows if r[0] >= c]
+        if not over:
+            break
+        if right(c) < TARGET - 1e-9:
+            continue
+        if len(over) < MIN_ANSWERS:
+            return Advice("few")
+        return Advice(
+            "raise",
+            c,
+            sum(1 for r in over if r[1]),
+            len(over),
+            sum(w for _, _, w in over) / all_w,
+            sum(w for _, y, w in over if y) / yes_w,
+        )
+    return Advice("none")

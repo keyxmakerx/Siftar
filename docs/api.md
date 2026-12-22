@@ -118,6 +118,8 @@ the API itself, and always start as dry runs.
 | `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
 | `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |
 | `POST /api/check/rounds/{id}/back`, `.../pictures`, `.../end` | Take the last answer back; get pictures again after they expired; end the check early (answers stay) |
+| `POST /api/check/cutoffs` `{"instance": "main", "cutoffs": [{"model": "...", "label": "...", "at": 0.7}]}` | Save cutoffs the page suggests right now, then queue a tag dry run. 409 `suggestion_changed` for any other |
+| `POST /api/check/cutoffs/back` `{"instance": "main"}` | Put back the cutoffs from before, then queue a dry run. 409 `changed_since` if the mapping was changed since |
 | `POST /api/check/forget` | Delete all answers and checks |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |

@@ -33,6 +33,9 @@
     pictures_not_ram: "The last check stopped because its picture folder is on a disk, not in memory.",
   };
 
+  // A second opinion is a yes or no from a large model, not a tagger.
+  const modelName = (m) => (m.second_opinion ? `Second opinion (${m.model})` : m.model);
+
   // ------------------------------------------------------------- results page
 
   function range(f) {
@@ -56,29 +59,77 @@
     return card("How often each model is right",
       h("div.scroll.acc", h("table",
         h("thead", h("tr", h("th", "Model"), h("th", "Right"), h("th.w", "Likely range"), h("th.r", "Out of 100"))),
-        h("tbody", row("All tags together", q.overall, true), ...q.models.map((m) => row(m.model, m))))),
+        h("tbody", row("All tags together", q.overall, true), ...q.models.map((m) => row(modelName(m), m))))),
       h("p.note", `From your last quick check, ${when(q.at)}. A tag that two models agree on counts for both. The range is where the true figure most likely is; more answers make it narrower.`));
   }
 
-  function tagsCard(list, start, busy) {
+  // What to do about a cutoff, in one cell.
+  function advice(a) {
+    if (!a) return h("span.note", "No cutoff to change: it answers yes or no");
+    if (a.state === "good") return "Good as it is";
+    if (a.state === "few") return h("span.note", "Too few answers to say. Check it again.");
+    if (a.state === "none") return ["No cutoff gets this right often enough", h("div.note", "Ask for two models to agree on it (Tag map), or stop using this model for it.")];
+    return [`${num(a.right)} of ${num(a.of)} right at ${a.at.toFixed(2)}`,
+      h("div.note", `This model then gives the tag to about ${num(a.pictures_then)} pictures, not ${num(a.pictures_now)}, and keeps ${a.kept >= 0.95 ? "nearly all" : `about ${Math.round(a.kept * 100)} in 100`} of the right ones.`),
+      a.own_tag ? h("div.note", "Set it with the strictness slider in Your own tags.") : null];
+  }
+
+  const usable = (list) => list.flatMap((t) => t.sources
+    .filter((s) => s.advice?.state === "raise" && !s.advice.own_tag)
+    .map((s) => ({ tag: t.tag, model: s.model, label: s.label, from: s.cutoff, at: s.advice.at })));
+
+  // Save the suggested cutoffs, which starts a dry run to look at.
+  function useButton(list, inst, slot) {
+    const all = usable(list);
+    if (!all.length) return null;
+    const b = btn(all.length === 1 ? "Use 1 suggested cutoff" : `Use ${num(all.length)} suggested cutoffs`);
+    b.addEventListener("click", async () => {
+      const yes = await confirmDialog({
+        title: all.length === 1 ? "Use this cutoff?" : "Use these cutoffs?", ok: "Use and start a dry run",
+        body: ["Siftar saves the new cutoffs, for all your servers, and starts a dry run so you can see what would change. Nothing changes in Immich until you write it for real. You can switch back.",
+          h("ul", ...all.map((x) => h("li", `${x.tag}, ${x.model}: ${x.from.toFixed(2)} to ${x.at.toFixed(2)}`)))],
+      });
+      if (!yes) return;
+      act(b, slot, async () => {
+        const r = await api("check/cutoffs", { instance: inst, cutoffs: all.map(({ model, label, at }) => ({ model, label, at })) });
+        location.hash = `#/plan/${r.job}`;
+      });
+    });
+    return b;
+  }
+
+  function backButton(inst, slot) {
+    const b = btn("Switch back to the old cutoffs", { kind: "g", icon: "undo" });
+    b.addEventListener("click", () => act(b, slot, async () => {
+      const r = await api("check/cutoffs/back", { instance: inst });
+      location.hash = `#/plan/${r.job}`;
+    }));
+    return b;
+  }
+
+  function tagsCard(list, start, busy, inst, canBack) {
+    const slot = h("div");
     const rows = list.flatMap((t) => t.sources.map((s, i) => {
       const again = i ? null : btn("Check again", { kind: "g", disabled: busy });
       again?.addEventListener("click", () => start(again, "tag", t.tag));
       return h("tr",
         h("td", i ? null : h("span.tag", t.tag)),
-        h("td", s.model),
+        h("td", modelName(s)),
         h("td.n", s.figure
           ? [pill(`${Math.round(s.figure.share * 100)}%`, tone(s.figure)), h("div.note", `${answers(s.figure.of)}${s.figure.few ? ", so a rough figure" : ""}`)]
           : h("span.note", "No answers at this cutoff")),
         h("td.n", s.figure ? outOf100(s.figure) : ""),
-        h("td.n", s.cutoff.toFixed(2)),
+        h("td.n", s.advice ? s.cutoff.toFixed(2) : "", s.advice?.state === "raise" ? [" to ", h("b.up", s.advice.at.toFixed(2))] : null),
+        h("td.adv", advice(s.advice)),
         h("td.r", again));
     }));
-    return card("Tags you checked",
-      h("div.scroll.acc", h("table",
-        h("thead", h("tr", h("th", "Tag"), h("th", "Model"), h("th", "Right"), h("th", "Out of 100"), h("th", "Cutoff"), h("th.r", h("span.vh", "Again")))),
+    const use = useButton(list, inst, slot);
+    return card(null,
+      h("div.gate.top-r", h("h2", "Tags you checked"), canBack ? backButton(inst, slot) : null, use), slot,
+      h("div.scroll.acc.tg", h("table",
+        h("thead", h("tr", h("th", "Tag"), h("th", "Model"), h("th", "Right"), h("th", "Out of 100"), h("th", "Cutoff"), h("th", "Suggestion"), h("th.r", h("span.vh", "Again")))),
         h("tbody", ...rows))),
-      h("p.note", "How often a model is right about the tag at the cutoff in use now. This finds wrong tags well. It says little about pictures that should have the tag and don't."));
+      h("p.note", "A suggested cutoff is the lowest one that is right 9 times in 10 in your answers. \"Right\" is how often a model is right about the tag at the cutoff in use now. This finds wrong tags well. It says little about pictures that should have the tag and don't."));
   }
 
   function nextCard(list, start, busy) {
@@ -160,7 +211,7 @@
     if (v.quick) {
       const f = v.quick.overall;
       const bad = v.quick.models.filter((m) => !m.few).sort((a, b) => a.share - b.share);
-      const worst = bad.length > 1 && bad[bad.length - 1].share - bad[0].share >= 0.1 ? bad[0].model : null;
+      const worst = bad.length > 1 && bad[bad.length - 1].share - bad[0].share >= 0.1 ? modelName(bad[0]) : null;
       out.push(h("p.say", h("b", inTen(f.share)), ` tags Siftar would add are right, from your ${answers(f.of)}.`,
         f.few ? " That's a rough figure so far." : "", worst ? ` ${worst} is wrong most often.` : ""));
     } else {
@@ -172,7 +223,7 @@
     if (v.open) out.push(openCard(v.open, h("div")));
     else if (ENDED[v.last_code]) out.push(h("section.card", h("p.say", ENDED[v.last_code])));
     if (v.quick) out.push(modelsCard(v.quick));
-    if (v.checked.length) out.push(tagsCard(v.checked, start, busy));
+    if (v.checked.length) out.push(tagsCard(v.checked, start, busy, inst, v.can_switch_back));
     if (v.proposed.length) out.push(nextCard(v.proposed, start, busy));
     out.push(h("p.note", "Nothing here changes Immich. Your answers stay in Siftar's own database. Pictures stopped by the child-safety filter, or not checked by it yet, are never shown."));
     if (v.answers) {

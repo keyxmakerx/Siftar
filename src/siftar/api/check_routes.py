@@ -21,8 +21,11 @@ from starlette.routing import Route
 
 from ..check import store
 from ..config import Config
-from ..db import tx
+from ..db import tx, utcnow
 from ..instances import ensure_row
+from ..jobs import JobKind, JobMode, create_job
+from ..tagging import layer as tag_layer
+from ..tagging.job import tag_rules_version
 
 
 class _Body(BaseModel):
@@ -33,6 +36,21 @@ class StartBody(_Body):
     instance: str = Field(min_length=1, max_length=64)
     kind: Literal["quick", "tag"]
     tag: str | None = Field(None, min_length=1, max_length=255)
+
+
+class Cutoff(_Body):
+    model: str = Field(min_length=1, max_length=200)
+    label: str = Field(min_length=1, max_length=200)
+    at: float = Field(gt=0, lt=1)
+
+
+class CutoffsBody(_Body):
+    instance: str = Field(min_length=1, max_length=64)
+    cutoffs: list[Cutoff] = Field(min_length=1, max_length=200)
+
+
+class BackBody(_Body):
+    instance: str = Field(min_length=1, max_length=64)
 
 
 class AnswerBody(_Body):
@@ -58,6 +76,8 @@ def routes(
             try:
                 return fn(conn, request, body)
             except store.CheckRefused as exc:
+                return JSONResponse({"error": exc.code}, status_code=409)
+            except tag_layer.LayerRefused as exc:
                 return JSONResponse({"error": exc.code}, status_code=409)
 
         return endpoint(run)
@@ -107,6 +127,42 @@ def routes(
         store.end(conn, cfg, _id(request))
         return JSONResponse({"ended": _id(request)})
 
+    def _dry_run(conn: Any, instance: str) -> int:
+        """A changed cutoff needs a new dry run before any real one: queue it."""
+        with tx(conn):
+            ensure_row(conn, instance)
+        jid = create_job(
+            conn,
+            JobKind.TAG,
+            JobMode.DRY_RUN,
+            instance=instance,
+            rules_version=tag_rules_version(conn, cfg.tagging.mapping, instance),
+        )
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', 'create.tag', ?)",
+                (utcnow(), jid),
+            )
+        return jid
+
+    def post_cutoffs(conn, request, body):  # noqa: ANN001, ANN202
+        cb = CutoffsBody.model_validate(body)
+        c = eff(conn)
+        c.instance(cb.instance)
+        wanted = [(x.model, x.label, x.at) for x in cb.cutoffs]
+        sid = store.use_cutoffs(conn, c, cb.instance, wanted)
+        return JSONResponse(
+            {"save": sid, "job": _dry_run(conn, cb.instance), "mode": "dry_run"}, status_code=201
+        )
+
+    def post_cutoffs_back(conn, request, body):  # noqa: ANN001, ANN202
+        bb = BackBody.model_validate(body)
+        eff(conn).instance(bb.instance)
+        sid = store.switch_back(conn)
+        return JSONResponse(
+            {"save": sid, "job": _dry_run(conn, bb.instance), "mode": "dry_run"}, status_code=201
+        )
+
     def post_forget(conn, request, body):  # noqa: ANN001, ANN202
         store.forget(conn, cfg)
         return JSONResponse({"forgotten": True})
@@ -114,6 +170,8 @@ def routes(
     return [
         Route("/api/check", acting(get_view)),
         Route("/api/check", acting(post_start), methods=["POST"]),
+        Route("/api/check/cutoffs", acting(post_cutoffs), methods=["POST"]),
+        Route("/api/check/cutoffs/back", acting(post_cutoffs_back), methods=["POST"]),
         Route("/api/check/forget", acting(post_forget), methods=["POST"]),
         Route("/api/check/rounds/{id}/next", acting(get_next)),
         Route("/api/check/rounds/{id}/back", acting(post_back), methods=["POST"]),
