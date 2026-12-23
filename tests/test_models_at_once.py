@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from functools import partial
 
 import pytest
 from test_steps import AUTH, NAME, _safety_model, env  # noqa: F401 - fixture
@@ -13,9 +14,17 @@ from siftar.accel import onnx
 from siftar.api import views
 from siftar.db import connect, kv_get, tx, utcnow
 from siftar.effort import Effort
-from siftar.failures import AssetFault, ErrorCode
+from siftar.failures import AssetFault, ErrorCode, ServiceFault
 from siftar.instances import ensure_row
-from siftar.jobs import JobKind, JobMode, JobRunner, create_job, job_row, set_state
+from siftar.jobs import (
+    JobKind,
+    JobMode,
+    JobRunner,
+    RunnerLimits,
+    create_job,
+    job_row,
+    set_state,
+)
 from siftar.rails import KillSwitch
 from siftar.scoring.job import AssetScorer
 from siftar.steps import _open_runs
@@ -387,3 +396,46 @@ def test_a_search_for_piles_runs_next_to_a_model_but_not_the_rounds(two, seen, m
         pass
     assert ran == [True, False]
     assert all(state == "done" for _, state in _kinds(two))
+
+
+def test_items_immich_cannot_deliver_pause_each_model_and_continue_goes_past(two, monkeypatch):
+    """Two models meet the same bad items: each pauses, and each goes on after them."""
+    from siftar.scoring import job as scoring
+
+    _allow(two.conn, 2)
+    monkeypatch.setattr(scoring, "RunnerLimits", partial(RunnerLimits, poison_run=2))
+    ids = sorted(two.immich.asset_ids())
+    real, tried = AssetScorer.score, {NAME: [], OTHER: []}
+    both = threading.Barrier(2)  # each has its list before the other fails anything
+
+    def score(self, asset_id, kind, report):
+        if asset_id == ids[0]:
+            both.wait(10)
+        if asset_id not in tried[self.model]:
+            tried[self.model].append(asset_id)
+        if asset_id in ids[1:3]:
+            raise ServiceFault(ErrorCode.HTTP_5XX)
+        real(self, asset_id, kind, report)
+
+    monkeypatch.setattr(AssetScorer, "score", score)
+    two.start()
+    while two.pool.step(two.conn):
+        pass
+    jobs = two.conn.execute(
+        "SELECT id, state, pause_reason FROM jobs WHERE kind = 'score'"
+    ).fetchall()
+    assert [(j["state"], j["pause_reason"]) for j in jobs] == [("paused", "unreadable_items")] * 2
+    assert tried == {NAME: ids[:3], OTHER: ids[:3]}
+    with tx(two.conn):
+        two.conn.execute("UPDATE assets SET next_retry = NULL")  # their retry time has come
+    for seen_ in tried.values():
+        seen_.clear()
+    for j in jobs:
+        r = two.http.post(f"/api/jobs/{j['id']}/continue", headers=AUTH, json={})
+        assert r.status_code == 200
+    while two.pool.step(two.conn):
+        pass
+    assert tried == {NAME: ids[3:], OTHER: ids[3:]}
+    assert _kinds(two) == ALL_DONE
+    for j in jobs:
+        assert views.job(two.conn, j["id"])["counts"]["assets_ok"] == 4

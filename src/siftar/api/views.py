@@ -13,6 +13,7 @@ from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
 from ..jobs import JobKind, JobMode, JobState, job_row
+from ..notify.conditions import NOT_FOR_YOU
 from ..rails import PAUSE_KV, KillSwitch
 from ..rules.job import HITS_KEY, SAYS_KEY
 from ..tagging.job import GROUP_KEY, group_counts
@@ -114,8 +115,30 @@ def _more(
         if cfg is not None and w is not None and w["state"] == JobState.FAILED.value:
             w["can_continue"] = carry_on.refusal(conn, cfg, job_row(conn, w["id"])) is None
         j["written_as"] = written.get(j["id"])
+        j["paused_again"] = j["state"] == JobState.PAUSED.value and _was_continued(conn, j["id"])
         j["stopping"] = j["state"] == JobState.RUNNING.value and stop_asked(conn, j["id"])
     return out
+
+
+def _was_continued(conn: sqlite3.Connection, job_id: int) -> bool:
+    """Whether Continue was pressed on a job before."""
+    row = conn.execute(
+        "SELECT 1 FROM audit WHERE job_id = ? AND action IN"
+        " ('continue', 'continue.confirmed', 'continue.stopped') LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    return row is not None
+
+
+def _paused_jobs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Paused jobs that go on only once the operator does something, newest
+    first. Batches of new uploads have a line of their own."""
+    rows = conn.execute("SELECT * FROM jobs WHERE state = 'paused' ORDER BY id DESC").fetchall()
+    return [
+        {k: j[k] for k in ("id", "kind", "model", "instance", "reason", "rules")}
+        for j in map(_job, rows)
+        if j["reason"] not in NOT_FOR_YOU and not j["auto"]
+    ]
 
 
 def _written(conn: sqlite3.Connection, ids: list[int]) -> dict[int, dict[str, Any]]:
@@ -251,6 +274,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         ],
         "jobs": jobs,
         "waiting": waiting,
+        "paused_jobs": _paused_jobs(conn),
         "totals": totals,
         "worker": worker(conn),
     }

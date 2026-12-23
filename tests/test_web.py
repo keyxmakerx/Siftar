@@ -300,3 +300,35 @@ def test_opening_a_page_goes_through_its_turn():
     body = APP_JS.split("async function render(full) {")[1].split("\n  }\n")[0]
     take, done = body.index("turn.take(full)"), body.index("turn.done(t)")
     assert take < body.index("await SCREENS[p]") < done < body.index("arrive()")
+
+
+def test_every_pause_says_what_happened_and_what_to_do():
+    from siftar.rails import PauseReason
+
+    def table(name):
+        body = re.search(rf"const {name} = {{\n(.*?)\n  }};", APP_JS, re.S).group(1)
+        return set(re.findall(r"^    (\w+): [\"`]", body, re.M))
+
+    instead = re.search(r"function continueHelp\(j\) {\n(.*?)\n  }", APP_JS, re.S).group(1)
+    # Those with a condition besides the reason need a line for the other case.
+    always = set(re.findall(r'if \(j\.reason === "(\w+)"\)', instead))
+    every = {r.value for r in PauseReason}
+    assert every <= table("REASONS")
+    assert every == table("PAUSE_HELP") | always
+
+
+def test_a_pause_offers_continue_only_where_its_text_does():
+    """No Continue button where the text names another way on, and the reverse."""
+    table = re.search(r"const PAUSE_HELP = {\n(.*?)\n  };", APP_JS, re.S).group(1)
+    help_ = dict(re.findall(r"^    (\w+): [\"`](.*)[\"`],$", table, re.M))
+    itself = set(re.findall(r'"(\w+)"', re.search(r"const BY_ITSELF = (.*);", APP_JS).group(1)))
+    for reason, text in help_.items():
+        assert bool(re.search(r"\bcontinue\b", text, re.I)) is (reason not in itself), reason
+    # A text from here takes the Continue button away (see jobCard and the plan).
+    instead = re.search(r"function continueHelp\(j\) {\n(.*?)\n  }", APP_JS, re.S).group(1)
+    texts = re.findall(r'"([^"]{40,})"', instead)
+    assert len(texts) >= 6
+    for text in texts:
+        assert "new dry run" in text and "continue" not in text.lower(), text
+    assert APP_JS.count("else if (!BY_ITSELF.includes(j.reason)) ac") == 2
+    assert APP_JS.count("continueButton(j, run)") == 3  # those two and the function itself

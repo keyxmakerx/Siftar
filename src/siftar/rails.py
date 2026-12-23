@@ -24,6 +24,7 @@ class PauseReason(enum.StrEnum):
     SAME_TAG = "same_tag"
     SHIFT = "shift"
     BREAKER = "breaker"
+    UNREADABLE_ITEMS = "unreadable_items"  # Immich answers, but not for many items in a row
     WAITING_FOR_KEY = "waiting_for_key"
     IDENTITY_CHANGED = "identity_changed"
     OPERATOR = "operator"

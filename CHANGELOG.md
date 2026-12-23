@@ -22,8 +22,8 @@ nothing new either, unless you use rules for photos "in none of my albums" or
 put albums on the Leave alone list: both need `album.read`. From an older
 version, read the notes of the versions in between too.
 
-If your library has birthdays of children, read the last entry below before
-you update.
+If your library has birthdays of children, read the last entry under "Added"
+before you update.
 
 You can update during a job: when Siftar starts again, the job carries on from
 its last finished batch.
@@ -91,6 +91,19 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.10` (CPU),
     changes off those items.
   - Transfers no longer copy or move those items. Before, they did, even when a
     model had flagged an item. In move mode they stay on the source server.
+
+### Fixed
+
+- A paused job says what happened and what to do about it, on its card, its own
+  page and Overview, and says so if it paused again after you pressed Continue.
+  A line at the top of every other page tells you that a job is paused, and
+  Overview no longer says that nothing needs your attention then.
+- Many photos or videos in a row that Immich couldn't deliver were taken for an
+  outage: the job paused with "Immich stopped answering", and did so again after
+  Continue. They are now set aside and the job goes on. After 25 in a row
+  it pauses with a reason of its own, and Continue goes on after them.
+- A job that paused because Immich didn't answer now counts for notifications:
+  it doesn't go on by itself.
 
 ## [0.1.0-beta.9] - 2026-12-22
 

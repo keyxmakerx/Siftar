@@ -174,11 +174,17 @@ def test_conditions_skip_what_is_the_operators_own_doing(ncfg, conn):
     a = _paused(conn, PauseReason.SAME_TAG)
     _paused(conn, PauseReason.KILL_SWITCH)
     _paused(conn, PauseReason.OPERATOR)
-    _paused(conn, PauseReason.BREAKER)
+    b = _paused(conn, PauseReason.BREAKER)  # doesn't go on by itself
+    u = _paused(conn, PauseReason.UNREADABLE_ITEMS)
     _paused(conn, PauseReason.SAME_TAG, params={"auto": 1})  # told as autotag_waiting
     t = _paused(conn, PauseReason.TARGET_SPACE, kind=JobKind.TRANSFER)
     got = conditions.collect(conn, ncfg, T())
-    assert got == {f"job:{a}": Code.JOB_PAUSED, f"job:{t}": Code.TRANSFER_PAUSED}
+    assert got == {
+        f"job:{a}": Code.JOB_PAUSED,
+        f"job:{b}": Code.JOB_PAUSED,
+        f"job:{u}": Code.JOB_PAUSED,
+        f"job:{t}": Code.TRANSFER_PAUSED,
+    }
 
 
 def test_server_down_counts_only_after_the_window(ncfg, conn):
