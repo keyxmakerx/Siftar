@@ -19,6 +19,12 @@ notes on the GitHub releases page.
   that hardly move or repeat themselves. The API key needs `asset.view` and
   `duplicate.read`.
 
+### Fixed
+
+- After an Immich update, one Accept is enough. Accept in Settings now also
+  continues the jobs that waited for it, and names them on the button. Before,
+  the job still said the server looked different and had to be continued too.
+
 ## [0.1.0-beta.10] - 2026-12-23
 
 The tenth public beta. Your rules can sort new uploads by themselves and ask

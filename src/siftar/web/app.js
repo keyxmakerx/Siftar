@@ -182,7 +182,7 @@
   const reasonName = (r) => REASONS[r] || words(r);
   const ruleList = (l) => `${l.length === 1 ? "rule" : "rules"} ${l.length > 1 ? `${l.slice(0, -1).join(", ")} and ` : ""}${l[l.length - 1]}`;
   // A job's reason, with the numbers of the rules it is about.
-  const reasonOf = (j) => `${reasonName(j.reason)}${j.rules && j.rules.length ? ` (${ruleList(j.rules)})` : ""}`;
+  const reasonOf = (j) => `${j.immich?.accepted ? "Ready to continue" : reasonName(j.reason)}${j.rules && j.rules.length ? ` (${ruleList(j.rules)})` : ""}`;
 
   const COUNTS = {
     assets_read: "Items read",
@@ -599,6 +599,7 @@
     server_changed_since: "This server has changed since then, so that change can't be undone. Undo the newer change first.",
     server_version: "An Immich update can't be undone from here.",
     version_moved: "Immich's version changed again, so nothing was accepted. Reload the page to see it.",
+    job_waits: "The new version is accepted, but this job didn't go on: it was changed meanwhile, or its other server changed too. Look at it again.",
     version_untested: "This Siftar version isn't tested with that Immich version yet. Look for a Siftar update first.",
     new_account_here: "The key now belongs to a different Immich account, so nothing was accepted. Check the server in Settings.",
     check_waiting: "Siftar's worker hasn't answered yet, so nothing was accepted. Check that it's running, then try again.",
@@ -1973,6 +1974,7 @@
   function immichHelp(j) {
     const x = j.immich;
     if (!x) return null;
+    if (x.accepted) return `Siftar now knows that ${x.instance} has Immich ${x.new}. Nothing more to accept: press Continue, and the job goes on from where it was.`;
     if (!x.account) return `Siftar's key for ${x.instance} now belongs to a different Immich account, so Siftar stopped before it touched the wrong library. Check the address and the key in ${IMMICH_SERVERS}. If you changed the account on purpose, press Edit, Test connection and Save there, then continue.`;
     const both = `Immich on ${x.instance} is now version ${x.new}; Siftar knew ${x.old}. The account is the same.`;
     return x.tested ? `${both} Accept the new version, and the job goes on from where it was.`
@@ -1992,7 +1994,9 @@
       if (!res.same?.account) throw new ApiError("new_account_here", 0);
       if (!res.same.version) {
         if (res.server_version !== x.new) throw new ApiError("version_moved", 0);
-        await acceptVersion(x.instance, res);
+        const done = await acceptVersion(x.instance, res, [j.id]);
+        if (done.jobs.includes(j.id)) return;
+        throw new ApiError("job_waits", 0);
       }
       await api(`jobs/${j.id}/continue`, {});
     });
@@ -2005,7 +2009,7 @@
   function pauseHelp(j) {
     if (j.state !== "paused") return null;
     const text = continueHelp(j) || immichHelp(j) || PAUSE_HELP[j.reason] || "";
-    return j.paused_again && !CHECKPOINTS.includes(j.reason) ? `You continued this job before, and it is paused again. ${text}` : text;
+    return j.paused_again && !j.immich?.accepted && !CHECKPOINTS.includes(j.reason) ? `You continued this job before, and it is paused again. ${text}` : text;
   }
 
   // These go on by themselves, and only then: Continue would just pause them again.
@@ -2145,7 +2149,7 @@
 
   // Everything the buttons of a job act on or quote. Its counts and reason
   // stay as they are until it moves on, and then updated_at is new.
-  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account}` : ""].join(" ");
+  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account} ${j.immich.accepted}` : ""].join(" ");
 
   const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
 
@@ -5371,24 +5375,28 @@
 
   // A passed test of a server that only differs by its Immich version.
   const updated = (res) => res.state === "ok" && res.same && res.same.account && !res.same.version && res.tested;
-  const acceptVersion = (name, res) => api(`servers/${encodeURIComponent(name)}/accept`,
-    { check: res.id, old: res.pinned_version, new: res.server_version });
+  const acceptVersion = (name, res, jobs) => api(`servers/${encodeURIComponent(name)}/accept`,
+    { check: res.id, old: res.pinned_version, new: res.server_version, jobs });
 
-  // Under a server's Test: take over the version that test just found.
+  // Under a server's Test: take over the version that test just found, and let
+  // the jobs go on that wait for it. While Siftar is paused they stay as they are.
   function acceptButton(x, res, slot) {
-    const b = btn(`Accept Immich ${res.server_version}`, { icon: "check" });
+    const waits = S.status?.paused ? [] : res.jobs;
+    const which = waits.length === 1 ? `job #${waits[0]}` : `${num(waits.length)} jobs`;
+    const b = btn(`Accept Immich ${res.server_version}${waits.length ? ` and continue ${which}` : ""}`, { icon: "check" });
     b.addEventListener("click", () => act(b, h("div"), async () => {
+      let done;
       try {
-        await acceptVersion(x.id, res);
+        done = await acceptVersion(x.id, res, waits);
       } catch (e) {
         slot.replaceChildren(errorLine(e));
         return;
       }
       await refresh();
       await render(true);
-      const waits = (S.status.paused_jobs || []).some((j) => j.instance === x.id && j.reason === "identity_changed");
-      toast(`${x.id}: Immich ${res.server_version} accepted.${waits ? " Continue the paused job in Jobs." : ""}`,
-        waits ? linkBtn("Open jobs", "#/jobs", "o") : null);
+      const n = done.jobs.length;
+      toast(`${x.id}: Immich ${res.server_version} accepted.${n ? ` ${n === 1 ? `Job #${done.jobs[0]} goes` : `${num(n)} jobs go`} on.` : ""}`,
+        n || res.jobs.length ? linkBtn("Open jobs", "#/jobs", "o") : null);
     }));
     return b;
   }
