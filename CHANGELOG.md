@@ -7,6 +7,18 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Duplicate videos Immich misses**, on the Rules page: Immich compares one
+  picture of each video, so most compressed or shortened copies escape it.
+  Siftar compares how the whole video moves and lists the ones that look the
+  same, with their length, size and a link. It first tells you how many videos
+  it would have to read. You say which are the same, and your duplicates rule
+  then stacks them or puts them in an album, after its dry run. It never
+  deletes anything. It doesn't compare sound, videos under 3 seconds, or ones
+  that hardly move or repeat themselves. The API key needs `asset.view` and
+  `duplicate.read`.
+
 ## [0.1.0-beta.10] - 2026-12-23
 
 The tenth public beta. Your rules can sort new uploads by themselves and ask

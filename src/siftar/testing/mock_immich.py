@@ -665,6 +665,8 @@ class MockImmich:
         else:
             start = (int(body.get("page") or 1) - 1) * size
         pool = [a for a in self.assets if body.get("withDeleted") or not a["isTrashed"]]
+        if body.get("type"):
+            pool = [a for a in pool if a["type"] == body["type"]]
         if body.get("updatedAfter"):
             # Immich keeps items updated at or after the given time.
             since = _when(body["updatedAfter"])

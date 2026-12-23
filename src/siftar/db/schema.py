@@ -937,4 +937,65 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX teach_items_round ON teach_items(round_id, ord)
     """,
+    # 30: duplicate videos Immich misses (see dupvideo/). All of it is ids and
+    # numbers, never in logs, reports, job params or audit rows. dup_searches: the
+    # last search of a server. "listed": Immich's list was read, and the numbers
+    # say what reading the videos would take. dup_videos: the videos it goes over;
+    # "take" marks those with another one of a fitting length, "print" is the
+    # fingerprint (NULL: not read yet) and "file" Immich's checksum of the file it
+    # is of. dup_groups: videos that look the same, "open" until the operator says
+    # so ("same"). The rules job goes by those that are "same". dup_apart: two
+    # videos the operator said are not the same (a before b).
+    """
+    CREATE TABLE dup_searches (
+        instance    TEXT PRIMARY KEY REFERENCES instances(id),
+        job_id      INTEGER NOT NULL REFERENCES jobs(id),
+        state       TEXT NOT NULL,                  -- listed, done
+        code        TEXT,                           -- why it ended early
+        basis       TEXT NOT NULL,
+        safety      TEXT NOT NULL,                  -- as in check_rounds
+        videos      INTEGER NOT NULL,               -- that can be compared
+        fetch       INTEGER NOT NULL,               -- of these, still to be read
+        bytes       INTEGER NOT NULL,               -- their files, as far as known
+        unsized     INTEGER NOT NULL,               -- those Immich gave no size for
+        at          TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE dup_videos (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        file        TEXT,
+        length      REAL NOT NULL,                  -- seconds
+        size        INTEGER,
+        width       INTEGER,
+        height      INTEGER,
+        take        INTEGER NOT NULL DEFAULT 0,
+        print       BLOB,
+        seen_job    INTEGER NOT NULL,               -- the last search that listed it
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE dup_groups (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        state       TEXT NOT NULL,                  -- open, same
+        at          TEXT NOT NULL
+    );
+    CREATE TABLE dup_group_items (
+        group_id    INTEGER NOT NULL REFERENCES dup_groups(id),
+        asset_id    TEXT NOT NULL,
+        ord         INTEGER NOT NULL,               -- 0: the longest
+        file        TEXT,
+        length      REAL NOT NULL,
+        size        INTEGER,
+        width       INTEGER,
+        height      INTEGER,
+        PRIMARY KEY (group_id, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE dup_apart (
+        instance    TEXT NOT NULL,
+        a           TEXT NOT NULL,
+        b           TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, a, b)
+    ) WITHOUT ROWID
+    """,
 ]

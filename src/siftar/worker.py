@@ -373,6 +373,10 @@ def _run_claimed(
                 from .learned.find import run_piles_job
 
                 run_piles_job(conn, cfg, instance, client, job_id, **kw)
+            elif kind is JobKind.DUP_VIDEOS:
+                from .dupvideo.job import run_dup_videos_job
+
+                run_dup_videos_job(conn, cfg, instance, client, job_id, **kw)
             elif kind is JobKind.CHECK:
                 from .check.job import run_check_job
 
@@ -505,7 +509,13 @@ def changed(conn: sqlite3.Connection, cfg: Config, kind: JobKind, row: sqlite3.R
     from .rules.job import run_version
 
     path = cfg.rules.file
-    return not path.exists() or run_version(conn, path) != row["rules_version"]
+    if not path.exists():
+        return True
+    # Rules on new uploads leave duplicates out, so what was said about those
+    # doesn't touch them.
+    auto = bool(json.loads(row["params"] or "{}").get("auto"))
+    now = run_version(conn, path, instance=None if auto else row["instance"])
+    return bool(now != row["rules_version"])
 
 
 def tend_models(conn: sqlite3.Connection, cfg: Config) -> None:
@@ -679,10 +689,12 @@ def tend_check(conn: sqlite3.Connection, cfg: Config) -> None:
     """Accuracy check, and yes or no about own tags: delete pictures nobody
     needs any more, close rounds whose job ended badly."""
     from .check.store import tidy
+    from .dupvideo.store import tidy as tidy_dups
     from .learned.answers import tidy as tidy_answers
     from .learned.piles import tidy as tidy_piles
 
     try:
+        tidy_dups(conn)
         tidy(conn, cfg, between_jobs=True)
         tidy_answers(conn, cfg, between_jobs=True)
         tidy_piles(conn, cfg)

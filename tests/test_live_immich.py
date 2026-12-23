@@ -34,18 +34,22 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from PIL import Image
+from test_check import install
+from test_dupvideo import RAW, dots
 from test_scoring import NAME, install_model
 
 from siftar import autotag
 from siftar.config import load
-from siftar.db import connect, tx
+from siftar.db import connect, tx, utcnow
 from siftar.describe import blocks
+from siftar.dupvideo import store as dups
 from siftar.health import BreakerConfig, CircuitBreaker
 from siftar.immich.client import ImmichClient
 from siftar.instances import make_client
 from siftar.leave import store as leave
 from siftar.leave.guard import UNDO
 from siftar.models.store import ModelStore
+from siftar.tagging import scores
 from siftar.worker import run_one
 
 URL = os.environ.get("SIFTAR_LIVE_IMMICH", "").rstrip("/")
@@ -84,13 +88,17 @@ def documented_permissions(rows: list[str]) -> list[str]:
 def video(rgb: tuple[int, int, int]) -> bytes:
     """Four seconds of a flat colour, made by this machine's ffmpeg or the image's."""
     colour = "0x" + bytes(rgb).hex()
+    return encode(["-f", "lavfi", "-i", f"color={colour}:s=480x480:r=10:d=4"])
+
+
+def encode(args: list[str], data: bytes = b"") -> bytes:
+    """An mp4 from ffmpeg, which reads ``data`` at pipe:0."""
     cmd = ["ffmpeg"]
     if not shutil.which("ffmpeg"):
-        cmd = ["docker", "run", "--rm", "--entrypoint", "ffmpeg", IMAGE]
-    cmd += ["-v", "error", "-f", "lavfi", "-i", f"color={colour}:s=480x480:r=10:d=4"]
-    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"]
+        cmd = ["docker", "run", "--rm", "-i", "--entrypoint", "ffmpeg", IMAGE]
+    cmd += ["-v", "error", *args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"]
     cmd += ["-movflags", "frag_keyframe+empty_moov", "pipe:1"]
-    return subprocess.run(cmd, check=True, capture_output=True, timeout=120).stdout
+    return subprocess.run(cmd, input=data, check=True, capture_output=True, timeout=120).stdout
 
 
 def picture(rgb: tuple[int, int, int], n: int) -> bytes:
@@ -735,4 +743,105 @@ then = {{ album = "To file" }}
     backup.call("DELETE", f"/albums/{shared}")
     main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
     s.undo("tag", tag_job, *where)
+    settles_at(main, before)
+
+
+def test_duplicate_videos_immich_misses(live):
+    """A film and a small, hard compressed copy: found, said to be the same, and
+    then stacked or put in an album by the duplicates rule. With undo."""
+    main, s = live.main, live.siftar
+    where = ("--instance", "main")
+    before = main.snapshot()
+    checker = "example-safety-check"  # a model with child-safety labels, next to NAME
+    film = encode([*RAW, "-i", "pipe:0"], dots(1))
+    small = encode(["-i", "pipe:0", "-vf", "scale=96:72", "-crf", "34"], film)
+    other = encode([*RAW, "-i", "pipe:0"], dots(2))
+    when = dt.datetime(2026, 3, 1, 12, tzinfo=dt.UTC)
+    first, copy, alone = main.ids["New"] = [
+        main.upload(data, 400 + k, when + dt.timedelta(days=k), "video/mp4")
+        for k, data in enumerate((film, small, other))
+    ]
+
+    # The key needs no more than the install guide says.
+    key = main.api_key(documented_permissions(["Duplicate videos Immich misses"]))
+    breaker = CircuitBreaker("main", BreakerConfig(consecutive_failures=5, cooldown_s=300))
+    with ImmichClient(URL, key, breaker) as c:
+        for i in main.ids["New"]:
+            wait_for(lambda i=i: c.video_facts(i).length and c.video_facts(i).width, "the length")
+        facts = {i: c.video_facts(i) for i in main.ids["New"]}
+        for i, data, width in ((first, film, 192), (copy, small, 96), (alone, other, 192)):
+            f = facts[i]
+            assert 7.5 < f.length < 8.5 and f.size == len(data) and f.width == width
+            assert f.file and f.shown and not (f.trashed or f.favorite or f.stack)
+        listed, start = {}, None
+        while True:
+            page, start = c.videos(page_size=2, start=start)
+            listed |= {v.id: v for v in page}
+            if start is None:
+                break
+        assert {i: listed[i] for i in facts} == facts and len(listed) == 4  # and the flat one
+        assert c.duplicates() == []
+        path = s.home / "playback"
+        c.video_to(first, path, max_bytes=10**7)
+        assert path.stat().st_size > 1000
+        path.unlink()
+    ready = main.snapshot()
+
+    s("inventory", *where)
+    cfg = load(s.home / "siftar.toml")
+    mapping = s.home / "mapping.toml"
+    was = mapping.read_text()
+    conn = connect(cfg.db_path)
+    try:
+        # It has looked at them all. Only models in the mapping count.
+        mapping.write_text(
+            f'{was}[[labels]]\nmodel = "{checker}"\nlabel = "sky"\ntag = "Scene/Sky"\n'
+        )
+        install(cfg.models.dir, checker, ["sky", "child"])
+        with tx(conn):
+            conn.execute(
+                "INSERT INTO models(name, version, files, source, status, updated_at)"
+                " VALUES (?, '1.0.0', '[]', 'hf:x/y@0', 'active', ?)",
+                (checker, utcnow()),
+            )
+            for i, name in [(i, n) for i in facts for n in (checker, NAME)]:
+                scores.put(conn, "main", i, name, "1.0.0", {"sky": 0.1})
+        for step in (dups.LIST, dups.READ):
+            jid = dups.start(conn, cfg, "main", step)
+            assert s("worker", "--once") == {"ran": jid}
+            state = conn.execute("SELECT state FROM jobs WHERE id = ?", (jid,)).fetchone()[0]
+            assert state == "done"
+        (group,) = dups.view(conn, cfg, "main")["open"]
+        assert {v["id"] for v in group["videos"]} == {first, copy}
+        assert main.snapshot() == ready
+        dups.say_same(conn, cfg, group["id"])
+
+        for rule, change in (
+            ("stack = true", {"stacked": True}),
+            ('album = "Twice"', {"albums": ["Siftar: Twice"]}),
+        ):
+            (s.home / "rules/rules.toml").write_text(f"[duplicates]\n{rule}\n")
+            assert s("rules", "plan", *where)["counts"]["dup_yours"] == 1
+            assert main.snapshot() == ready
+            done = s("rules", "apply", *where, "--confirm-large")["job"]
+            want = {i: dict(v) for i, v in ready.items()}
+            for i in (first, copy):
+                want[i] |= change
+            settles_at(main, want)
+            if "stacked" in change:  # the larger picture is the one you see
+                stack = main.call("GET", f"/assets/{copy}")["stack"]
+                assert stack["primaryAssetId"] == first
+            s.undo("rules", done, *where)
+            settles_at(main, ready)
+
+        (same,) = dups.view(conn, cfg, "main")["same"]
+        dups.take_back(conn, same["id"])
+        dups.forget(conn, "main")
+        with tx(conn):  # only this test's model
+            conn.execute("DELETE FROM scores WHERE model = ?", (checker,))
+            conn.execute("DELETE FROM models WHERE name = ?", (checker,))
+    finally:
+        conn.close()
+        mapping.write_text(was)
+    main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
     settles_at(main, before)

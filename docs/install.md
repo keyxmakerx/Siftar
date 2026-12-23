@@ -101,6 +101,7 @@ later and paste it in with **Edit** on the web page.
 | Rules: use one of your own albums (adopt) | `album.read` (only the album's id and owner are read, never its name) |
 | Rules: duplicates as stacks | `duplicate.read`, `asset.read`, `stack.create`, `stack.read`, `stack.delete` |
 | Rules: duplicates in an album | `duplicate.read`, `album.read`, `album.create`, `albumAsset.create`, `albumAsset.delete` |
+| Duplicate videos Immich misses (Rules page) | `asset.read`, `asset.view` (to read a video once), `duplicate.read` (to leave out what Immich lists itself; without it the search goes on and says so). What you say is the same goes through one of the two duplicates rules above |
 | AI access: names and counts | nothing more; if you hide tags, `tag.read` and `asset.read`; if you open your own tags and albums to an app, `tag.read` and `album.read` |
 | AI access: changing tags | `asset.read`, `tag.read`, `tag.create`, `tag.asset` |
 | AI access: changing albums | `asset.read`, `tag.read`, `album.read`, `album.create`, `album.update` (rename), `albumAsset.create`, `albumAsset.delete` |

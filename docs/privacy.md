@@ -83,6 +83,31 @@ each. They go nowhere else.
 - A pile has a number, nothing else. Its name exists once you type one, and is
   kept like the name of any of your own tags. AI apps can't see piles.
 
+## Duplicate videos
+
+**Duplicate videos Immich misses** on the Rules page reads videos from your own
+Immich server to compare them. Nothing goes anywhere else.
+
+- The child-safety check and the Leave alone list come first: a video that isn't
+  clear is never read, and never in a group. It is checked again before each
+  video is read, when videos are compared, when the page shows a group, when you
+  answer, and in the rules run. The report has one number for all that the
+  child-safety check kept back, without the reasons.
+- One video at a time is held in the folder for videos (`[video] tmp_dir`, a RAM
+  disk in the example compose file) and deleted straight away, also after a stop
+  or a fault. What a killed worker left there goes when the next search starts.
+- What stays is a fingerprint in the database: for each eighth of a second, how
+  much an 8 by 8 grid of the picture moved, and whether each part was lighter or
+  darker than the average. It is far too coarse to show a picture, but it says
+  something about the video, so treat the database as private. With it are the
+  length, size, dimensions and Immich's checksum of each video, and the groups.
+- All of that goes 30 days after the search, or at once with **Forget this
+  search**. What you said (same, or not the same) stays as item ids with the
+  same few numbers until you take it back or press **Forget what I said was not
+  the same**. A video that left Immich goes after the next library check.
+- None of it is in logs, reports, job settings or the audit list, and AI apps
+  can't see it. The page shows lengths, sizes and links to Immich, no pictures.
+
 ## What logs, metrics and reports may hold
 
 - Counts, ratios, durations and sizes.
@@ -123,8 +148,8 @@ Their messages go to `/dev/null`; only exit codes are logged.
 ## What the database holds
 
 Ids, scores, plans, the ledger, history, your answers in accuracy checks and
-about your own tags, and which items are in a pile of photos without tags. No
-table has a column for a file name, path, caption or description. With AI access on, it also keeps the
+about your own tags, which items are in a pile of photos without tags, and
+fingerprints and groups of duplicate videos. No table has a column for a file name, path, caption or description. With AI access on, it also keeps the
 names you gave your connections (their keys and sign-in tokens only as a hash), the tags you hid,
 the changes AI apps asked for with their reasons, and a list of their last calls.
 If you let an app use your own tags and albums, the database holds the names of

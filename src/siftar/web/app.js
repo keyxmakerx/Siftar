@@ -138,6 +138,7 @@
     check: "Get pictures for the accuracy check",
     tag_map: "Count items for the tag map",
     piles: "Find untagged photos that look alike",
+    dup_videos: "Find duplicate videos",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -237,6 +238,25 @@
     photos_waiting_for_a_look: "Photos a model still has to look at",
     pictures_kept_back_for_safety: "Kept back by the child-safety filter",
     piles_found: "Piles found",
+    videos_listed: "Videos that can be compared",
+    videos_to_read: "Videos to read",
+    videos_read: "Videos read",
+    videos_compared: "Videos compared",
+    videos_of_no_fitting_length: "Videos with no other of about the same length",
+    videos_without_length: "Videos Immich gave no length for",
+    videos_too_short: "Videos under 3 seconds, left out",
+    videos_too_big: "Videos over the size or length limit, left out",
+    videos_unreadable: "Videos that couldn't be read",
+    videos_changed_since: "Videos that changed since the list was read",
+    videos_passed_over: "Moving parts of live photos, and locked or trashed videos, left out",
+    videos_not_known_yet: "Videos the library check hasn't seen yet",
+    videos_waiting_for_a_look: "Videos a child-safety model still has to look at",
+    videos_kept_back_for_safety: "Kept back by the child-safety filter",
+    videos_that_repeat: "Videos whose movement repeats itself, left out",
+    dup_video_groups: "Groups of duplicate videos found",
+    dup_pairs_immich_has: "Pairs Immich's own list has too",
+    dup_pairs_stacked: "Pairs in one stack already",
+    immich_list_not_allowed: "Immich's own duplicate list couldn't be read (duplicate.read)",
     items_with_score: "Items with a score",
     learned_held_for_safety: "Your own tags held back until the child-safety models have run",
     detector_held_for_safety: "Detector tags held back until the child-safety models have run",
@@ -348,6 +368,10 @@
     adopt_already_siftar: "Already a Siftar album",
     adopt_in_use: "Still used by a later job, kept",
     dup_groups: "Duplicate groups from Immich",
+    dup_yours: "Groups of videos you said are the same",
+    dup_yours_left_out: "Groups you said are the same, left out: joined with another one they would hold two you said are not",
+    dup_said_apart: "Immich's groups left out: they hold two videos you said are not the same",
+    dup_video_changed: "Groups you said are the same, dropped because a video changed",
     dup_not_inventoried: "Duplicates not yet known to Siftar",
     dup_stacks_to_make: "Duplicate stacks to make",
     dup_stacks_made: "Duplicate stacks made",
@@ -543,6 +567,10 @@
     piles_busy: "A search is already under way. Wait for it, or stop it first.",
     piles_old: "These piles are out of date. Search again.",
     pile_too_few: "Too few photos of this pile are left to learn from. Siftar needs at least 20. Nothing was changed.",
+    // duplicate videos
+    dups_busy: "A search is already under way. Wait for it, or stop it first.",
+    dups_old: "This search is out of date: your models, your tag mapping or your Leave alone list changed. Search again.",
+    dups_apart: "You said before that two of these are not the same. Press Forget what I said was not the same first, or leave one of them out.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
     check_not_open: "That check isn't open any more, or this picture was already answered.",
@@ -761,7 +789,7 @@
     ["quarter", "About a quarter", "After each photo or video, Siftar rests for three times as long as it worked. Jobs take about four times as long."],
   ];
   // The jobs it applies to: the ones where a model looks at each item.
-  const LOOKS = ["score", "route", "learn", "ocr", "caption", "speech", "judge"];
+  const LOOKS = ["score", "route", "learn", "ocr", "caption", "speech", "judge", "dup_videos"];
 
   // Where a running job is: a bar, "340 of 2,000 items", time left, and
   // whether it is still moving. Counts and times only.
@@ -1872,6 +1900,7 @@
     tag_map: "Counting reads the scores Siftar already has and changes nothing in Immich. The Tag map page shows the numbers.",
     learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
     piles: "Finding piles is kept in Siftar and changes nothing in Immich. Look at them in Your own tags.",
+    dup_videos: "Looking for duplicate videos is kept in Siftar and changes nothing in Immich. See what it found on the Rules page.",
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
@@ -1899,6 +1928,7 @@
 
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
+    if (j.reason === "rules_changed" && j.kind === "dup_videos") return "Your models, tag mapping or Leave alone list changed after it began, so the rest wouldn't match the first part. Stop this job, then press Search again on the Rules page.";
     if (j.reason === "rules_changed") return j.mode === "dry_run" ? "What it goes by (its settings, models, scores, tags or the Leave alone list) changed after it began, so the rest wouldn't match the first part. Start a new dry run."
       : "The tag mapping, rules, models or Leave alone list changed since its dry run, or that dry run is too long ago. Start a new dry run to see what they would do now.";
     if (j.reason === "operator") return "What this job needs was switched off while it ran. Switch it on again, then start a new dry run.";
@@ -2040,7 +2070,7 @@
   }
 
   // Jobs that keep their place when you stop them (see carry_on.py).
-  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge", "piles"];
+  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge", "piles", "dup_videos"];
   const laterLine = (j) => (KEEPS_PLACE.includes(j.kind) && !j.auto ? " You can continue it later from where it was, also after an update." : "");
 
   // A new dry run of the same kind, on the same server (for a job that
@@ -2165,13 +2195,14 @@
       case "learn": if (j.asks) return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
         return `learned from ${one(c.examples_used || 0, "example")}`;
       case "piles": return j.asks ? `${one(c.pictures_ready || 0, "picture")} ready to look at` : `${one(c.piles_found || 0, "pile")} found`;
+      case "dup_videos": return c.videos_compared === undefined ? `${one(c.videos_to_read || 0, "video")} to read` : `${one(c.dup_video_groups || 0, "group")} found`;
       case "tag_map": return `${items(c.assets_ok || 0)} counted`;
       case "undo": return undoParts(c);
       default: return changesOf(j) || "nothing to change";
     }
   }
 
-  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", tag_map: "map", model_switch: "chip" };
+  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", dup_videos: "search", tag_map: "map", model_switch: "chip" };
   const cap = (s) => s.replace(/^./, (x) => x.toUpperCase());
 
   // An earlier job as one line. A real run stands for its dry run too.
@@ -3597,9 +3628,11 @@
   SCREENS.rules = async () => {
     let r;
     let lastDry = null;
+    let dups = null;
     try {
-      [r, lastDry] = await Promise.all([
+      [r, dups, lastDry] = await Promise.all([
         api("rules"),
+        instanceId() ? api(`dup-videos?instance=${encodeURIComponent(instanceId())}`).catch(() => null) : null,
         jobs().then((l) => l.find((j) => j.kind === "reorganize" && j.mode === "dry_run" && j.instance === instanceId())).catch(() => null),
       ]);
     } catch (e) {
@@ -4043,6 +4076,7 @@
       const here = (S.status.instances || []).find((i) => i.id === instanceId());
       if (here && here.autorules) kids.push(autorulesCard(here));
       kids.push(albumsCard());
+      if (dups) kids.push(window.SiftarDups.card(dups, r.duplicates && r.duplicates.enabled !== false ? r.duplicates : null));
       if (RE.rules.some((x) => x.then.trash)) {
         kids.push(h("p.note", allowTrash
           ? "Trash rules are on. Items go to Immich's trash, never deleted outright, favourites are never trashed, and you type the server's name before each run."
