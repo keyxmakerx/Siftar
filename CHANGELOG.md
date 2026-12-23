@@ -7,6 +7,33 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.10] - 2026-12-23
+
+The tenth public beta. Your rules can sort new uploads by themselves and ask
+for more than tags, your own tags learn from a yes or no, a stopped job can go
+on, and Siftar leaves alone what you tell it to.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start (version 29), and Siftar makes a backup of it first. An older
+version can't open it after that, so going back means putting the copy back.
+Coming from beta 9, the compose file stays as it is. The Immich API key needs
+nothing new either, unless you use rules for photos "in none of my albums" or
+put albums on the Leave alone list: both need `album.read`. From an older
+version, read the notes of the versions in between too.
+
+If your library has birthdays of children, read the last entry under "Added"
+before you update.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.10/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.10` (CPU),
+`0.1.0-beta.10-vulkan`, `0.1.0-beta.10-rocm`, and the model converter
+`0.1.0-beta.10-converter`.
+
 ### Added
 
 - **Continue** a job you stopped. Siftar notes which items a job covered when
@@ -82,6 +109,12 @@ notes on the GitHub releases page.
   4.0.1). A key for a different account still stops every job.
 - A job that paused because Immich didn't answer now counts for notifications:
   it doesn't go on by itself.
+- ONNX Runtime, the library that runs the models, reports its own use to
+  Microsoft unless it is told not to. Siftar now switches that off in every
+  image and every process. With the example compose file the worker has no route
+  to the internet, so nothing could be sent before either. If you gave the
+  worker another network, or run Siftar without containers, it may have been.
+  Siftar only hands the library pixels as numbers, never a file name.
 
 ## [0.1.0-beta.9] - 2026-12-22
 
@@ -738,7 +771,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.9...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.10...HEAD
+[0.1.0-beta.10]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.10
 [0.1.0-beta.9]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.9
 [0.1.0-beta.8]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.8
 [0.1.0-beta.7]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.7

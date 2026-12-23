@@ -44,7 +44,7 @@ RUN python3 -m venv /opt/siftar/venv \
 COPY --from=whisper /out/whisper-cli /opt/whisper/whisper-cli
 RUN (getent passwd 1000 >/dev/null || useradd --uid 1000 --user-group --no-create-home siftar)
 ENV PATH=/opt/siftar/venv/bin:$PATH \
-    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ORT_DISABLE_TELEMETRY=1 \
     SIFTAR_CONFIG=/etc/siftar/siftar.toml
 WORKDIR /
 USER 1000:1000

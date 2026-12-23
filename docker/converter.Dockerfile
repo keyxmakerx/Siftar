@@ -28,6 +28,7 @@ COPY --from=build /app /opt/siftar/app
 ENV PYTHONPATH=/opt/siftar/app:/opt/siftar/deps \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    ORT_DISABLE_TELEMETRY=1 \
     OMP_NUM_THREADS=4
 USER 1000:1000
 ENTRYPOINT ["python", "-m", "siftar"]
