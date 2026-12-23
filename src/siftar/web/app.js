@@ -1928,6 +1928,7 @@
 
   // Paused jobs where Continue would only stop again: say what to do instead.
   function continueHelp(j) {
+    if (j.reason === "rules_changed" && j.kind === "dup_videos") return "Your models, tag mapping or Leave alone list changed after it began, so the rest wouldn't match the first part. Stop this job, then press Search again on the Rules page.";
     if (j.reason === "rules_changed") return j.mode === "dry_run" ? "What it goes by (its settings, models, scores, tags or the Leave alone list) changed after it began, so the rest wouldn't match the first part. Start a new dry run."
       : "The tag mapping, rules, models or Leave alone list changed since its dry run, or that dry run is too long ago. Start a new dry run to see what they would do now.";
     if (j.reason === "operator") return "What this job needs was switched off while it ran. Switch it on again, then start a new dry run.";

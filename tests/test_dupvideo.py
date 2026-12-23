@@ -32,7 +32,16 @@ from siftar.dupvideo import compare, prints, store
 from siftar.dupvideo import job as djob
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
-from siftar.jobs import JobKind, JobMode, JobRunner, JobState, ask_stop, create_job, job_row
+from siftar.jobs import (
+    JobKind,
+    JobMode,
+    JobRunner,
+    JobState,
+    RunnerLimits,
+    ask_stop,
+    create_job,
+    job_row,
+)
 from siftar.leave import store as leave
 from siftar.rails import PauseReason
 from siftar.rules.job import DUPLICATES, run_version
@@ -498,6 +507,38 @@ def test_it_does_not_go_on_after_the_models_changed(env, monkeypatch):
     with tx(env.conn):
         env.conn.execute("UPDATE models SET version = '2.0.0'")
     assert env.web.post(f"/api/jobs/{row['id']}/continue", json={}).status_code == 409
+
+
+def test_a_storage_that_is_gone_pauses_the_search_and_it_goes_on(env, monkeypatch):
+    env.step(store.LIST)
+    monkeypatch.setattr(djob, "RunnerLimits", functools.partial(RunnerLimits, poison_run=3))
+    env.immich.hook = lambda r: httpx.Response(500) if "playback" in r.url.path else None
+    row = env.step(store.READ)
+    assert row["pause_reason"] == PauseReason.UNREADABLE_ITEMS.value
+    assert not list(env.held.iterdir())
+    env.immich.hook = None
+    assert env.web.post(f"/api/jobs/{row['id']}/continue", json={}).status_code == 200
+    row = env.work()  # after the three it couldn't get
+    assert row["state"] == "done" and json.loads(row["counters"])["videos_read"] == 3
+    # The next search tries those again.
+    env.step(store.LIST)
+    assert env.view()["search"]["fetch"] == 3
+    env.step(store.READ)
+    assert len(env.groups()) == 2
+
+
+@pytest.mark.parametrize("step", [store.LIST, store.READ])
+def test_an_immich_update_is_accepted_on_the_job(cfg, conn, breaker, clock, tmp_path, step):
+    env = Env(cfg, conn, breaker, clock, tmp_path, (4, 0, 0))
+    if step == store.READ:
+        env.step(store.LIST)
+    env.immich.version = (4, 1, 0)
+    row = env.step(step)
+    assert row["pause_reason"] == PauseReason.IDENTITY_CHANGED.value
+    said = env.web.get(f"/api/jobs/{row['id']}").json()["immich"]
+    assert said == {
+        "instance": "main", "old": "4.0.0", "new": "4.1.0", "account": True, "tested": True
+    }  # fmt: skip
 
 
 def test_the_folder_is_empty_after_a_fault_and_after_a_kill(env, monkeypatch):

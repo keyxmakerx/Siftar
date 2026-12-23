@@ -350,7 +350,8 @@ def test_a_pause_offers_continue_only_where_its_text_does():
     texts = re.findall(r'"([^"]{40,})"', instead)
     assert len(texts) >= 6
     for text in texts:
-        assert "new dry run" in text and "continue" not in text.lower(), text
+        assert "new dry run" in text or "press Search again on the Rules page" in text, text
+        assert "continue" not in text.lower(), text
     assert APP_JS.count("else if (!BY_ITSELF.includes(j.reason)) ac") == 2
     assert APP_JS.count("continueButton(j, run)") == 3  # those two and the function itself
 
