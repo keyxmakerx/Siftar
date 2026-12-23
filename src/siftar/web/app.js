@@ -1974,7 +1974,7 @@
   function immichHelp(j) {
     const x = j.immich;
     if (!x) return null;
-    if (x.accepted) return `You confirmed ${x.instance} with Immich ${x.new} after this job paused. Nothing more to accept: press Continue, and it goes on from where it was.`;
+    if (x.accepted) return `Siftar now knows that ${x.instance} has Immich ${x.new}. Nothing more to accept: press Continue, and the job goes on from where it was.`;
     if (!x.account) return `Siftar's key for ${x.instance} now belongs to a different Immich account, so Siftar stopped before it touched the wrong library. Check the address and the key in ${IMMICH_SERVERS}. If you changed the account on purpose, press Edit, Test connection and Save there, then continue.`;
     const both = `Immich on ${x.instance} is now version ${x.new}; Siftar knew ${x.old}. The account is the same.`;
     return x.tested ? `${both} Accept the new version, and the job goes on from where it was.`

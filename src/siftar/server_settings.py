@@ -490,16 +490,21 @@ def _record(
     return int(cur.lastrowid or 0)
 
 
-def changed_server(conn: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any] | None:
-    """For a job paused by identity_changed: which of its servers differs from
-    its pin, and how (see instances.seen). A copy or its undo has two. Once none
-    does: the server that was accepted or saved after the job paused."""
-    if r["state"] != "paused" or r["pause_reason"] != PauseReason.IDENTITY_CHANGED.value:
-        return None
+def _servers_of(conn: sqlite3.Connection, r: sqlite3.Row) -> list[str]:
+    """The servers a job works with. A copy and its undo have two."""
     params = json.loads(r["params"] or "{}")
     if r["kind"] == JobKind.UNDO.value:
         params = json.loads(job_row(conn, params["target"])["params"] or "{}")
-    names = [n for n in (params.get("source"), r["instance"]) if isinstance(n, str)]
+    return [n for n in (params.get("source"), r["instance"]) if isinstance(n, str)]
+
+
+def changed_server(conn: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any] | None:
+    """For a job paused by identity_changed: which of its servers differs from
+    its pin, and how (see instances.seen). Once none does: the server whose
+    version or account was taken over, by anyone, after the job paused."""
+    if r["state"] != "paused" or r["pause_reason"] != PauseReason.IDENTITY_CHANGED.value:
+        return None
+    names = _servers_of(conn, r)
     for name in names:
         found = seen(conn, name)
         if found is not None:
@@ -514,15 +519,16 @@ def changed_server(conn: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any] |
 
 
 def waiting_on(conn: sqlite3.Connection, name: str) -> list[int]:
-    """Jobs paused because ``name`` has a new Immich version, oldest first."""
+    """Jobs paused only because ``name`` has a new Immich version, oldest first.
+    Not a copy whose other server changed too: it would pause again."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE state = 'paused' AND pause_reason = ? ORDER BY id",
         (PauseReason.IDENTITY_CHANGED.value,),
     ).fetchall()
     out = []
     for r in rows:
-        x = changed_server(conn, r)
-        if x is not None and x["instance"] == name and not x["accepted"] and x["account"]:
+        differ = [x for x in (seen(conn, n) for n in _servers_of(conn, r)) if x is not None]
+        if len(differ) == 1 and differ[0]["instance"] == name and differ[0]["account"]:
             out.append(int(r["id"]))
     return out
 
@@ -668,19 +674,14 @@ def accept_version(
             raise Refused("version_moved")
         if not tested(new):
             raise Refused("version_untested")
-        waiting = set(waiting_on(conn, name))
+        go_on = sorted(set(waiting_on(conn, name)) & set(jobs))
         change = _move_version(conn, name, want, new, Kind.VERSION, "api")
         if change is None:
             raise Refused("version_moved")
         conn.execute("UPDATE server_checks SET used_by = ? WHERE id = ?", (change, check_id))
-        go_on = []
-        for jid in sorted(waiting & set(jobs)):
-            still = changed_server(conn, job_row(conn, jid))
-            if still is not None and not still["accepted"]:
-                continue  # a copy whose other server changed too
+        for jid in go_on:
             set_state(conn, jid, JobState.PENDING)
             _audit(conn, "continue", job_id=jid)
-            go_on.append(jid)
     log_accepted(name, old, new, by_itself=False)
     return change, go_on
 

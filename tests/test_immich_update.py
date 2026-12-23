@@ -307,6 +307,9 @@ def test_a_copy_waits_until_both_its_servers_are_accepted(server, http, conn, im
     copy = _paused(conn, kind=JobKind.TRANSFER, instance="archive", params={"source": "main"})
     immich.version = (4, 1, 0)
     server.stops("archive")
-    r = _accept_for(http, server.check(), [copy])
+    cid = server.check()  # main changed too, so its button doesn't promise the copy
+    assert http.get(f"/api/servers/checks/{cid}", headers=AUTH).json()["jobs"] == []
+    r = _accept_for(http, cid, [copy])
     assert r.json()["jobs"] == [] and _state(conn, copy)[0] == "paused"
     assert views.job(conn, copy)["immich"]["instance"] == "archive"
+    assert ss.waiting_on(conn, "archive") == [copy]  # now that one is enough
