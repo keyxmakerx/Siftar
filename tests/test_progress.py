@@ -311,6 +311,7 @@ def test_a_job_that_pauses_again_says_so_on_every_page(api, conn):  # noqa: F811
             "instance": "main",
             "reason": "siftar_fault",
             "rules": [],
+            "immich": None,
         }
     ]
     assert http.post(f"/api/jobs/{job}/continue", headers=AUTH, json={}).status_code == 200
