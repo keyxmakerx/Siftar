@@ -7,6 +7,18 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Duplicate videos Immich misses**, on the Rules page: Immich compares one
+  picture of each video, so most compressed or shortened copies escape it.
+  Siftar compares how the whole video moves and lists the ones that look the
+  same, with their length, size and a link. It first tells you how many videos
+  it would have to read. You say which are the same, and your duplicates rule
+  then stacks them or puts them in an album, after its dry run. It never
+  deletes anything. It doesn't compare sound, videos under 3 seconds, or ones
+  that hardly move or repeat themselves. The API key needs `asset.view` and
+  `duplicate.read`.
+
 ## [0.1.0-beta.10] - 2026-12-23
 
 The tenth public beta. Your rules can sort new uploads by themselves and ask
@@ -55,15 +67,6 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.10` (CPU),
   The search changes nothing in Immich and can be stopped and continued. Photos
   the child-safety filter stopped or on your Leave alone list are never part of
   it. Siftar deletes the piles 30 days after the search, or when you say so.
-- **Duplicate videos Immich misses**, on the Rules page: Immich compares one
-  picture of each video, so most compressed or shortened copies escape it.
-  Siftar compares how the whole video moves and lists the ones that look the
-  same, with their length, size and a link. It first tells you how many videos
-  it would have to read. You say which are the same, and your duplicates rule
-  then stacks them or puts them in an album, after its dry run. It never
-  deletes anything. It doesn't compare sound, videos under 3 seconds, or ones
-  that hardly move or repeat themselves. The API key needs `asset.view` and
-  `duplicate.read`.
 - A tag of your own that is switched on now shows a newer version next to the
   one in use, with a button to switch. Before, you had to switch it off first.
 - **Sort new uploads with your rules**, on the Rules page and Overview: once
