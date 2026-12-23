@@ -1927,7 +1927,7 @@
     captioner_not_ready: "The service that runs the describing model doesn't answer. Start the captioner on the server, then continue. Until then it pauses again.",
     judge_turn: "Nothing to do: it goes on by itself when the other jobs are done.",
     judge_holds: "The second opinion stopped far more pictures than expected. Read the numbers before you continue.",
-    leave_alone: "Siftar couldn't read the albums or people on your Leave alone list, so it changes nothing. Check the list in Settings, and that Siftar's key may read albums and people, then continue. Until then it pauses again.",
+    leave_alone: "Siftar couldn't read the albums, people or tags on your Leave alone list, so it changes nothing. Check the list in Settings, and that Siftar's key may read photos, albums and tags, then continue. Until then it pauses again.",
     whisper_missing: "This Siftar image can't listen to speech. Use an image that has the speech tools, then continue. Until then it pauses again.",
   };
   // Stops that are part of the plan: pausing again after Continue is normal.
