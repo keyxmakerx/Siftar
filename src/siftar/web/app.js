@@ -1895,6 +1895,7 @@
   function continueHelp(j) {
     if (j.reason === "rules_changed") return j.mode === "dry_run" ? "What it goes by (its settings, models, scores, tags or the Leave alone list) changed after it began, so the rest wouldn't match the first part. Start a new dry run."
       : "The tag mapping, rules, models or Leave alone list changed since its dry run, or that dry run is too long ago. Start a new dry run to see what they would do now.";
+    if (j.reason === "operator") return "What this job needs was switched off while it ran. Switch it on again, then start a new dry run.";
     if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
     if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
@@ -1908,26 +1909,25 @@
   const PAUSE_HELP = {
     kill_switch: "Everything was paused while this job ran. Resume Siftar, then continue the job. If it pauses again although this page says Siftar isn't paused, SIFTAR_PAUSE is set for the siftar service on the server: take it out and start the service again.",
     run_cap: "This is a checkpoint, not a fault: a real run stops after a set number of writes, so you can look at the result in Immich first. Continue does the next part.",
-    same_tag: "One tag (or one text) went on nearly every item. That can be right for a batch of similar photos. If it isn't, stop the job and check the model and the tag mapping.",
+    same_tag: "One tag (or one text) went on nearly every item. That can be right for a batch of similar photos. Continue if so. If it isn't, stop the job and check the model and the tag mapping.",
     shift: "Far more of the tags already in Immich would change than usual, often because a model or the tag mapping changed. Continue only if you expect that.",
     breaker: "Immich didn't answer, or answered with errors, for about half an hour. Check that Immich is running and that Siftar's server can reach it, then continue.",
     unreadable_items: "Immich itself answers, but it couldn't deliver many items in a row. Check that Immich can reach its photo storage, and that those items open in Immich. Continue goes on after them, and Siftar tries them again later.",
     waiting_for_key: `Immich turned Siftar's key down, or Siftar can't read it. The key may be deleted, or miss a permission this job needs. Save a working key in ${IMMICH_SERVERS}, then continue. Until then it pauses again.`,
     identity_changed: `Immich's version, or the account the key belongs to, isn't what Siftar noted when the server was set up. An Immich update does this too. If you expected it, confirm it with Test and save in ${IMMICH_SERVERS}, then continue. Until then it pauses again.`,
-    operator: "What this job needs was switched off while it ran. Switch it on again before you continue.",
     siftar_fault: `Siftar's worker was cut off several times at the same place in this job, so it stopped trying. Often the server ran out of memory while a model worked. Continue tries the same place again. If it pauses again, the worker's log says more: run ${LOG_HINT} on the server. It holds no names or photo details.`,
     confirm_large: "The rules would change a large part of the library. Look at the dry run again, and continue only if that is what you want.",
     rule_jump: "One rule matches far more new uploads than it usually does. Check that rule before you continue.",
-    rule_facts: "A rule asks for something Immich doesn't tell Siftar (any more), such as a person or an album. Change that rule, or give Siftar's key the permission it needs, then start a new dry run.",
+    rule_facts: "A rule asks for something Immich doesn't tell Siftar (any more), and nothing was changed for lack of an answer. If the rule names a person, Immich shows no photos of them: they may have been removed or merged into someone else, or Immich is recognising faces again. If Immich has to finish that, or Siftar's key needs another permission, continue once that is done. If you change the rule, start a new dry run.",
     rule_drop: "One rule lost more than half of what it matched last time. Check that rule before you continue.",
     target_space: "The server it copies to is nearly out of disk space. Free some space there, then continue. Until then it pauses again.",
     destructive_cap: "It reached the limit for removals in one run, so you can check them first. Continue does the next part.",
-    trash_off: "These rules move items to the trash, and that is turned off in Siftar's settings file. Turn on allow_trash there, or change the rules. Until then it pauses again.",
+    trash_off: "These rules move items to the trash, and that is turned off in Siftar's settings file. Turn on allow_trash there, then continue. Or change the rules and start a new dry run.",
     night_window: "Nothing to do: it goes on by itself in the next night window.",
     captioner_not_ready: "The service that runs the describing model doesn't answer. Start the captioner on the server, then continue. Until then it pauses again.",
     judge_turn: "Nothing to do: it goes on by itself when the other jobs are done.",
     judge_holds: "The second opinion stopped far more pictures than expected. Read the numbers before you continue.",
-    leave_alone: "Siftar couldn't read the albums or people on your Leave alone list, so it changes nothing. Check the list in Settings, and that Siftar's key may read albums and people. Until then it pauses again.",
+    leave_alone: "Siftar couldn't read the albums or people on your Leave alone list, so it changes nothing. Check the list in Settings, and that Siftar's key may read albums and people, then continue. Until then it pauses again.",
     whisper_missing: "This Siftar image can't listen to speech. Use an image that has the speech tools, then continue. Until then it pauses again.",
   };
   // Stops that are part of the plan: pausing again after Continue is normal.
@@ -1939,6 +1939,9 @@
     const text = continueHelp(j) || PAUSE_HELP[j.reason] || "";
     return j.paused_again && !CHECKPOINTS.includes(j.reason) ? `You continued this job before, and it is paused again. ${text}` : text;
   }
+
+  // These go on by themselves, and only then: Continue would just pause them again.
+  const BY_ITSELF = ["night_window", "judge_turn"];
 
   // Where to put it right, if that is on this page.
   const PAUSE_FIX = {
@@ -2185,7 +2188,7 @@
       const fix = fixButton(j);
       if (fix) acts.appendChild(fix);
       if (help) { const a = againButton(j, slot); if (a) acts.appendChild(a); }
-      else acts.appendChild(continueButton(j, run));
+      else if (!BY_ITSELF.includes(j.reason)) acts.appendChild(continueButton(j, run));
     }
     if (j.can_continue) acts.appendChild(carryOnButton(j, run));
     if (["pending", "running"].includes(j.state) || (j.state === "paused" && j.reason !== "operator")) {
@@ -2965,7 +2968,7 @@
       const fix = fixButton(j);
       if (fix) actions.push(fix);
       if (help) { const a = againButton(j, slot); if (a) actions.push(a); }
-      else actions.push(continueButton(j, run));
+      else if (!BY_ITSELF.includes(j.reason)) actions.push(continueButton(j, run));
       actions.push(stopButton(j, run));
     }
 
@@ -3055,9 +3058,6 @@
     if (j.no_continue) out.push(h("p.note", ERRORS[j.no_continue]));
     if (j.state === "paused" || j.can_continue) { const pb = progressBlock(j); if (pb) out.push(pb); }
     if (j.state === "paused") out.push(h("p.note.warn", pauseHelp(j)));
-    if (j.state === "paused" && j.reason === "rule_facts") {
-      out.push(h("p.note.warn", "Nothing was changed for lack of an answer. If the rule names a person, Immich shows no photos of them: they may have been removed or merged into someone else, or Immich is recognising faces again. Put the person right on the Rules page, or wait until Immich is done, then continue."));
-    }
     const pl = pairLine(j);
     if (pl) out.push(pl);
     if (why) out.push(h("p.note", `Write for real is off: ${why}`));
