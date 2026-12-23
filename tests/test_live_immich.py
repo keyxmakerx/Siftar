@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from PIL import Image
-from test_check import SEES, install
+from test_check import install
 from test_dupvideo import RAW, dots
 from test_scoring import NAME, install_model
 
@@ -752,6 +752,7 @@ def test_duplicate_videos_immich_misses(live):
     main, s = live.main, live.siftar
     where = ("--instance", "main")
     before = main.snapshot()
+    checker = "example-safety-check"  # a model with child-safety labels, next to NAME
     film = encode([*RAW, "-i", "pipe:0"], dots(1))
     small = encode(["-i", "pipe:0", "-vf", "scale=96:72", "-crf", "34"], film)
     other = encode([*RAW, "-i", "pipe:0"], dots(2))
@@ -788,17 +789,22 @@ def test_duplicate_videos_immich_misses(live):
 
     s("inventory", *where)
     cfg = load(s.home / "siftar.toml")
+    mapping = s.home / "mapping.toml"
+    was = mapping.read_text()
     conn = connect(cfg.db_path)
     try:
-        # A model with child-safety labels that has looked at them all.
-        install(cfg.models.dir, SEES, ["sky", "child"])
+        # It has looked at them all. Only models in the mapping count.
+        mapping.write_text(
+            f'{was}[[labels]]\nmodel = "{checker}"\nlabel = "sky"\ntag = "Scene/Sky"\n'
+        )
+        install(cfg.models.dir, checker, ["sky", "child"])
         with tx(conn):
             conn.execute(
                 "INSERT INTO models(name, version, files, source, status, updated_at)"
                 " VALUES (?, '1.0.0', '[]', 'hf:x/y@0', 'active', ?)",
-                (SEES, utcnow()),
+                (checker, utcnow()),
             )
-            for i, name in [(i, n) for i in facts for n in (SEES, NAME)]:
+            for i, name in [(i, n) for i in facts for n in (checker, NAME)]:
                 scores.put(conn, "main", i, name, "1.0.0", {"sky": 0.1})
         for step in (dups.LIST, dups.READ):
             jid = dups.start(conn, cfg, "main", step)
@@ -832,9 +838,10 @@ def test_duplicate_videos_immich_misses(live):
         dups.take_back(conn, same["id"])
         dups.forget(conn, "main")
         with tx(conn):  # only this test's model
-            conn.execute("DELETE FROM scores WHERE model = ?", (SEES,))
-            conn.execute("DELETE FROM models WHERE name = ?", (SEES,))
+            conn.execute("DELETE FROM scores WHERE model = ?", (checker,))
+            conn.execute("DELETE FROM models WHERE name = ?", (checker,))
     finally:
         conn.close()
+        mapping.write_text(was)
     main.call("DELETE", "/assets", json={"ids": main.ids.pop("New"), "force": True})
     settles_at(main, before)
