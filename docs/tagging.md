@@ -456,9 +456,10 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   Jobs page. **Pause everything** stops the checks too; a batch it paused
   goes on by itself when you resume.
 - **If the server's version or key owner changes,** checks stop and it
-  waits for you. Once the server matches what was pinned again (after a
+  waits for you. A small Immich update (4.0.0 to 4.0.1) doesn't stop
+  it if you switched on **Carry on by itself after small updates** there. Once the server matches what was pinned again (after a
   planned upgrade or key change, confirm it in Settings > Immich servers:
-  **Edit**, **Test connection**, then **Save**; or run
+  **Test**, then **Accept**; or run
   `siftar pin --instance <server>`), checks start again on their own.
 - **Undo:** each batch can be undone like any job. History groups a day's
   batches into one row, with **Undo this day** (dry run first).

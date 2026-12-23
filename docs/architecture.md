@@ -48,7 +48,10 @@ job pauses (`unreadable_items`), and Continue goes on after them.
 - Kill switch: `SIFTAR_PAUSE=1`, a `PAUSE` file in the data folder, or
   `siftar pause`. Checked before every asset.
 - Pinned identity: each instance's server version and key owner are pinned;
-  a change pauses the job.
+  a change pauses the job. A different owner is only ever accepted by saving
+  the server again. With the same owner, a new version waits for one press on
+  the job. The operator can switch on that a newer patch version (4.0.0 to
+  4.0.1) is taken over and recorded without asking; it is off at first. Only major versions in `instances.TESTED_MAJORS` count.
 
 - Left alone: every client method that changes an item asks the job's guard
   first (`leave.guard`), and a client without one refuses. Only undo may pass.

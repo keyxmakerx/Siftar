@@ -12,9 +12,10 @@ from ..ai import changes as ai_changes
 from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
+from ..instances import seen
 from ..jobs import JobKind, JobMode, JobState, job_row
 from ..notify.conditions import NOT_FOR_YOU
-from ..rails import PAUSE_KV, KillSwitch
+from ..rails import PAUSE_KV, KillSwitch, PauseReason
 from ..rules.job import HITS_KEY, SAYS_KEY
 from ..tagging.job import GROUP_KEY, group_counts
 
@@ -116,8 +117,24 @@ def _more(
             w["can_continue"] = carry_on.refusal(conn, cfg, job_row(conn, w["id"])) is None
         j["written_as"] = written.get(j["id"])
         j["paused_again"] = j["state"] == JobState.PAUSED.value and _was_continued(conn, j["id"])
+        j["immich"] = _changed_server(conn, r)
         j["stopping"] = j["state"] == JobState.RUNNING.value and stop_asked(conn, j["id"])
     return out
+
+
+def _changed_server(conn: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any] | None:
+    """For a job paused by identity_changed: which of its servers differs from
+    its pin, and how (see instances.seen). A copy or its undo has two."""
+    if r["state"] != "paused" or r["pause_reason"] != PauseReason.IDENTITY_CHANGED.value:
+        return None
+    params = json.loads(r["params"] or "{}")
+    if r["kind"] == JobKind.UNDO.value:
+        params = json.loads(job_row(conn, params["target"])["params"] or "{}")
+    for name in (params.get("source"), r["instance"]):
+        found = seen(conn, name) if isinstance(name, str) else None
+        if found is not None:
+            return found
+    return None
 
 
 def _was_continued(conn: sqlite3.Connection, job_id: int) -> bool:

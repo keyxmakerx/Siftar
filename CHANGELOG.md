@@ -75,6 +75,11 @@ notes on the GitHub releases page.
   outage: the job paused with "Immich stopped answering", and did so again after
   Continue. They are now set aside and the job goes on. After 25 in a row
   it pauses with a reason of its own, and Continue goes on after them.
+- An Immich update no longer leaves a job pausing again after every Continue. The
+  paused job now has one button that accepts the new version and continues, and
+  Test in Settings has an Accept button too. In Settings > Immich servers you can
+  switch on that jobs carry on by themselves after small updates (4.0.0 to
+  4.0.1). A key for a different account still stops every job.
 - A job that paused because Immich didn't answer now counts for notifications:
   it doesn't go on by itself.
 
