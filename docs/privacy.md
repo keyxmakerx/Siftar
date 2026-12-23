@@ -13,6 +13,9 @@ connects out only to the SMTP host in `[mail]` and the notification URLs you
 set up, and a notification holds counts per event code and a link to the
 page, never a name or id of what is waiting.
 
+ONNX Runtime, the library that runs the models, reports its own use to Microsoft
+by default. Siftar switches that off before the library loads.
+
 There is one exception, off until you turn it on: an AI app you connect in
 Settings > AI access can read tag names, counts per tag and album names, as
 far as you allow. What it reads goes to the company that runs the app. See

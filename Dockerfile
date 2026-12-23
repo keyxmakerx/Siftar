@@ -46,6 +46,7 @@ COPY --from=whisper /out/whisper-cli /opt/whisper/whisper-cli
 ENV PYTHONPATH=/opt/siftar/app:/opt/siftar/deps \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    ORT_DISABLE_TELEMETRY=1 \
     SIFTAR_CONFIG=/etc/siftar/siftar.toml
 USER 1000:1000
 VOLUME ["/data"]
