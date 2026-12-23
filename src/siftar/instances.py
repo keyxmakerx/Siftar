@@ -96,7 +96,7 @@ def ensure_row(conn: sqlite3.Connection, name: str) -> None:
 def pin(conn: sqlite3.Connection, name: str, ident: Identity) -> None:
     with tx(conn):
         ensure_row(conn, name)
-        kv_set(conn, _seen_key(name), None)
+        forget_seen(conn, name)
         conn.execute(
             "UPDATE instances SET server_version = ?, key_owner = ?, pinned_at = ? WHERE id = ?",
             (ident.server_version, ident.key_owner, utcnow(), name),
@@ -156,7 +156,7 @@ def move_pin(conn: sqlite3.Connection, name: str, want: Identity, version: str) 
     )
     if cur.rowcount != 1:
         return False
-    kv_set(conn, _seen_key(name), None)
+    forget_seen(conn, name)
     return True
 
 
@@ -198,6 +198,11 @@ def matches(conn: sqlite3.Connection, name: str, got: Identity) -> bool:
 
 def _seen_key(name: str) -> str:
     return f"identity.seen.{name}"
+
+
+def forget_seen(conn: sqlite3.Connection, name: str) -> None:
+    """The server was pinned anew, so what it looked like before doesn't count."""
+    kv_set(conn, _seen_key(name), None)
 
 
 def note_seen(conn: sqlite3.Connection, name: str, got: Identity) -> None:

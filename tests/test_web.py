@@ -336,7 +336,7 @@ def test_a_pause_offers_continue_only_where_its_text_does():
 
 def test_a_new_immich_version_is_confirmed_with_buttons_that_exist():
     assert "Test and save" not in APP_JS
-    assert "press Test, then Accept" in APP_JS
+    assert "press Test in Settings > Immich servers, then Accept" in APP_JS
     assert 'btn("Test", ' in APP_JS and "btn(`Accept Immich ${" in APP_JS
     # The job's own button is offered only for the same account.
     assert "if (canAccept(j)) return acceptAndContinue" in APP_JS

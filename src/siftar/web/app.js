@@ -574,6 +574,7 @@
     version_untested: "This Siftar version isn't tested with that Immich version yet. Look for a Siftar update first.",
     new_account_here: "The key now belongs to a different Immich account, so nothing was accepted. Check the server in Settings.",
     check_waiting: "Siftar's worker hasn't answered yet, so nothing was accepted. Check that it's running, then try again.",
+    server_updated_since: "Immich was updated since then, so that change can't be undone. Press Edit and change the server back by hand.",
     server_undone: "That change was already undone.",
     server_undo_of_undo: "An undo can't be undone. Make the change again instead.",
     // settings: notifications
@@ -2623,7 +2624,7 @@
     models_changed: "The models or the tag mapping changed since you switched this on. New items are still counted, but nothing is tagged until you run a new dry run and approve it.",
     batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
     batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
-    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. If you changed it on purpose, confirm it in Settings > Immich servers: press Test, then Accept; checks then start again on their own.",
+    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. After an Immich update, press Test in Settings > Immich servers, then Accept. If you changed the account on purpose, press Edit, Test connection and Save there. Checks then start again on their own.",
   };
 
   async function autotagOn(inst, at, again) {

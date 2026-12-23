@@ -37,6 +37,7 @@ from .health import BreakerConfig, CircuitBreaker
 from .immich.client import Identity, ImmichClient
 from .instances import (
     ensure_row,
+    forget_seen,
     log_accepted,
     move_pin,
     note_seen,
@@ -437,6 +438,7 @@ def _gone(snap: dict[str, Any]) -> bool:
 def _apply(conn: sqlite3.Connection, name: str, snap: dict[str, Any]) -> None:
     """Make the server row and its pin match ``snap``."""
     ensure_row(conn, name)
+    forget_seen(conn, name)
     now = utcnow()
     version, owner = snap["pin"]
     conn.execute(
@@ -648,10 +650,12 @@ def _undo_refusal(conn: sqlite3.Connection, r: sqlite3.Row) -> str | None:
     if r["kind"] in (Kind.VERSION, Kind.PATCH):
         return "server_version"  # Immich itself has moved on
     later = conn.execute(
-        "SELECT 1 FROM server_changes WHERE instance = ? AND id > ? LIMIT 1",
+        "SELECT kind FROM server_changes WHERE instance = ? AND id > ?",
         (r["instance"], r["id"]),
-    ).fetchone()
-    if later is not None:
+    ).fetchall()
+    if any(x["kind"] in (Kind.VERSION, Kind.PATCH) for x in later):
+        return "server_updated_since"  # and that one can't be undone first
+    if later:
         return "server_changed_since"
     if _snapshot(conn, r["instance"]) != json.loads(r["after"]):
         return "server_changed_since"

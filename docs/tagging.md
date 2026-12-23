@@ -452,15 +452,17 @@ per server in any 24 hours; the rest wait, counted. Settings are in the `[autota
   other: kill switch, write rate, breaker, identity check, shift check (on
   items that already had Siftar tags) and the child-safety filter. The
   same-tag stop remembers the last `same_tag_min_assets` items across
-  batches, as short keyed hashes (the key is random per install). A batch that a check stops waits for you on the
-  Jobs page. **Pause everything** stops the checks too; a batch it paused
+  batches, as short keyed hashes (the key is random per install). A batch
+  that a check stops waits for you on the Jobs page. **Pause everything** stops the checks too; a batch it paused
   goes on by itself when you resume.
 - **If the server's version or key owner changes,** checks stop and it
-  waits for you. A small Immich update (4.0.0 to 4.0.1) doesn't stop
-  it if you switched on **Carry on by itself after small updates** there. Once the server matches what was pinned again (after a
-  planned upgrade or key change, confirm it in Settings > Immich servers:
-  **Test**, then **Accept**; or run
-  `siftar pin --instance <server>`), checks start again on their own.
+  waits for you, and starts again on its own once you confirm the change in
+  Settings > Immich servers. After an Immich update, press **Test**, then
+  **Accept**. If the key now belongs to another account on purpose, press
+  **Edit**, **Test connection**, then **Save**. For a server from the settings
+  file, `siftar pin --instance <server>` confirms either. A small Immich update
+  (4.0.0 to 4.0.1) doesn't stop it if you switched on **Carry on by itself
+  after small updates** there.
 - **Undo:** each batch can be undone like any job. History groups a day's
   batches into one row, with **Undo this day** (dry run first).
 - **Your rules can sort them next:** see

@@ -235,3 +235,30 @@ def test_a_test_in_settings_tells_a_paused_job_what_changed(server, conn, immich
     immich.version = (4, 0, 9)
     server.check()
     assert views.job(conn, jid)["immich"] is None
+
+
+def test_saving_another_account_clears_what_was_seen(server, cfg, conn, immich):
+    """Else a paused job keeps asking for the save that was just made."""
+    jid = _paused(conn)
+    immich.owner_id = OTHER
+    server.stops()
+    assert views.job(conn, jid)["immich"]["account"] is False
+    before = ss._snapshot(conn, "main")
+    with tx(conn):  # what save() does once the name was typed
+        ss._apply(conn, "main", {**before, "pin": ["4.0.9", OTHER]})
+    assert views.job(conn, jid)["immich"] is None
+
+
+@pytest.mark.parametrize("kind", [ss.Kind.VERSION, ss.Kind.PATCH])
+def test_an_edit_before_an_update_says_why_it_cannot_be_undone(server, conn, kind):
+    before = ss._snapshot(conn, "main")
+    with tx(conn):
+        edit = ss._record(conn, "main", ss.Kind.EDIT, before, before)
+        ss._move_version(conn, "main", inst.pinned(conn, "main"), "4.0.10", kind, "api")
+    with pytest.raises(ss.Refused) as e:
+        ss.undo(conn, edit)
+    assert e.value.code == "server_updated_since"  # not: undo the newer one first
+    update = conn.execute("SELECT max(id) FROM server_changes").fetchone()[0]
+    with pytest.raises(ss.Refused) as e:
+        ss.undo(conn, update)
+    assert e.value.code == "server_version"
