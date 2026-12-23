@@ -2,6 +2,8 @@
 
 import json
 
+import httpx
+
 from siftar.health import BreakerState
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
@@ -193,3 +195,109 @@ def test_siftar_fault_stops_job_and_keeps_state(cfg, conn, immich, breaker, cloc
     ).fetchone()
     assert row["state"] == "failed" and row["pause_reason"] == "siftar_fault"
     assert json.loads(row["counters"]) == {}
+
+
+def _slow_and_broken(immich, clock, bad, each_s=200):
+    """Immich takes its time and then fails on these, while it answers the rest."""
+
+    def hook(request):
+        if request.url.path.rsplit("/", 1)[-1] in bad:
+            clock.sleep(each_s)
+            return httpx.Response(500, json={"message": "no"})
+        return None
+
+    immich.hook = hook
+
+
+def test_bad_assets_in_a_row_are_no_outage(cfg, conn, immich, breaker, clock, data_dir):
+    """Together they take longer than an outage may last, but Immich is up."""
+    _slow_and_broken(immich, clock, immich.asset_ids()[2:12])
+    res = _per_asset_job(cfg, conn, immich, breaker, clock, data_dir)
+    assert res.state is JobState.DONE
+    assert res.report["assets_poison"] == 10 and res.report["assets_ok"] == 5
+
+
+def test_bad_assets_among_good_ones_never_pause(cfg, conn, immich, breaker, clock, data_dir):
+    _slow_and_broken(immich, clock, immich.asset_ids()[::2])
+    limits = RunnerLimits(poison_run=2)
+    res = _per_asset_job(cfg, conn, immich, breaker, clock, data_dir, limits)
+    assert res.state is JobState.DONE and res.report["assets_poison"] == 8
+
+
+def test_too_many_bad_assets_in_a_row_pause_and_continue_goes_past_them(
+    cfg, conn, immich, breaker, clock, data_dir
+):
+    with client_for(cfg, immich, breaker) as c:
+        run_inventory(conn, cfg, "main", c, page_size=50, sleep=clock.sleep, clock=clock)
+    ids = immich.asset_ids()
+    bad = ids[2:9]  # over the end of the first batch
+    _slow_and_broken(immich, clock, bad)
+    job = create_job(conn, JobKind.TAG, JobMode.DRY_RUN, instance="main")
+    pages = [ids[:8], ids[8:]]
+    tried = []
+
+    def fetch(cur):
+        i = int(cur or 0)
+        return pages[i], (str(i + 1) if i + 1 < len(pages) else None)
+
+    def run():
+        tried.clear()
+        with client_for(cfg, immich, breaker) as c:
+            runner = JobRunner(
+                conn,
+                job,
+                kill=KillSwitch(data_dir, conn),
+                breaker=breaker,
+                limits=RunnerLimits(poison_run=3),
+                probe=c.ping,
+                clock=clock,
+                sleep=clock.sleep,
+            )
+
+            def work(aid, batch):
+                if aid not in tried:
+                    tried.append(aid)
+                c.asset(aid)
+
+            return runner.run(fetch, work)
+
+    res = run()
+    assert (res.state, res.reason) == (JobState.PAUSED, PauseReason.UNREADABLE_ITEMS)
+    assert tried == ids[:5]
+    rows = asset_rows(conn)
+    assert all(rows[a]["status"] == "failed" and rows[a]["next_retry"] for a in ids[2:5])
+    assert run().reason is PauseReason.UNREADABLE_ITEMS and tried == ids[5:8]
+    # The rest has one bad item: it goes on to the end, each item counted once.
+    res = run()
+    assert res.state is JobState.DONE and tried == ids[8:]
+    assert res.report["assets_poison"] == 7 and res.report["assets_ok"] == 8
+    assert {asset_rows(conn)[a]["tries"] for a in bad} == {1}
+
+
+def test_an_outage_still_pauses_after_the_same_time(cfg, conn, immich, breaker, clock, data_dir):
+    with client_for(cfg, immich, breaker) as c:
+        run_inventory(conn, cfg, "main", c, page_size=50, sleep=clock.sleep, clock=clock)
+        ids = immich.asset_ids()
+        _slow_and_broken(immich, clock, ids[:1], each_s=300)  # one bad item, then it is down
+        job = create_job(conn, JobKind.TAG, JobMode.DRY_RUN, instance="main")
+        runner = JobRunner(
+            conn,
+            job,
+            kill=KillSwitch(data_dir, conn),
+            breaker=breaker,
+            probe=c.ping,
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        down_at = []
+
+        def work(aid, batch):
+            if aid == ids[3]:
+                immich.down = True
+                down_at.append(clock())
+            c.asset(aid)
+
+        res = runner.run(lambda cur: (ids, None), work)
+    assert res.reason is PauseReason.BREAKER
+    assert 1800 <= clock() - down_at[0] < 1800 + 2 * 300
+    assert res.report["assets_failed"] == 0  # the outage failed nothing by itself

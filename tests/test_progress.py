@@ -286,3 +286,35 @@ def test_status_before_the_worker_ever_ran(cfg):
     with TestClient(create_app(cfg, admin_key=KEY)) as http:
         w = http.get("/api/status", headers=AUTH).json()["worker"]
     assert w == {"state": "unknown", "seen_at": None, "job": None, "jobs": [], "queued": 0}
+
+
+def test_a_job_that_pauses_again_says_so_on_every_page(api, conn):  # noqa: F811
+    http = api[0]
+    with tx(conn):
+        conn.execute("INSERT OR IGNORE INTO instances(id) VALUES ('main')")
+    job = create_job(conn, JobKind.SCORE, JobMode.DRY_RUN, instance="main", params={"model": "m"})
+    quiet = create_job(conn, JobKind.CAPTION, JobMode.LIVE, instance="main")
+    auto = create_job(conn, JobKind.TAG, JobMode.LIVE, instance="main", params={"auto": 1})
+    set_state(conn, job, JobState.PAUSED, PauseReason.SIFTAR_FAULT)
+    set_state(conn, quiet, JobState.PAUSED, PauseReason.NIGHT_WINDOW)
+    set_state(conn, auto, JobState.PAUSED, PauseReason.BREAKER)
+
+    def doc():
+        return http.get(f"/api/jobs/{job}", headers=AUTH).json()
+
+    assert doc()["paused_again"] is False
+    assert http.get("/api/status", headers=AUTH).json()["paused_jobs"] == [
+        {
+            "id": job,
+            "kind": "score",
+            "model": "m",
+            "instance": "main",
+            "reason": "siftar_fault",
+            "rules": [],
+        }
+    ]
+    assert http.post(f"/api/jobs/{job}/continue", headers=AUTH, json={}).status_code == 200
+    assert doc()["paused_again"] is False  # queued
+    assert http.get("/api/status", headers=AUTH).json()["paused_jobs"] == []
+    set_state(conn, job, JobState.PAUSED, PauseReason.SIFTAR_FAULT)
+    assert doc()["paused_again"] is True
