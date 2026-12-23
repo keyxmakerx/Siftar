@@ -537,7 +537,8 @@ def test_an_immich_update_is_accepted_on_the_job(cfg, conn, breaker, clock, tmp_
     assert row["pause_reason"] == PauseReason.IDENTITY_CHANGED.value
     said = env.web.get(f"/api/jobs/{row['id']}").json()["immich"]
     assert said == {
-        "instance": "main", "old": "4.0.0", "new": "4.1.0", "account": True, "tested": True
+        "instance": "main", "old": "4.0.0", "new": "4.1.0", "account": True, "tested": True,
+        "accepted": False,
     }  # fmt: skip
 
 

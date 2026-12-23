@@ -162,14 +162,16 @@ def test_accept_on_the_job(server, http, cfg, conn, immich):
         "new": "4.1.0",
         "account": True,
         "tested": True,
+        "accepted": False,
     }
     cid = server.check()
     assert _accept(http, cid, "4.0.9", "4.1.0").status_code == 200
     assert server.pin() == "4.1.0" and _rows(conn) == [("version", "4.0.9", "4.1.0")]
-    # Accepting continues nothing by itself, and a test counts once.
+    # Accepting continues only the jobs it was asked to, and a test counts once.
     for j in (jid, other):
         v = views.job(conn, j, cfg)
-        assert v["state"] == "paused" and v["immich"] is None
+        assert v["state"] == "paused"
+        assert v["immich"] == {"instance": "main", "new": "4.1.0", "accepted": True}
     assert _accept(http, cid, "4.0.9", "4.1.0").json()["error"] == "check_used"
     server.verify()
     # If Immich changes again, it stops again.
@@ -219,7 +221,7 @@ def test_a_copy_names_the_server_that_changed(server, conn, immich):
     server.stops("archive")
     assert views.job(conn, copy)["immich"]["instance"] == "archive"
     inst.pin(conn, "archive", Identity("4.1.0", immich.owner_id))
-    assert views.job(conn, copy)["immich"] is None
+    assert views.job(conn, copy)["immich"]["accepted"] is True
     server.stops("main")
     assert views.job(conn, copy)["immich"]["instance"] == "main"
     assert views.job(conn, undo)["immich"]["instance"] == "main"
@@ -227,6 +229,8 @@ def test_a_copy_names_the_server_that_changed(server, conn, immich):
 
 def test_a_test_in_settings_tells_a_paused_job_what_changed(server, conn, immich):
     """Also for jobs paused by a version that kept no note of it."""
+    with tx(conn):  # pinned long before the job paused
+        conn.execute("UPDATE instances SET pinned_at = '2020-01-01T00:00:00+00:00'")
     jid = _paused(conn)
     immich.version = (4, 1, 0)
     assert views.job(conn, jid)["immich"] is None
@@ -246,7 +250,7 @@ def test_saving_another_account_clears_what_was_seen(server, cfg, conn, immich):
     before = ss._snapshot(conn, "main")
     with tx(conn):  # what save() does once the name was typed
         ss._apply(conn, "main", {**before, "pin": ["4.0.9", OTHER]})
-    assert views.job(conn, jid)["immich"] is None
+    assert views.job(conn, jid)["immich"]["accepted"] is True
 
 
 @pytest.mark.parametrize("kind", [ss.Kind.VERSION, ss.Kind.PATCH])
@@ -262,3 +266,47 @@ def test_an_edit_before_an_update_says_why_it_cannot_be_undone(server, conn, kin
     with pytest.raises(ss.Refused) as e:
         ss.undo(conn, update)
     assert e.value.code == "server_version"
+
+
+def _state(conn, jid):
+    r = conn.execute("SELECT state, pause_reason FROM jobs WHERE id = ?", (jid,)).fetchone()
+    return tuple(r)
+
+
+def _accept_for(http, check, jobs, name="main"):
+    body = {"check": check, "old": "4.0.9", "new": "4.1.0", "jobs": jobs}
+    return http.post(f"/api/servers/{name}/accept", headers=AUTH, json=body)
+
+
+def test_one_accept_in_settings_continues_the_jobs_it_names(server, http, conn, immich):
+    named, unnamed = _paused(conn), _paused(conn)
+    capped = create_job(conn, JobKind.SCORE, JobMode.DRY_RUN, instance="main")
+    set_state(conn, capped, JobState.PAUSED, PauseReason.RUN_CAP)
+    immich.version = (4, 1, 0)
+    cid = server.check()
+    assert http.get(f"/api/servers/checks/{cid}", headers=AUTH).json()["jobs"] == [named, unnamed]
+    r = _accept_for(http, cid, [named, capped, 999])
+    assert r.status_code == 200 and r.json()["jobs"] == [named]
+    assert _state(conn, named) == ("pending", None)
+    assert _state(conn, unnamed) == ("paused", "identity_changed")
+    assert _state(conn, capped) == ("paused", "run_cap")
+    server.verify()  # and it doesn't pause again
+
+
+def test_a_refused_accept_continues_nothing(server, http, conn, immich):
+    jid = _paused(conn)
+    immich.version, immich.owner_id = (4, 1, 0), OTHER
+    cid = server.check()
+    assert http.get(f"/api/servers/checks/{cid}", headers=AUTH).json()["jobs"] == []
+    assert _accept_for(http, cid, [jid]).json()["error"] == "new_account_here"
+    assert _state(conn, jid) == ("paused", "identity_changed")
+
+
+def test_a_copy_waits_until_both_its_servers_are_accepted(server, http, conn, immich):
+    inst.pin(conn, "archive", Identity("4.0.9", immich.owner_id))
+    copy = _paused(conn, kind=JobKind.TRANSFER, instance="archive", params={"source": "main"})
+    immich.version = (4, 1, 0)
+    server.stops("archive")
+    r = _accept_for(http, server.check(), [copy])
+    assert r.json()["jobs"] == [] and _state(conn, copy)[0] == "paused"
+    assert views.job(conn, copy)["immich"]["instance"] == "archive"

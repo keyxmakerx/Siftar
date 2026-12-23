@@ -27,6 +27,7 @@ import datetime as _dt
 import enum
 import json
 import sqlite3
+from collections.abc import Iterable
 from typing import Any
 
 from . import safelog
@@ -43,13 +44,16 @@ from .instances import (
     note_seen,
     pinned,
     read_key,
+    seen,
     set_takes_patches,
     takes_patches,
     tested,
 )
+from .jobs import JobKind, JobState, job_row, set_state
 from .keyring import CHANGED_KV, Keyring, binding, seal, sealed_key_id
 from .keyring import key_id as keyring_id
 from .keyring import public_key as keyring_public
+from .rails import PauseReason
 from .safelog import Event, Level, Ref
 
 # "Leave as it is" for optional fields of save().
@@ -263,6 +267,8 @@ def check_view(conn: sqlite3.Connection, check_id: int) -> dict[str, Any]:
         "same": same,
         "pinned_version": pinned_version,
         "tested": tested(r["server_version"]) if r["state"] == "ok" else None,
+        # jobs that accepting this version would let go on
+        "jobs": waiting_on(conn, r["instance"]) if same and same["account"] else [],
     }
 
 
@@ -320,9 +326,11 @@ def _run_check(
         _finish(conn, row["id"], "failed", code=CheckCode.URL_POLICY)
         safelog.emit(SERVER_CHECK_FAILED, check=ref, code=CheckCode.URL_POLICY)
         return
-    _finish(conn, row["id"], "ok", server_version=ident.server_version, key_owner=ident.key_owner)
     if not row["adding"] and row["key_sealed"] is None:
-        note_seen(conn, row["instance"], ident)  # a test of the server as it is saved
+        # A test of the server as it is saved. Noted before the test counts as done,
+        # because its answer names the jobs that wait (see check_view).
+        note_seen(conn, row["instance"], ident)
+    _finish(conn, row["id"], "ok", server_version=ident.server_version, key_owner=ident.key_owner)
     safelog.emit(SERVER_CHECKED, check=ref)
 
 
@@ -482,6 +490,43 @@ def _record(
     return int(cur.lastrowid or 0)
 
 
+def changed_server(conn: sqlite3.Connection, r: sqlite3.Row) -> dict[str, Any] | None:
+    """For a job paused by identity_changed: which of its servers differs from
+    its pin, and how (see instances.seen). A copy or its undo has two. Once none
+    does: the server that was accepted or saved after the job paused."""
+    if r["state"] != "paused" or r["pause_reason"] != PauseReason.IDENTITY_CHANGED.value:
+        return None
+    params = json.loads(r["params"] or "{}")
+    if r["kind"] == JobKind.UNDO.value:
+        params = json.loads(job_row(conn, params["target"])["params"] or "{}")
+    names = [n for n in (params.get("source"), r["instance"]) if isinstance(n, str)]
+    for name in names:
+        found = seen(conn, name)
+        if found is not None:
+            return {**found, "accepted": False}
+    for name in names:
+        pin = conn.execute(
+            "SELECT server_version, pinned_at FROM instances WHERE id = ?", (name,)
+        ).fetchone()
+        if pin is not None and (pin["pinned_at"] or "") >= r["updated_at"]:
+            return {"instance": name, "new": pin["server_version"], "accepted": True}
+    return None
+
+
+def waiting_on(conn: sqlite3.Connection, name: str) -> list[int]:
+    """Jobs paused because ``name`` has a new Immich version, oldest first."""
+    rows = conn.execute(
+        "SELECT * FROM jobs WHERE state = 'paused' AND pause_reason = ? ORDER BY id",
+        (PauseReason.IDENTITY_CHANGED.value,),
+    ).fetchall()
+    out = []
+    for r in rows:
+        x = changed_server(conn, r)
+        if x is not None and x["instance"] == name and not x["accepted"] and x["account"]:
+            out.append(int(r["id"]))
+    return out
+
+
 def _passed_check(conn: sqlite3.Connection, check_id: int, name: str) -> sqlite3.Row:
     """A test of ``name`` that passed lately and wasn't used yet, or Refused."""
     chk = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
@@ -595,12 +640,21 @@ def set_patches(conn: sqlite3.Connection, on: bool) -> None:
 
 
 def accept_version(
-    cfg: Config, conn: sqlite3.Connection, *, name: str, check_id: int, old: str, new: str
-) -> int:
-    """Pin the Immich version a passed test just found. Returns the change id.
+    cfg: Config,
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    check_id: int,
+    old: str,
+    new: str,
+    jobs: Iterable[int] = (),
+) -> tuple[int, list[int]]:
+    """Pin the Immich version a passed test just found, and continue ``jobs``.
 
-    ``old`` and ``new`` are the versions the operator saw on the button. Only the
-    version may differ; an account is only ever changed with ``save``.
+    ``old``, ``new`` and ``jobs`` are what the operator saw on the button. Only
+    the version may differ; an account is only ever changed with ``save``. Of the
+    jobs, only those go on that wait for this version and for nothing else.
+    Returns the change id and the jobs that go on.
     """
     inst = effective(cfg, conn).instance(name)  # KeyError -> not found
     with tx(conn):
@@ -614,12 +668,21 @@ def accept_version(
             raise Refused("version_moved")
         if not tested(new):
             raise Refused("version_untested")
+        waiting = set(waiting_on(conn, name))
         change = _move_version(conn, name, want, new, Kind.VERSION, "api")
         if change is None:
             raise Refused("version_moved")
         conn.execute("UPDATE server_checks SET used_by = ? WHERE id = ?", (change, check_id))
+        go_on = []
+        for jid in sorted(waiting & set(jobs)):
+            still = changed_server(conn, job_row(conn, jid))
+            if still is not None and not still["accepted"]:
+                continue  # a copy whose other server changed too
+            set_state(conn, jid, JobState.PENDING)
+            _audit(conn, "continue", job_id=jid)
+            go_on.append(jid)
     log_accepted(name, old, new, by_itself=False)
-    return change
+    return change, go_on
 
 
 def remove(cfg: Config, conn: sqlite3.Connection, name: str, *, confirm_name: str | None) -> int:
@@ -689,10 +752,12 @@ def _dump(snap: dict[str, Any]) -> str:
     return json.dumps(snap, sort_keys=True)
 
 
-def _audit(conn: sqlite3.Connection, action: str, actor: str = "api") -> None:
+def _audit(
+    conn: sqlite3.Connection, action: str, actor: str = "api", job_id: int | None = None
+) -> None:
     conn.execute(
-        "INSERT INTO audit(at, actor, action, job_id) VALUES (?, ?, ?, NULL)",
-        (utcnow(), actor, action),
+        "INSERT INTO audit(at, actor, action, job_id) VALUES (?, ?, ?, ?)",
+        (utcnow(), actor, action, job_id),
     )
 
 

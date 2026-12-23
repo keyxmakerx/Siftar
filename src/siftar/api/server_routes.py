@@ -44,10 +44,11 @@ class SaveBody(_Body):
 
 
 class AcceptBody(_Body):
-    # The passed test, and the two versions the button named.
+    # The passed test, and the two versions and the jobs the button named.
     check: int
     old: str = Field(max_length=32)
     new: str = Field(max_length=32)
+    jobs: list[int] = Field(default_factory=list, max_length=100)
 
 
 class PatchesBody(_Body):
@@ -106,12 +107,12 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         ab = AcceptBody.model_validate(body)
         name = request.path_params.get("name", "")
         try:
-            change = ss.accept_version(
-                cfg, conn, name=name, check_id=ab.check, old=ab.old, new=ab.new
+            change, jobs = ss.accept_version(
+                cfg, conn, name=name, check_id=ab.check, old=ab.old, new=ab.new, jobs=ab.jobs
             )
         except ss.Refused as exc:
             return refused(exc)
-        return JSONResponse({"change": change, "server": name})
+        return JSONResponse({"change": change, "server": name, "jobs": jobs})
 
     def post_patches(conn, request, body):  # noqa: ANN001, ANN202
         on = PatchesBody.model_validate(body).on
