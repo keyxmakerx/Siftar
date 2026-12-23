@@ -1,5 +1,8 @@
 import json
+import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -200,3 +203,29 @@ def test_llama_bench_retries_rocm_with_override(tmp_path):
     assert by["rocm"].outcome is Outcome.OK and by["rocm"].hsa_override == "11.0.0"
     assert by["rocm"].gen_tps == 20
     assert by["vulkan"].outcome is Outcome.UNAVAILABLE
+
+
+def test_the_model_runtime_reports_nothing(tiny_model, tmp_path):
+    """Its telemetry is on by default. It first makes itself a device id in the
+    home folder, so an empty one says that it is off."""
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "PYTHONPATH", "LD_LIBRARY_PATH")}
+    code = (
+        "import sys; from pathlib import Path; from siftar.accel import Backend;"
+        "from siftar.accel.onnx import open_session;"
+        "open_session(Path(sys.argv[1]), Backend.CPU)"
+    )
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, str(tiny_model)],
+        env={**env, "HOME": str(home), "TMPDIR": str(home)},
+        check=True,
+        timeout=120,
+    )
+    assert not list(home.rglob("*"))
+
+
+def test_every_image_switches_the_reports_off_too():
+    root = Path(__file__).parents[1]
+    for f in (root / "Dockerfile", *(root / "docker").glob("*.Dockerfile")):
+        assert "ORT_DISABLE_TELEMETRY=1" in f.read_text(), f.name

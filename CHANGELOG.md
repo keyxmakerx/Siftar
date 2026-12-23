@@ -104,6 +104,12 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.10` (CPU),
   it pauses with a reason of its own, and Continue goes on after them.
 - A job that paused because Immich didn't answer now counts for notifications:
   it doesn't go on by itself.
+- ONNX Runtime, the library that runs the models, reports its own use to
+  Microsoft unless it is told not to. Siftar now switches that off in every
+  image and every process. With the example compose file the worker has no route
+  to the internet, so nothing could be sent before either. If you gave the
+  worker another network, or run Siftar without containers, it may have been.
+  Siftar only hands the library pixels as numbers, never a file name.
 
 ## [0.1.0-beta.9] - 2026-12-22
 
