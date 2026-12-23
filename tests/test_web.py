@@ -332,3 +332,11 @@ def test_a_pause_offers_continue_only_where_its_text_does():
         assert "new dry run" in text and "continue" not in text.lower(), text
     assert APP_JS.count("else if (!BY_ITSELF.includes(j.reason)) ac") == 2
     assert APP_JS.count("continueButton(j, run)") == 3  # those two and the function itself
+
+
+def test_a_new_immich_version_is_confirmed_with_buttons_that_exist():
+    assert "Test and save" not in APP_JS
+    assert APP_JS.count("press Edit, then Test connection, then Save") == 3
+    for label in ("Test connection", "Save"):
+        assert f'btn("{label}", ' in APP_JS
+    assert '"Move to this page" : "Edit"' in APP_JS

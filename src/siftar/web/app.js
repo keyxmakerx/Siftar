@@ -1914,7 +1914,7 @@
     breaker: "Immich didn't answer, or answered with errors, for about half an hour. Check that Immich is running and that Siftar's server can reach it, then continue.",
     unreadable_items: "Immich itself answers, but it couldn't deliver many items in a row. Check that Immich can reach its photo storage, and that those items open in Immich. Continue goes on after them, and Siftar tries them again later.",
     waiting_for_key: `Immich turned Siftar's key down, or Siftar can't read it. The key may be deleted, or miss a permission this job needs. Save a working key in ${IMMICH_SERVERS}, then continue. Until then it pauses again.`,
-    identity_changed: `Immich's version, or the account the key belongs to, isn't what Siftar noted when the server was set up. An Immich update does this too. If you expected it, confirm it with Test and save in ${IMMICH_SERVERS}, then continue. Until then it pauses again.`,
+    identity_changed: `Immich's version, or the account the key belongs to, isn't what Siftar noted when the server was set up. An Immich update does this too. If you expected it, confirm it in ${IMMICH_SERVERS}: press Edit, then Test connection, then Save. Then continue this job. Until then it pauses again. (For a server from the settings file, run siftar pin on the server.)`,
     siftar_fault: `Siftar's worker was cut off several times at the same place in this job, so it stopped trying. Often the server ran out of memory while a model worked. Continue tries the same place again. If it pauses again, the worker's log says more: run ${LOG_HINT} on the server. It holds no names or photo details.`,
     confirm_large: "The rules would change a large part of the library. Look at the dry run again, and continue only if that is what you want.",
     rule_jump: "One rule matches far more new uploads than it usually does. Check that rule before you continue.",
@@ -2585,7 +2585,7 @@
     models_changed: "The models or the tag mapping changed since you switched this on. New items are still counted, but nothing is tagged until you run a new dry run and approve it.",
     batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
     batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
-    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. If you changed it on purpose, confirm it with Test and save in Settings > Immich servers (or siftar pin on the server); checks then start again on their own.",
+    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. If you changed it on purpose, confirm it in Settings > Immich servers: press Edit, then Test connection, then Save (or run siftar pin on the server); checks then start again on their own.",
   };
 
   async function autotagOn(inst, at, again) {
@@ -5265,7 +5265,9 @@
     const acts = [];
     acts.push(btn("Test", { kind: "g", icon: "refresh", onclick: (e) => act(e.currentTarget, slot, async () => {
       const res = await runCheck({ name: x.id });
-      slot.replaceChildren(checkResult(res, x.id));
+      slot.replaceChildren(checkResult(res, x.id, x.source === "file"
+        ? `Jobs wait until you accept that: run siftar pin --instance ${x.id} on the server.`
+        : "Jobs wait until you accept that: press Edit, then Test connection, then Save."));
     }) }));
     acts.push(btn(x.source === "file" ? "Move to this page" : "Edit", { kind: "g",
       disabled: data.keyring !== "ready",
@@ -5344,7 +5346,7 @@
     return { id: check, state: "waiting" };
   }
 
-  function checkResult(res, name) {
+  function checkResult(res, name, accept = "Saving accepts the new version.") {
     if (res.state === "waiting") {
       return h("div.error.warn", { role: "status" }, icon("alert"),
         h("span", "Siftar's worker hasn't answered yet. Check that it's running, then test again."));
@@ -5357,7 +5359,7 @@
     ic.classList.add("ok");
     const extra = [];
     if (res.same && !res.same.account) extra.push(h("div.note.warn", `This key belongs to a different Immich account than before. Saving needs the name ${name} typed.`));
-    else if (res.same && !res.same.version) extra.push(h("div.note", "Immich was updated since Siftar last checked. Saving accepts the new version."));
+    else if (res.same && !res.same.version) extra.push(h("div.note", `Immich's version changed since Siftar last checked. ${accept}`));
     return h("div.check", { role: "status" }, ic,
       h("div", h("b", `Connected to Immich ${res.server_version}`), ...extra));
   }
