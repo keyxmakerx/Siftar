@@ -20,7 +20,8 @@ from siftar import autotag
 from siftar.api.app import create_app
 from siftar.config import Config
 from siftar.db import connect, kv_set, tx, utcnow
-from siftar.instances import make_client
+from siftar.immich.client import Identity
+from siftar.instances import make_client, pin
 from siftar.inventory import run_inventory
 from siftar.jobs import JobState, job_row
 from siftar.ledger import Action
@@ -28,6 +29,7 @@ from siftar.models.manifest import dump_manifest
 from siftar.models.store import ModelStore
 from siftar.rails import PAUSE_KV, PauseReason
 from siftar.scoring.job import run_score_job
+from siftar.server_settings import set_patches
 from siftar.tagging.job import run_tag_job
 from siftar.testing.mock_immich import CANARY, MockImmich
 from siftar.undo import run_undo
@@ -651,6 +653,25 @@ def test_changed_identity_waits_until_it_matches_again(on):
     on.immich.owner_id = MockImmich.OWNER_ID  # back as pinned
     on.tend()  # clears the wait
     on.tend()  # and checks again
+    assert on.view()["waiting_reason"] is None and on.view()["in_batch"] == 1
+
+
+@pytest.mark.parametrize("small", [True, False])
+def test_uploads_go_on_after_an_immich_update(on, small):
+    owner = on.immich.owner_id
+    pin(on.conn, "main", Identity("4.0.0", owner))
+    on.immich.version = (4, 1, 0)
+    on.immich.add_uploads(1, updated_at=_later(1))
+    on.tend()
+    assert on.view()["waiting_reason"] == "identity_changed"
+    if small:  # already waiting, and now only a patch away
+        pin(on.conn, "main", Identity("4.0.0", owner))
+        on.immich.version = (4, 0, 1)
+        set_patches(on.conn, True)
+    else:
+        pin(on.conn, "main", Identity("4.1.0", owner))  # accepted
+    on.tend()
+    on.tend()
     assert on.view()["waiting_reason"] is None and on.view()["in_batch"] == 1
 
 

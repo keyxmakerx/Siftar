@@ -569,6 +569,12 @@
     set_in_file: "This server is set in Siftar's settings file. Remove it there.",
     confirm_name: "The name you typed doesn't match. Nothing was removed.",
     server_changed_since: "This server has changed since then, so that change can't be undone. Undo the newer change first.",
+    server_version: "An Immich update can't be undone from here.",
+    version_moved: "Immich's version changed again, so nothing was accepted. Reload the page to see it.",
+    version_untested: "This Siftar version isn't tested with that Immich version yet. Look for a Siftar update first.",
+    new_account_here: "The key now belongs to a different Immich account, so nothing was accepted. Check the server in Settings.",
+    check_waiting: "Siftar's worker hasn't answered yet, so nothing was accepted. Check that it's running, then try again.",
+    server_updated_since: "Immich was updated since then, so that change can't be undone. Press Edit and change the server back by hand.",
     server_undone: "That change was already undone.",
     server_undo_of_undo: "An undo can't be undone. Make the change again instead.",
     // settings: notifications
@@ -1048,8 +1054,8 @@
     const toggle = st.paused_by_you
       ? btn("Resume", { kind: "o", icon: "play", onclick: (e) => act(e.currentTarget, slot, async () => { await api("resume", {}); await refresh(); }) })
       : btn("Pause everything", { kind: "x", icon: "pause", disabled: st.paused, onclick: (e) => act(e.currentTarget, slot, async () => { await api("pause", {}); await refresh(); }) });
-    const state = st.paused_by_you ? "Paused by you" : st.paused ? "Paused: safety switch" : "All clear";
-    const dot = h(st.paused ? "span.dot.warn" : "span.dot");
+    const state = st.paused_by_you ? "Paused by you" : st.paused ? "Paused: safety switch" : st.paused_jobs?.length ? `${one(st.paused_jobs.length, "job")} paused` : "All clear";
+    const dot = h(st.paused || st.paused_jobs?.length ? "span.dot.warn" : "span.dot");
     swap(safeEl, [
       workerLine(st.worker),
       h("b", dot, state),
@@ -1914,7 +1920,7 @@
     breaker: "Immich didn't answer, or answered with errors, for about half an hour. Check that Immich is running and that Siftar's server can reach it, then continue.",
     unreadable_items: "Immich itself answers, but it couldn't deliver many items in a row. Check that Immich can reach its photo storage, and that those items open in Immich. Continue goes on after them, and Siftar tries them again later.",
     waiting_for_key: `Immich turned Siftar's key down, or Siftar can't read it. The key may be deleted, or miss a permission this job needs. Save a working key in ${IMMICH_SERVERS}, then continue. Until then it pauses again.`,
-    identity_changed: `Immich's version, or the account the key belongs to, isn't what Siftar noted when the server was set up. An Immich update does this too. If you expected it, confirm it in ${IMMICH_SERVERS}: press Edit, then Test connection, then Save. Then continue this job. Until then it pauses again. (For a server from the settings file, run siftar pin on the server.)`,
+    identity_changed: `The Immich server isn't as Siftar noted it: its version changed, or the account the key belongs to. Continue checks it again.`,
     siftar_fault: `Siftar's worker was cut off several times at the same place in this job, so it stopped trying. Often the server ran out of memory while a model worked. Continue tries the same place again. If it pauses again, the worker's log says more: run ${LOG_HINT} on the server. It holds no names or photo details.`,
     confirm_large: "The rules would change a large part of the library. Look at the dry run again, and continue only if that is what you want.",
     rule_jump: "One rule matches far more new uploads than it usually does. Check that rule before you continue.",
@@ -1930,13 +1936,45 @@
     leave_alone: "Siftar couldn't read the albums, people or tags on your Leave alone list, so it changes nothing. Check the list in Settings, and that Siftar's key may read photos, albums and tags, then continue. Until then it pauses again.",
     whisper_missing: "This Siftar image can't listen to speech. Use an image that has the speech tools, then continue. Until then it pauses again.",
   };
+  // Paused after an Immich update that one press on the job can accept.
+  const canAccept = (j) => !!(j.immich?.account && j.immich.tested);
+
+  // For identity_changed, once Siftar knows what is different.
+  function immichHelp(j) {
+    const x = j.immich;
+    if (!x) return null;
+    if (!x.account) return `Siftar's key for ${x.instance} now belongs to a different Immich account, so Siftar stopped before it touched the wrong library. Check the address and the key in ${IMMICH_SERVERS}. If you changed the account on purpose, press Edit, Test connection and Save there, then continue.`;
+    const both = `Immich on ${x.instance} is now version ${x.new}; Siftar knew ${x.old}. The account is the same.`;
+    return x.tested ? `${both} Accept the new version, and the job goes on from where it was.`
+      : `${both} This Siftar version isn't tested with Immich ${x.new}, so look for a Siftar update first. To go on anyway, press Edit, Test connection and Save in ${IMMICH_SERVERS}, then continue.`;
+  }
+
+  // One press after an Immich update: the worker asks the server again, and only
+  // the version named on the button is accepted. Then the job goes on.
+  function acceptAndContinue(j, run) {
+    const x = j.immich;
+    return run(`Accept Immich ${x.new} and continue`, {
+      icon: "play", disabled: S.status?.paused, title: S.status?.paused ? "Resume Siftar first (Pause everything is on)." : undefined,
+    }, async () => {
+      const res = await runCheck({ name: x.instance });
+      if (res.state === "waiting") throw new ApiError("check_waiting", 0);
+      if (res.state !== "ok") throw new ApiError("check_not_passed", 0);
+      if (!res.same?.account) throw new ApiError("new_account_here", 0);
+      if (!res.same.version) {
+        if (res.server_version !== x.new) throw new ApiError("version_moved", 0);
+        await acceptVersion(x.instance, res);
+      }
+      await api(`jobs/${j.id}/continue`, {});
+    });
+  }
+
   // Stops that are part of the plan: pausing again after Continue is normal.
   const CHECKPOINTS = ["run_cap", "destructive_cap", "night_window", "judge_turn", "kill_switch"];
 
   // The line under a paused job: what happened and what to do.
   function pauseHelp(j) {
     if (j.state !== "paused") return null;
-    const text = continueHelp(j) || PAUSE_HELP[j.reason] || "";
+    const text = continueHelp(j) || immichHelp(j) || PAUSE_HELP[j.reason] || "";
     return j.paused_again && !CHECKPOINTS.includes(j.reason) ? `You continued this job before, and it is paused again. ${text}` : text;
   }
 
@@ -1950,7 +1988,7 @@
     leave_alone: ["Leave alone", "#/settings/leave"],
     rule_facts: ["Rules", "#/rules"],
   };
-  const fixButton = (j) => (j.state === "paused" && PAUSE_FIX[j.reason] ? linkBtn(...PAUSE_FIX[j.reason], "o") : null);
+  const fixButton = (j) => (j.state === "paused" && PAUSE_FIX[j.reason] && !canAccept(j) ? linkBtn(...PAUSE_FIX[j.reason], "o") : null);
 
   function holdsBody(j) {
     const c = j.counts || {};
@@ -1959,6 +1997,7 @@
   }
 
   function continueButton(j, run) {
+    if (canAccept(j)) return acceptAndContinue(j, run);
     const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_drop", "rule_jump"].includes(j.reason)
       || (j.auto && j.reason === "same_tag");
     const killed = j.reason === "kill_switch" && S.status?.paused;
@@ -2076,7 +2115,7 @@
 
   // Everything the buttons of a job act on or quote. Its counts and reason
   // stay as they are until it moves on, and then updated_at is new.
-  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at].join(" ");
+  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account}` : ""].join(" ");
 
   const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
 
@@ -2585,7 +2624,7 @@
     models_changed: "The models or the tag mapping changed since you switched this on. New items are still counted, but nothing is tagged until you run a new dry run and approve it.",
     batch_paused: "A batch was stopped by a safety check. Look at it in Jobs: continue it or stop it.",
     batch_failed: "A batch hit a problem and stopped. Try again puts its items back in the queue.",
-    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. If you changed it on purpose, confirm it in Settings > Immich servers: press Edit, then Test connection, then Save (or run siftar pin on the server); checks then start again on their own.",
+    identity_changed: "The Immich server's version or key owner isn't what Siftar checked when it was set up, so Siftar stopped asking it for new items. After an Immich update, press Test in Settings > Immich servers, then Accept. If you changed the account on purpose, press Edit, Test connection and Save there. Checks then start again on their own.",
   };
 
   async function autotagOn(inst, at, again) {
@@ -5217,7 +5256,7 @@
   // sent once, to be sealed for Siftar's worker; it never comes back to this
   // page. Saving needs a passed connection test of exactly what is saved.
 
-  const CHANGE_WORDS = { add: "Added", edit: "Changed", remove: "Removed", undo: "Undo" };
+  const CHANGE_WORDS = { add: "Added", edit: "Changed", remove: "Removed", undo: "Undo", version: "Immich update accepted", patch: "Small Immich update" };
 
   async function serversSection(query) {
     const [data, st] = [await api("servers"), S.status];
@@ -5250,6 +5289,7 @@
     for (const x of data.servers) out.push(serverCard(x, data, slot));
     out.push(slot);
 
+    if (data.servers.length) out.push(updatesCard(data));
     if (data.changes.length) out.push(changesCard(data.changes));
     out.push(h("p.note", "Plain http is only allowed for addresses on your home network. Anything else needs https with a valid certificate. Siftar's worker makes every connection; this page never talks to Immich."));
     if (st && first && data.servers.length) {
@@ -5265,9 +5305,8 @@
     const acts = [];
     acts.push(btn("Test", { kind: "g", icon: "refresh", onclick: (e) => act(e.currentTarget, slot, async () => {
       const res = await runCheck({ name: x.id });
-      slot.replaceChildren(checkResult(res, x.id, x.source === "file"
-        ? `Jobs wait until you accept that: run siftar pin --instance ${x.id} on the server.`
-        : "Jobs wait until you accept that: press Edit, then Test connection, then Save."));
+      slot.replaceChildren(checkResult(res, x.id, "Jobs on it wait until you accept that."));
+      if (updated(res)) slot.appendChild(h("div.end", acceptButton(x, res, slot)));
     }) }));
     acts.push(btn(x.source === "file" ? "Move to this page" : "Edit", { kind: "g",
       disabled: data.keyring !== "ready",
@@ -5296,6 +5335,30 @@
         autotagRow(x.id)));
   }
 
+  // A passed test of a server that only differs by its Immich version.
+  const updated = (res) => res.state === "ok" && res.same && res.same.account && !res.same.version && res.tested;
+  const acceptVersion = (name, res) => api(`servers/${encodeURIComponent(name)}/accept`,
+    { check: res.id, old: res.pinned_version, new: res.server_version });
+
+  // Under a server's Test: take over the version that test just found.
+  function acceptButton(x, res, slot) {
+    const b = btn(`Accept Immich ${res.server_version}`, { icon: "check" });
+    b.addEventListener("click", () => act(b, h("div"), async () => {
+      try {
+        await acceptVersion(x.id, res);
+      } catch (e) {
+        slot.replaceChildren(errorLine(e));
+        return;
+      }
+      await refresh();
+      await render(true);
+      const waits = (S.status.paused_jobs || []).some((j) => j.instance === x.id && j.reason === "identity_changed");
+      toast(`${x.id}: Immich ${res.server_version} accepted.${waits ? " Continue the paused job in Jobs." : ""}`,
+        waits ? linkBtn("Open jobs", "#/jobs", "o") : null);
+    }));
+    return b;
+  }
+
   // The server's Tag new uploads switch, from the status the shell keeps.
   function autotagRow(id) {
     const i = ((S.status && S.status.instances) || []).find((s) => s.id === id);
@@ -5308,6 +5371,26 @@
         : pill("Not checked lately");
   }
 
+  // What to do after a small Immich update. Off: ask, as for any other update.
+  function updatesCard(data) {
+    const slot = h("div.slot");
+    return card("After an Immich update",
+      switchBox("srv-patches", data.take_patches, "Carry on by itself after small updates", (on) => {
+        const box = document.getElementById("srv-patches");
+        act(box, slot, async () => {
+          try {
+            await api("servers/patches", { on });
+          } catch (e) {
+            box.checked = !on;
+            throw e;
+          }
+          await render(true);
+        });
+      }),
+      h("p.note", `${data.take_patches ? "On" : "Off"}. Small means that only the last number changes, like 4.0.0 to 4.0.1. ${data.take_patches ? "Jobs go on, and the update is listed under Recent changes." : "Now jobs pause after every Immich update, and one press on the job accepts it."} A change in the first or second number always asks. A key for a different Immich account always stops the job.`),
+      slot);
+  }
+
   function changesCard(changes) {
     const slot = h("div.slot");
     return card("Recent changes",
@@ -5316,7 +5399,7 @@
         h("tbody", ...changes.map((c) => h("tr",
           h("td", when(c.at)),
           h("td", h("b", c.instance)),
-          h("td", CHANGE_WORDS[c.kind] || words(c.kind)),
+          h("td", CHANGE_WORDS[c.kind] || words(c.kind), c.versions ? `: ${c.versions.join(" to ")}` : null),
           h("td.r", c.undone ? pill("Undone")
             : c.can_undo ? btn("Undo", { kind: "g", icon: "undo", onclick: (e) => act(e.currentTarget, slot, async () => {
               const ok = await confirmDialog({
@@ -5359,7 +5442,10 @@
     ic.classList.add("ok");
     const extra = [];
     if (res.same && !res.same.account) extra.push(h("div.note.warn", `This key belongs to a different Immich account than before. Saving needs the name ${name} typed.`));
-    else if (res.same && !res.same.version) extra.push(h("div.note", `Immich's version changed since Siftar last checked. ${accept}`));
+    else if (res.same && !res.same.version) {
+      extra.push(h("div.note", `Siftar knew version ${res.pinned_version}. ${accept}`));
+      if (!res.tested) extra.push(h("div.note.warn", "This Siftar version isn't tested with that Immich version yet. Look for a Siftar update first. To go on anyway, use Edit, Test connection and Save."));
+    }
     return h("div.check", { role: "status" }, ic,
       h("div", h("b", `Connected to Immich ${res.server_version}`), ...extra));
   }

@@ -138,6 +138,8 @@ the API itself, and always start as dry runs.
 | `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
+| `POST /api/servers/patches` `{"on": true}` | Whether jobs carry on by themselves after an Immich update that changes only the last number. Off at first. `GET /api/servers` has it as `take_patches` |
+| `POST /api/servers/{name}/accept` `{"check": 12, "old": "4.0.1", "new": "4.1.0"}` | After an Immich update: pin the new version, from a passed test of the saved server. Refused if the account differs, or if either version isn't the one named |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |
 | `POST /api/servers/{name}/remove` `{"confirm_name": "archive"}` | Stop using a server added on the page; refused while jobs use it |
 | `POST /api/servers/changes/{id}/undo` | Put a server back as it was before a change, while it is still as that change left it |
