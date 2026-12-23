@@ -48,6 +48,7 @@ class JobKind(enum.StrEnum):
     LEARN = "learn"  # learn a tag from examples and score items with it (writes nothing to Immich)
     AI_CHANGE = "ai_change"  # a change an AI app asked for (see ai/changes.py)
     CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
+    PILES = "piles"  # find look-alike photos without tags (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):
@@ -92,6 +93,7 @@ MODEL_KINDS = frozenset(
         JobKind.SCORE,
         JobKind.ROUTE,
         JobKind.LEARN,
+        JobKind.PILES,
         JobKind.OCR,
         JobKind.CAPTION,
         JobKind.SPEECH,
@@ -409,6 +411,25 @@ class JobRunner:
         """Between two steps of ``prepare``: stop here if asked to."""
         self.check()
         self._beat()
+
+    @contextlib.contextmanager
+    def paced(self) -> Iterator[Callable[[], None]]:
+        """For long work of the whole job, done in blocks. Yields a function to
+        call between two blocks: it stops there if asked to, and rests as after
+        an item (see effort.py)."""
+        with contextlib.ExitStack() as turn:
+            turn.enter_context(self._turn())
+            began = self._clock()
+
+            def between() -> None:
+                nonlocal began
+                self.between()
+                self._rest(self._clock() - began)
+                turn.close()  # another model may work now
+                turn.enter_context(self._turn())
+                began = self._clock()
+
+            yield between
 
     def pause(self, reason: PauseReason) -> JobResult:
         """Pause the job before it starts (a pre-flight check tripped)."""

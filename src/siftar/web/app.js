@@ -137,6 +137,7 @@
     judge: "Second opinion on tags",
     check: "Get pictures for the accuracy check",
     tag_map: "Count items for the tag map",
+    piles: "Find untagged photos that look alike",
   };
   const kindName = (k) => KINDS[k] || words(k);
 
@@ -230,6 +231,11 @@
     embeddings_reused: "Items already read before",
     items_scored: "Items scored",
     items_unreadable: "Items the picture model couldn't read",
+    photos_without_tags: "Photos without tags, compared",
+    photos_with_tags: "Photos that have enough tags already",
+    photos_waiting_for_a_look: "Photos a model still has to look at",
+    pictures_kept_back_for_safety: "Kept back by the child-safety filter",
+    piles_found: "Piles found",
     items_with_score: "Items with a score",
     learned_held_for_safety: "Your own tags held back until the child-safety models have run",
     detector_held_for_safety: "Detector tags held back until the child-safety models have run",
@@ -530,8 +536,12 @@
     learned_name_taken: "You already have one of your own tags with that name on this server.",
     learned_too_many: "That's the most of your own tags Siftar keeps on one server (50). Remove one first.",
     learned_not_checked: "Check the examples first. Siftar needs to find them in Immich.",
-    teach_open: "You're still answering for one of your own tags. Finish that or end it first.",
+    teach_open: "You're still answering for one of your own tags or a pile. Finish that or end it first.",
     learned_busy: "Siftar is still learning or scoring this tag, or it is switched on. Wait for the job, or switch it off first.",
+    // piles of photos without tags
+    piles_busy: "A search is already under way. Wait for it, or stop it first.",
+    piles_old: "These piles are out of date. Search again.",
+    pile_too_few: "Too few photos of this pile are left to learn from. Siftar needs at least 20. Nothing was changed.",
     // accuracy check
     check_open: "A check is already open. Finish it or end it first.",
     check_not_open: "That check isn't open any more, or this picture was already answered.",
@@ -1831,7 +1841,7 @@
   function jobTitle(j) {
     if (j.auto) return `${autoName(j.kind)} #${j.id}`;
     if (j.kind === "score" && j.model) return `Look at photos with ${j.model} #${j.id}`;
-    if (j.asks) return `Get pictures for your own tag #${j.id}`;
+    if (j.asks) return `${j.kind === "piles" ? "Get pictures of a pile" : "Get pictures for your own tag"} #${j.id}`;
     return `${j.move ? "Move to another server" : kindName(j.kind)} #${j.id}`;
   }
 
@@ -1847,10 +1857,11 @@
     route: "Sorting by style is kept in Siftar's own database and changes nothing in Immich. Models and rules can use the styles.",
     tag_map: "Counting reads the scores Siftar already has and changes nothing in Immich. The Tag map page shows the numbers.",
     learn: "Learning a tag is kept in Siftar. Switch it on in Your own tags.",
+    piles: "Finding piles is kept in Siftar and changes nothing in Immich. Look at them in Your own tags.",
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
   };
-  const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Answer yes or no in Your own tags." : LOOK_ONLY[j.kind]);
+  const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Look at them in Your own tags." : LOOK_ONLY[j.kind]);
   const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
 
   // Nothing for a finished dry run to write.
@@ -1931,7 +1942,7 @@
   }
 
   // Jobs that keep their place when you stop them (see carry_on.py).
-  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"];
+  const KEEPS_PLACE = ["score", "route", "tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge", "piles"];
   const laterLine = (j) => (KEEPS_PLACE.includes(j.kind) && !j.auto ? " You can continue it later from where it was, also after an update." : "");
 
   // A new dry run of the same kind, on the same server (for a job that
@@ -2055,13 +2066,14 @@
       case "check": return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
       case "learn": if (j.asks) return `${one(c.pictures_ready || 0, "picture")} ready to look at`;
         return `learned from ${one(c.examples_used || 0, "example")}`;
+      case "piles": return j.asks ? `${one(c.pictures_ready || 0, "picture")} ready to look at` : `${one(c.piles_found || 0, "pile")} found`;
       case "tag_map": return `${items(c.assets_ok || 0)} counted`;
       case "undo": return undoParts(c);
       default: return changesOf(j) || "nothing to change";
     }
   }
 
-  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", tag_map: "map", model_switch: "chip" };
+  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", tag_map: "map", model_switch: "chip" };
   const cap = (s) => s.replace(/^./, (x) => x.toUpperCase());
 
   // An earlier job as one line. A real run stands for its dry run too.
@@ -4281,7 +4293,8 @@
     const latest = t.versions[t.versions.length - 1];
     const shown = (on ? t.versions.find((v) => v.version === t.active_version) : latest) || null;
     const ml = data.servers[t.instance]?.ml;
-    const src = `${t.source.kind === "tag" ? "Tag" : "Album"} “${t.source.name}”`;
+    const piled = t.source.kind === "pile";
+    const src = piled ? "a pile of look-alike photos" : `${t.source.kind === "tag" ? "Tag" : "Album"} “${t.source.name}”`;
     let state;
     if (on) state = pill(`On, version ${t.active_version}`, "ok");
     else if (t.check.state === "failed") state = pill("Examples not found", "err");
@@ -4360,7 +4373,7 @@
       rm.addEventListener("click", () => act(rm, slot, async () => {
         const yes = await confirmDialog({
           title: `Remove ${t.name}?`,
-          body: ["Siftar forgets what it learned for this tag. Your own tag or album is not touched.", "Tags it already wrote stay until a tag run or an undo takes them off."],
+          body: [`Siftar forgets what it learned for this tag${piled ? " and which photos were in its pile" : ""}. ${piled ? "Your photos are" : "Your own tag or album is"} not touched.`, "Tags it already wrote stay until a tag run or an undo takes them off."],
           ok: "Remove", danger: true,
         });
         if (yes) { await api(`learned/${t.id}/remove`, {}); render(true); }
@@ -4377,6 +4390,7 @@
       add(wide, [h("p.note", `Version ${shown.version} learned from ${num(shown.examples)} examples and ${num(shown.others)} other items, ${when(shown.created_at)}.${yn}`)]);
       if (!shown.current_clip) add(wide, [checkLine("warn", "Immich's picture model has changed", "Learn again so it matches.")]);
       if (shown.words_changed) add(wide, [checkLine("warn", "Your words changed since this version", "Learn again to use the new words. It makes a new version; this one stays as it is.")]);
+      if (piled) add(wide, [h("p.note", `Its examples were picked by Siftar. The figures say how well it finds photos like the pile, not how well the name fits. Answer ${num(data.ask)} pictures to check that.`)]);
       add(wide, learnedVersion(t, shown, slot));
       if (on) add(wide, [h("p.note", "Changing the strictness makes a new version. The next tag run needs a new dry run, and Tag new uploads waits for it.")]);
     }
@@ -4398,6 +4412,8 @@
       out.push(card(null, h("p.say", `Nothing yet. You need at least ${data.min_examples} example photos, and a library check of the server.`)));
     }
     for (const t of mine) out.push(learnedCard(t, data));
+    const missing = window.SiftarPiles.card(data);
+    if (missing) out.push(missing);
     const anyOn = data.learned.some((t) => t.active_version !== null);
     if (anyOn) {
       const slot = h("div.slot");

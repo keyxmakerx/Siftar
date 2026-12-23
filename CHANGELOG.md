@@ -22,6 +22,12 @@ notes on the GitHub releases page.
   the figures on the Accuracy page. The pictures follow the same rules as there:
   in memory only, and never one the child-safety filter stopped or one on your
   Leave alone list.
+- **What am I missing?** in Your own tags: Siftar searches the photos that have
+  no tag yet for piles that look alike. You look at a few photos of a pile, give
+  it a name, and it becomes one of your own tags, with the pile as its examples.
+  The search changes nothing in Immich and can be stopped and continued. Photos
+  the child-safety filter stopped or on your Leave alone list are never part of
+  it. Siftar deletes the piles 30 days after the search, or when you say so.
 - A tag of your own that is switched on now shows a newer version next to the
   one in use, with a button to switch. Before, you had to switch it off first.
 - **Sort new uploads with your rules**, on the Rules page and Overview: once

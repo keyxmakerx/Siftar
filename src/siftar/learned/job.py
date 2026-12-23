@@ -20,10 +20,11 @@ never leave the database.
 from __future__ import annotations
 
 import enum
+import itertools
 import json
 import random
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ MAX_EXAMPLES = 5000
 OTHERS_PER_EXAMPLE = 5
 MIN_OTHERS = 200
 MAX_OTHERS = 5000
+PILE_ID = "pile"  # source_id of a tag made from a pile: there is nothing to look up
 
 LEARNED_CHECKED = Event("learned.checked")
 LEARNED_CHECK_FAILED = Event("learned.check_failed", Level.WARNING)
@@ -87,6 +89,31 @@ def example_ids(
     return sorted(set(out))
 
 
+def examples_of(
+    conn: sqlite3.Connection, client: ImmichClient, t: sqlite3.Row, types: tuple[str, ...]
+) -> list[str]:
+    """The items a learned tag has as its examples: from its tag or album in
+    Immich, or the photos of the pile it was made from, which only Siftar knows."""
+    if t["source_kind"] != lstore.SourceKind.PILE.value:
+        return example_ids(client, t["source_kind"], t["source_id"], types)
+    return list(_pile_examples(conn, t["id"], t["instance"]))
+
+
+def _pile_examples(conn: sqlite3.Connection, learned_id: int, instance: str) -> Iterator[str]:
+    """Those that may be learned from, checked one by one."""
+    rows = conn.execute(
+        "SELECT asset_id FROM learned_examples WHERE learned_id = ? AND close = 0"
+        " ORDER BY asset_id",
+        (learned_id,),
+    ).fetchall()
+    return (r["asset_id"] for r in rows if answers.allowed(conn, instance, r["asset_id"]))
+
+
+def enough_of_pile(conn: sqlite3.Connection, learned_id: int, instance: str) -> bool:
+    some = itertools.islice(_pile_examples(conn, learned_id, instance), MIN_EXAMPLES)
+    return len(list(some)) == MIN_EXAMPLES
+
+
 def run_checks(
     conn: sqlite3.Connection,
     cfg: Config,
@@ -118,10 +145,18 @@ def _check_one(
     r: sqlite3.Row,
     client_factory: Callable[[Config, str], ImmichClient],
 ) -> None:
-    ref = Ref(f"learned-{int(r['id'])}")
     state, sid, count = "failed", None, None
     code: enum.Enum | None = None
     try:
+        if r["source_kind"] == lstore.SourceKind.PILE.value:
+            sid = PILE_ID
+            count = len(list(_pile_examples(conn, r["id"], r["instance"])))
+            if count < MIN_EXAMPLES:
+                code = lstore.CheckCode.TOO_FEW
+            else:
+                state = "passed"
+            _checked(conn, r["id"], state, code, sid, count)
+            return
         with client_factory(cfg, r["instance"]) as client:
             found = _source_ids(client, r["source_kind"], r["source_name"])
             if not found:
@@ -139,11 +174,23 @@ def _check_one(
         code = exc.code
     except (KeyError, OSError, ValueError):
         code = ErrorCode.UNKNOWN
+    _checked(conn, r["id"], state, code, sid, count)
+
+
+def _checked(
+    conn: sqlite3.Connection,
+    learned_id: int,
+    state: str,
+    code: enum.Enum | None,
+    sid: str | None,
+    count: int | None,
+) -> None:
+    ref = Ref(f"learned-{int(learned_id)}")
     with tx(conn):
         conn.execute(
             "UPDATE learned_tags SET check_state = ?, check_code = ?, source_id = ?,"
             " check_count = ?, updated_at = ? WHERE id = ? AND check_state = 'running'",
-            (state, code.value if code else None, sid, count, utcnow(), r["id"]),
+            (state, code.value if code else None, sid, count, utcnow(), learned_id),
         )
     if state == "passed":
         safelog.emit(LEARNED_CHECKED, learned=ref, items=count or 0)
@@ -285,6 +332,16 @@ def _sample_others(
     ]
     rng = random.Random(seed)  # noqa: S311 - a stable sample, not a secret
     return sorted(rng.sample(pool, min(n, len(pool))))
+
+
+def _all_of_pile(conn: sqlite3.Connection, learned_id: int) -> set[str]:
+    """Every photo of the pile and those close to it, allowed or not."""
+    return {
+        r["asset_id"]
+        for r in conn.execute(
+            "SELECT asset_id FROM learned_examples WHERE learned_id = ?", (learned_id,)
+        )
+    }
 
 
 def _library(conn: sqlite3.Connection, instance: str, types: tuple[str, ...]) -> int:
@@ -450,17 +507,23 @@ def _run(
     settled: set[str] = set()  # answers about items that are examples by now
     if step == "train":
         weights = _trained_by(conn, lid, job_id)
-        if weights is None and answers.any_given(conn, lid):
+        piled = lstore.row(conn, lid)["source_kind"] == lstore.SourceKind.PILE.value
+        if weights is None and (piled or answers.any_given(conn, lid)):
             # Answers about items on the leave-alone list aren't learned from,
-            # so that list has to be read first.
+            # and neither are the photos of a pile, so that list has to be read first.
             reason = leave_guard.begin(conn, instance, client, runner, whole=False)
             if reason is not None:
                 return job_id, runner.pause(reason)
         if weights is None:
             t = lstore.row(conn, lid)
-            listed = runner.guard(
-                lambda: example_ids(client, t["source_kind"], t["source_id"], types)
-            )
+            yes, no = answers.usable(conn, lid)
+            listed = runner.guard(lambda: examples_of(conn, client, t, types))
+            near: set[str] = set()
+            if piled:
+                # Siftar picked these, so a no counts for more. Whatever looks a
+                # lot like the pile must not count as "something else".
+                listed = [a for a in listed if a not in no]
+                near = _all_of_pile(conn, lid)
             known = _known(conn, instance, listed)
             if len(known) > MAX_EXAMPLES:
                 rng = random.Random(lid)  # noqa: S311 - a stable sample, not a secret
@@ -475,13 +538,12 @@ def _run(
                 raise TooFewExamples()
             n_others = min(MAX_OTHERS, max(MIN_OTHERS, OTHERS_PER_EXAMPLE * len(known)))
             seed = lid * 1000 + lstore.next_version(conn, lid)
-            yes, no = answers.usable(conn, lid)
             # An item in the operator's own tag or album is an example, whatever
             # was answered. Any other yes becomes one. This version takes both
             # into account, so neither is a new answer after it.
             settled = (yes | no) & set(listed)
             yes, no = yes - settled, no - settled
-            others = _sample_others(conn, instance, types, examples | yes, n_others, seed)
+            others = _sample_others(conn, instance, types, set(listed) | yes | near, n_others, seed)
             counted = examples | set(others)
             examples = examples | yes
             said = (yes, no)

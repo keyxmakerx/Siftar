@@ -6,6 +6,9 @@ half are picked from just over it and half from just under. The tag's own
 examples, pictures answered before and near copies of one already picked are
 passed over. Then each preview is fetched, shrunk and put in the RAM disk.
 
+A round about a pile without a name works the same way, with other pictures
+(find.py).
+
 The child-safety check runs at both steps (check/gate.py), and the
 leave-alone list is read first. It writes nothing to Immich. The job's params
 hold numbers only, and its report holds counts.
@@ -29,9 +32,10 @@ from ..db import tx, utcnow
 from ..failures import AssetFault, ErrorCode, SiftarError
 from ..immich.client import ImmichClient
 from ..instances import verify
-from ..jobs import JobResult, JobRunner, JobState, RunnerLimits, job_row
+from ..jobs import JobKind, JobResult, JobRunner, JobState, RunnerLimits, job_row, set_state
 from ..leave import guard as leave_guard
 from ..rails import KillSwitch
+from ..safelog import Report
 from ..tagging import safety
 from ..tagging.job import model_versions
 from ..tagging.vocab import load_mapping
@@ -51,11 +55,19 @@ def run_ask_job(
     job_id: int,
     *,
     rng: random.Random | None = None,
+    part_of: type[Round] | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
-    rid = int(json.loads(job_row(conn, job_id)["params"])["round"])
-    rnd = answers.round_row(conn, rid)
+    job = job_row(conn, job_id)
+    try:
+        rnd = answers.round_row(conn, int(json.loads(job["params"])["round"]))
+    except KeyError:
+        rnd = None
+    if rnd is None or rnd["job_id"] != job_id:
+        # The round is gone (or its number is another one's by now): nothing to do.
+        set_state(conn, job_id, JobState.DONE)
+        return job_id, JobResult(JobState.DONE, None, Report(JobKind(job["kind"])))
     if rnd["instance"] != instance:
         raise SiftarError(ErrorCode.INVARIANT)
     kw = {k: v for k, v in (("sleep", sleep), ("clock", clock)) if v is not None}
@@ -73,14 +85,17 @@ def run_ask_job(
     reason = leave_guard.begin(conn, instance, client, runner)
     if reason is not None:
         return job_id, runner.pause(reason)
-    part = _Round(conn, cfg, client, rnd, runner, rng or random.SystemRandom())
+    part = (part_of or Round)(conn, cfg, client, rnd, runner, rng or random.SystemRandom())
     result = runner.run(part.fetch, part.work, remaining=part.remaining)
     if result.state is JobState.DONE:
         part.finish()
     return job_id, result
 
 
-class _Round:
+class Round:
+    ask = answers.ASK
+    draw = answers.DRAW
+
     def __init__(
         self,
         conn: sqlite3.Connection,
@@ -93,6 +108,7 @@ class _Round:
         self.conn, self.cfg, self.client, self.runner, self.rng = conn, cfg, client, runner, rng
         self.id: int = rnd["id"]
         self.lid: int = rnd["learned_id"]
+        self.pile: int = rnd["pile_id"]
         self.version: int = rnd["version"]
         self.instance: str = rnd["instance"]
         self.sampling: bool = rnd["state"] == "sampling"
@@ -149,48 +165,47 @@ class _Round:
         return [a for _, a in sorted(over)], [a for _, a in sorted(under)]
 
     def _pick(self) -> None:
-        from .job import example_ids
+        from .job import examples_of
 
         t = lstore.row(self.conn, self.lid)
-        mine = set(
-            self.runner.guard(
-                lambda: example_ids(self.client, t["source_kind"], t["source_id"], ("image",))
-            )
-        )
-        emb = Embeddings(self.conn, self.instance, self.cfg.routing.clip_model)
-        picked: list[str] = []
+        mine = set(self.runner.guard(lambda: examples_of(self.conn, self.client, t, ("image",))))
+        # In turn from each side, whatever was passed over on the other.
         seen: list[np.ndarray] = []
+        over, under = (
+            self._usable([a for a in side if a not in mine], seen) for side in self._least_sure()
+        )
+        picked: list[str] = []
+        while len(picked) < self.draw:
+            pair = [a for a in (next(over, None), next(under, None)) if a is not None]
+            if not pair:
+                break
+            picked += pair[: self.draw - len(picked)]
+        # In random order, so nobody can tell which side of the cutoff comes
+        # next. The stand-ins stay last.
+        first, rest = picked[: self.ask], picked[self.ask :]
+        self.rng.shuffle(first)
+        self._save(first, rest)
 
-        def usable(ids: list[str]) -> Iterator[str]:
-            for i, a in enumerate(ids):
-                if i % 500 == 0:
-                    self.runner.kill.check()
-                if a not in mine and self._clear(a) and not copy(a):
-                    yield a
-
-        def copy(a: str) -> bool:
+    def _usable(self, ids: list[str], seen: list[np.ndarray]) -> Iterator[str]:
+        """Those that may be shown, near copies of one that was ``seen`` passed over."""
+        emb = Embeddings(self.conn, self.instance, self.cfg.routing.clip_model)
+        for i, a in enumerate(ids):
+            if i % 500 == 0:
+                self.runner.kill.check()
+            if not self._clear(a):
+                continue
             v = emb.many([a]).get(a)
             if v is not None:
                 v = v / (float(np.linalg.norm(v)) or 1.0)
                 if any(float(v @ s) >= NEAR for s in seen):
                     self.runner.report.add("near_copies_passed_over")
-                    return True
+                    continue
                 seen.append(v)
-            return False
+            yield a
 
-        # In turn from each side, whatever was passed over on the other.
-        over, under = map(usable, self._least_sure())
-        while len(picked) < answers.DRAW:
-            pair = [a for a in (next(over, None), next(under, None)) if a is not None]
-            if not pair:
-                break
-            picked += pair[: answers.DRAW - len(picked)]
-        if not picked:
+    def _save(self, first: list[str], rest: list[str]) -> None:
+        if not first:
             self.code = "nothing_to_ask"
-        # In random order, so nobody can tell which side of the cutoff comes
-        # next. The stand-ins stay last.
-        first, rest = picked[: answers.ASK], picked[answers.ASK :]
-        self.rng.shuffle(first)
         with tx(self.conn):
             self.conn.executemany(
                 "INSERT INTO teach_items(round_id, asset_id, ord, state) VALUES (?, ?, ?, 'wait')",
@@ -240,7 +255,7 @@ class _Round:
             " AND state IN ('ready', 'done')",
             (self.id, it["ord"]),
         ).fetchone()[0]
-        if ready >= answers.ASK:
+        if ready >= self.ask:
             self._set(it["id"], "dropped", None)  # a stand-in that isn't needed
             return
         try:

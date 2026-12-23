@@ -14,6 +14,7 @@ from siftar.api import views
 from siftar.db import connect, kv_get, tx, utcnow
 from siftar.effort import Effort
 from siftar.failures import AssetFault, ErrorCode
+from siftar.instances import ensure_row
 from siftar.jobs import JobKind, JobMode, JobRunner, create_job, job_row, set_state
 from siftar.rails import KillSwitch
 from siftar.scoring.job import AssetScorer
@@ -355,3 +356,34 @@ def test_api(two):
     assert views.worker(conn)["jobs"] == jobs
     row = conn.execute("SELECT action FROM audit ORDER BY id DESC LIMIT 1").fetchone()
     assert row["action"] == "models_at_once.2"
+
+
+def test_a_search_for_piles_runs_next_to_a_model_but_not_the_rounds(two, seen, monkeypatch):
+    from siftar.learned import find
+
+    ran = []
+
+    def run(conn, cfg, instance, client, job_id, **kw):
+        with seen.lock:
+            ran.append(threading.current_thread().name != "MainThread")
+            seen.now += 1
+            seen.met.set()
+        assert seen.met.wait(10)
+        with seen.lock:
+            seen.now -= 1
+        set_state(conn, job_id, worker.JobState.DONE)
+
+    monkeypatch.setattr(find, "run_piles_job", run)
+    _allow(two.conn, 2)
+    seen.meet = 2  # the model's first picture waits for the search
+    kw = {"instance": "main"}
+    ensure_row(two.conn, "main")
+    create_job(two.conn, JobKind.INVENTORY, JobMode.DRY_RUN, **kw)
+    two.pool.step(two.conn)
+    create_job(two.conn, JobKind.SCORE, JobMode.DRY_RUN, params={"model": NAME}, **kw)
+    create_job(two.conn, JobKind.PILES, JobMode.DRY_RUN, params={"step": "find", "most": 0}, **kw)
+    create_job(two.conn, JobKind.PILES, JobMode.DRY_RUN, params={"step": "ask", "round": 1}, **kw)
+    while two.pool.step(two.conn):
+        pass
+    assert ran == [True, False]
+    assert all(state == "done" for _, state in _kinds(two))

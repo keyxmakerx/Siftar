@@ -275,6 +275,20 @@
       location.replace("#/learned");
       return [];
     }
+    if (first.kind === "pile") {
+      return marking(rid, {
+        at: "teach", home: "#/learned", title: (q) => `Pile ${num(q.pile.number)}`,
+        question: "Does this photo belong with the others?", yes: "Yes, it belongs", no: "No, it doesn't",
+        note: "The most typical photos of the pile come first, the least typical last. Your answers count once you name the pile.",
+        extra: (q) => {
+          const name = btn("Name this pile…", { kind: "o", icon: "pencil", disabled: !q.answered });
+          name.addEventListener("click", async () => {
+            if (await window.SiftarPiles.nameDialog(q.pile, await api("learned"))) location.hash = "#/learned";
+          });
+          return h("div", name);
+        },
+      });
+    }
     return marking(rid, {
       at: "teach", home: "#/learned", title: (q) => `Teaching ${leaf(q.tag)}`,
       note: "These are the pictures it is least sure about. Nothing changes until you choose to learn from your answers.",
@@ -381,13 +395,14 @@
       root.replaceChildren(top, ...prog,
         h("div.mark-g", picture(q),
           h("div.ask",
-            h("h2", "Does the tag ", h("em", leaf(q.ask)), " fit this picture?"),
-            q.ask.includes("/") ? h("p.note", `Full tag: ${q.ask}`) : null,
+            o.question ? h("h2", o.question) : h("h2", "Does the tag ", h("em", leaf(q.ask)), " fit this picture?"),
+            !o.question && q.ask.includes("/") ? h("p.note", `Full tag: ${q.ask}`) : null,
             o.note ? h("p.note.why", o.note) : null,
-            answerBtn("Yes, it fits", "Y", "yes"),
-            answerBtn("No, it's wrong", "N", "no", "g"),
+            answerBtn(o.yes || "Yes, it fits", "Y", "yes"),
+            answerBtn(o.no || "No, it's wrong", "N", "no", "g"),
             answerBtn("Not sure", "S", "unsure", "g"),
             h("div", btn("Undo last answer", { kind: "o", icon: "undo", disabled: !q.can_undo, onclick: back })),
+            o.extra ? o.extra(q) : null,
             slot,
             switchBox("chk-blur", localStorage.getItem(BLUR) === "1", "Blur until tapped", (on) => {
               localStorage.setItem(BLUR, on ? "1" : "0");

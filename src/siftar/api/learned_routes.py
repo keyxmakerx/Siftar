@@ -17,6 +17,11 @@ needs a new dry run, as a strictness change does).
 picture under the same rules as the accuracy check's route: a full session,
 an unanswered item of the open round, and the child-safety check on every
 request. Answers change nothing until the tag learns again.
+
+``/api/piles`` searches for look-alike photos without tags and lists what was
+found, as numbers (see learned/piles.py). ``/api/piles/{id}/look`` makes a round
+of ``/api/teach/...`` about a pile, and ``/api/piles/{id}/name`` makes the pile an
+own tag, with the same checks on its name as any other.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from ..check import pictures
 from ..config import Config
 from ..db import tx
 from ..instances import ensure_row
-from ..learned import answers, embed
+from ..learned import answers, embed, piles
 from ..learned import job as ljob
 from ..learned import store as lstore
 
@@ -60,6 +65,20 @@ class SourceBody(_Body):
 
 class SwitchBody(_Body):
     version: int | None = Field(None, ge=1)
+
+
+class FindBody(_Body):
+    instance: str = Field(min_length=1, max_length=64)
+    most: Literal[0, 2] = 0
+
+
+class InstanceBody(_Body):
+    instance: str = Field(min_length=1, max_length=64)
+
+
+class NameBody(_Body):
+    name: str = Field(min_length=1, max_length=64)
+    phrase: str | None = Field(None, max_length=lstore.PHRASE_MAX * 2)
 
 
 class AnswerBody(_Body):
@@ -133,6 +152,7 @@ def view(conn: Any, cfg: Config) -> dict[str, Any]:
     }
     return {
         "learned": items,
+        "piles": {name: piles.view(conn, cfg, name) for name in servers},
         "servers": servers,
         "family": "Custom",
         "parent": cfg.siftar.parent_tag,
@@ -313,8 +333,40 @@ def routes(
         answers.end(conn, cfg, _id(request))
         return JSONResponse({"ended": _id(request)})
 
+    # -- piles of photos without tags -------------------------------------------------
+
+    def post_find(conn, request, body):  # noqa: ANN001, ANN202
+        fb = FindBody.model_validate(body)
+        c = eff(conn)
+        c.instance(fb.instance)  # KeyError -> 404
+        return JSONResponse({"job": piles.start(conn, c, fb.instance, fb.most)}, status_code=201)
+
+    def post_look(conn, request, body):  # noqa: ANN001, ANN202
+        rid, jid = piles.look(conn, eff(conn), _id(request))
+        return JSONResponse({"round": rid, "job": jid}, status_code=201)
+
+    def post_name(conn, request, body):  # noqa: ANN001, ANN202
+        nb = NameBody.model_validate(body)
+        lid, jid = piles.name(conn, eff(conn), _id(request), nb.name, nb.phrase)
+        return JSONResponse({"id": lid, "job": jid}, status_code=201)
+
+    def post_hide(conn, request, body):  # noqa: ANN001, ANN202
+        piles.hide(conn, cfg, _id(request))
+        return JSONResponse({"hidden": _id(request)})
+
+    def post_forget_piles(conn, request, body):  # noqa: ANN001, ANN202
+        ib = InstanceBody.model_validate(body)
+        eff(conn).instance(ib.instance)
+        piles.forget(conn, cfg, ib.instance)
+        return JSONResponse({"forgotten": True})
+
     return [
         Route("/api/learned", endpoint(get_all)),
+        Route("/api/piles", asking(post_find), methods=["POST"]),
+        Route("/api/piles/forget", asking(post_forget_piles), methods=["POST"]),
+        Route("/api/piles/{id}/look", asking(post_look), methods=["POST"]),
+        Route("/api/piles/{id}/name", asking(post_name), methods=["POST"]),
+        Route("/api/piles/{id}/hide", asking(post_hide), methods=["POST"]),
         Route("/api/learned", endpoint(post_new), methods=["POST"]),
         Route("/api/learned/{id}/source", endpoint(post_source), methods=["POST"]),
         Route("/api/learned/{id}/phrase", endpoint(post_phrase), methods=["POST"]),
