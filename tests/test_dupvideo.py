@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import inspect
 import itertools
 import json
 import shutil
@@ -31,7 +32,7 @@ from siftar.dupvideo import compare, prints, store
 from siftar.dupvideo import job as djob
 from siftar.instances import make_client
 from siftar.inventory import run_inventory
-from siftar.jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row
+from siftar.jobs import JobKind, JobMode, JobRunner, JobState, ask_stop, create_job, job_row
 from siftar.leave import store as leave
 from siftar.rails import PauseReason
 from siftar.rules.job import DUPLICATES, run_version
@@ -708,6 +709,86 @@ def test_nothing_ever_goes_to_the_trash(said):
     assert "trash(" not in src and "delete_assets" not in src
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_an_answer_given_while_a_run_gets_ready(env, monkeypatch, live):
+    from siftar.rules import job as rjob
+
+    env.rules_file.write_text(STACK)
+    env.find()
+    env.same(B, B_SMALL)
+    if live:
+        env.rules("dry")
+    real = rjob.leave_guard.begin
+
+    def late(*a, **kw):  # noqa: ANN002, ANN003, ANN202
+        r = real(*a, **kw)
+        env.same(A, A_SMALL, A_CUT)
+        return r
+
+    monkeypatch.setattr(rjob.leave_guard, "begin", late)
+    row = env.rules("live" if live else "dry")
+    monkeypatch.undo()
+    assert env.immich.writes == 0
+    if live:  # its dry run never showed that group
+        assert row["pause_reason"] == PauseReason.RULES_CHANGED.value
+        return
+    # The dry run counts it, and stands for it.
+    assert row["counts"]["dup_stacks_to_make"] == 2
+    env.rules("live")
+    assert len(env.stacks()) == 2
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_an_answer_given_after_the_groups_were_read_is_not_part_of_the_run(env, live, monkeypatch):
+    env.rules_file.write_text(STACK)
+    env.find()
+    env.same(B, B_SMALL)
+    if live:
+        env.rules("dry")
+    real, done = store.said, []
+
+    def late(conn, instance):  # noqa: ANN001, ANN202
+        got = real(conn, instance)
+        if "for_rules" in {f.function for f in inspect.stack()} and not done:
+            done.append(1)
+            env.same(A, A_SMALL, A_CUT)
+        return got
+
+    monkeypatch.setattr(store, "said", late)
+    row = env.rules("live" if live else "dry")
+    assert done and row["counts"]["dup_yours"] == 1
+    if live:
+        assert [set(s) for s in env.stacks()] == [{B, B_SMALL}]
+    else:  # and the dry run doesn't stand for it
+        assert env.rules("live")["pause_reason"] == PauseReason.RULES_CHANGED.value
+
+
+def test_a_stopped_dry_run_goes_on_only_if_nothing_more_was_said(env, monkeypatch):
+    env.rules_file.write_text(STACK)
+    env.find()
+    env.same(B, B_SMALL)
+    one, looked = JobRunner._one, []
+
+    def stop(self, *a) -> None:  # noqa: ANN001, ANN002
+        one(self, *a)
+        looked.append(1)
+        if len(looked) == 3:
+            with tx(self.conn):
+                ask_stop(self.conn, self.job_id)
+
+    monkeypatch.setattr(JobRunner, "_one", stop)
+    for more in (False, True):
+        looked.clear()
+        jid = env.web.post("/api/jobs", json={"kind": "rules", "instance": "main"}).json()["job"]
+        assert env.work()["pause_reason"] == "operator"
+        if more:
+            env.same(A, A_SMALL, A_CUT)
+        r = env.web.post(f"/api/jobs/{jid}/continue", json={})
+        assert r.status_code == (409 if more else 200), r.json()
+        if not more:
+            assert env.work()["state"] == "done"
+
+
 # -- what is kept -------------------------------------------------------------------------------
 
 
@@ -734,6 +815,32 @@ def test_a_search_is_kept_for_thirty_days_and_what_you_said_for_longer(env):
     assert _rows(env, "dup_videos") == _rows(env, "dup_searches") == 0
     assert env.groups() == [] and env.groups(store.SAME) == [{B, B_SMALL}]
     assert _rows(env, "dup_apart") == 2
+
+
+def test_open_groups_go_after_thirty_days_whatever_is_under_way(env):
+    env.find()
+    env.same(B, B_SMALL)
+    old = (dt.datetime.now(dt.UTC) - dt.timedelta(days=31)).isoformat()
+    with tx(env.conn):
+        env.conn.execute("UPDATE dup_groups SET at = ?", (old,))
+    env.step(store.LIST)  # a newer search that only read the list
+    gid = env.gid(A, A_SMALL, A_CUT)
+    assert env.view()["open"] == [] and env.post(f"/{gid}/same").status_code == 404
+    env.post("/read", instance="main")  # ... or that waits
+    store.tidy(env.conn)
+    assert env.groups() == [] and env.groups(store.SAME) == [{B, B_SMALL}]
+    assert _rows(env, "dup_videos") == 6
+
+
+def test_fingerprints_made_another_way_are_made_again(env, monkeypatch):
+    env.find()
+    monkeypatch.setattr(prints, "VERSION", prints.VERSION + 1)
+    monkeypatch.setattr(store, "VERSION", prints.VERSION)
+    assert env.view()["current"] is False
+    env.step(store.LIST)
+    assert env.view()["search"]["fetch"] == 6
+    assert json.loads(env.step(store.READ)["counters"])["videos_read"] == 6
+    assert len(env.groups()) == 2
 
 
 def test_forget_deletes_the_search_at_once(env):

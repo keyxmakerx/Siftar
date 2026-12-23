@@ -215,7 +215,9 @@ def _offered(conn: sqlite3.Connection, cfg: Config, group_id: int) -> sqlite3.Ro
     inst = g["instance"]
     if not current(conn, cfg, inst):
         raise DupRefused("dups_old")
-    if not _may_offer(conn, inst, group_id, json.loads(search(conn, inst)["safety"])):  # type: ignore[index]
+    if not _recent(g["at"]) or not _may_offer(
+        conn, inst, group_id, json.loads(search(conn, inst)["safety"])
+    ):  # type: ignore[index]
         raise KeyError("no such group")
     return g
 
@@ -296,32 +298,54 @@ def _delete_search(conn: sqlite3.Connection, instance: str) -> None:
     conn.execute("DELETE FROM dup_searches WHERE instance = ?", (instance,))
 
 
-def changed_file(conn: sqlite3.Connection, instance: str, asset_id: str, file: str | None) -> bool:
-    """Its file isn't the one that was compared any more: what was found or said
-    about it goes. Call inside a transaction. True if a "same" group went."""
-    gone = False
+def changed_file(conn: sqlite3.Connection, instance: str, asset_id: str, file: str | None) -> None:
+    """If its file isn't the one that was compared any more, what was found or
+    said about it goes. Call inside a transaction."""
     for r in conn.execute(
-        "SELECT g.id, g.state, i.file FROM dup_groups g JOIN dup_group_items i ON i.group_id = g.id"
+        "SELECT g.id, i.file FROM dup_groups g JOIN dup_group_items i ON i.group_id = g.id"
         " WHERE g.instance = ? AND i.asset_id = ?",
         (instance, asset_id),
     ).fetchall():
         if r["file"] != file:
             delete_group(conn, r["id"])
-            gone = gone or r["state"] == SAME
-    return gone
 
 
 # -- for the duplicates rule ------------------------------------------------------------
 
 
+@dataclass
+class Said:
+    """What the operator said about a server's videos, as it was at one moment."""
+
+    same: list[list[sqlite3.Row]]
+    apart: set[frozenset[str]]
+
+    def version(self) -> str | None:
+        """Stands for it. None if there is no group for the rule."""
+        if not self.same:
+            return None
+        same = sorted(sorted(r["asset_id"] for r in g) for g in self.same)
+        apart = sorted(sorted(p) for p in self.apart)
+        return hashlib.sha256(json.dumps([same, apart]).encode()).hexdigest()[:16]
+
+
+def said(conn: sqlite3.Connection, instance: str) -> Said:
+    # One reading: an answer given meanwhile is in all of it or in none.
+    own = not conn.in_transaction
+    if own:
+        conn.execute("BEGIN")
+    try:
+        return Said(
+            [items(conn, g) for g in group_ids(conn, instance, SAME)],
+            apart_pairs(conn, instance),
+        )
+    finally:
+        if own:
+            conn.execute("COMMIT")
+
+
 def rule_version(conn: sqlite3.Connection, instance: str) -> str | None:
-    """Stands for what the operator said about this server's videos. None if
-    there is no group for the rule."""
-    same = sorted(sorted(_ids(conn, g)) for g in group_ids(conn, instance, SAME))
-    if not same:
-        return None
-    apart = sorted(sorted(p) for p in apart_pairs(conn, instance))
-    return hashlib.sha256(json.dumps([same, apart]).encode()).hexdigest()[:16]
+    return said(conn, instance).version()
 
 
 @dataclass
@@ -333,7 +357,7 @@ class ForRules:
     # favourite first, else the largest picture, then the largest file.
     rank: dict[str, int] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
-    changed: bool = False  # a file changed, so a "same" went
+    version: str | None = None  # what the operator said that these groups stand for
 
 
 def for_rules(
@@ -347,31 +371,36 @@ def for_rules(
     item become one. Two videos that are not the same never end up in one: the
     operator's group is then left out, and so is one of Immich's that has both.
 
-    ``look`` asks Immich about a video now (None: it is gone)."""
+    ``look`` asks Immich about a video now (None: it is gone). Its answers can
+    take a while, so what the operator says from now on isn't part of it."""
     out = ForRules([])
-    apart = apart_pairs(conn, instance)
+    now = said(conn, instance)
+    apart = now.apart
     known = set(known)
     kept = [set(g) for g in immichs if not has_apart(g, apart)]
     out.counts["dup_said_apart"] = len(immichs) - len(kept)
     yours: list[set[str]] = []
     facts: dict[str, VideoFacts] = {}
-    for gid in group_ids(conn, instance, SAME):
+    unchanged = []
+    for rows in now.same:
         ids = set()
-        rows = items(conn, gid)
         for r in rows:
             f = look(r["asset_id"])
             if f is None or f.trashed or not f.shown or f.id not in known:
                 continue
             if f.file != r["file"]:
                 with tx(conn):
-                    out.changed = changed_file(conn, instance, f.id, f.file) or out.changed
+                    changed_file(conn, instance, f.id, f.file)
                 out.counts["dup_video_changed"] += 1
-                ids = set()
                 break
             facts[f.id] = f
             ids.add(f.id)
-        if len(ids) >= 2:
-            yours.append(ids)
+        else:
+            unchanged.append(rows)
+            if len(ids) >= 2:
+                yours.append(ids)
+    # Without the groups whose file changed: the operator's word was about another.
+    out.version = Said(unchanged, apart).version()
     for g in yours:
         met = [k for k in kept if k & g]
         whole = g.union(*met)
@@ -407,7 +436,12 @@ def _recent(at: str | None) -> bool:
 
 def tidy(conn: sqlite3.Connection) -> None:
     """The worker, between jobs: searches older than 30 days go, and so do videos
-    that left Immich."""
+    that left Immich. An open group goes by its own age, so a newer search that
+    didn't get to comparing doesn't keep it."""
+    with tx(conn):
+        for r in conn.execute("SELECT id, at FROM dup_groups WHERE state = ?", (OPEN,)).fetchall():
+            if not _recent(r["at"]):
+                delete_group(conn, r["id"])
     for r in conn.execute(
         "SELECT instance FROM dup_searches UNION SELECT DISTINCT instance FROM dup_videos"
         " UNION SELECT DISTINCT instance FROM dup_groups WHERE state = 'open'"
@@ -506,7 +540,7 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         out["open"] = [
             _group(conn, g)
             for g in group_ids(conn, instance, OPEN)
-            if _may_offer(conn, instance, g, need)
+            if _recent(group_row(conn, g, OPEN)["at"]) and _may_offer(conn, instance, g, need)
         ]
     for g in group_ids(conn, instance, SAME):
         if any(blocked(conn, instance, a) for a in _ids(conn, g)) or leave.unread(conn, instance):

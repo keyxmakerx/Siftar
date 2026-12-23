@@ -689,9 +689,13 @@ def run_rules_job(
         dup_groups, rank = with_yours.groups, with_yours.rank
         for key, n in with_yours.counts.items():
             rep.add(key, n)
-        if with_yours.changed:
-            # The operator's word was about another file, so it no longer counts.
-            version = run_version(conn, path, layer, instance=instance)
+        stands_for = version.split(DUPLICATES)[0]
+        if with_yours.version is not None:
+            stands_for += DUPLICATES + with_yours.version
+        if stands_for != version:
+            # The operator said more since this run began, or a file changed. A dry
+            # run stands for the groups it counts; a real run stops below.
+            version = stands_for
             if not live:
                 with tx(conn):
                     conn.execute(

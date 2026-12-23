@@ -192,6 +192,12 @@ class _List(_Part):
                 "DELETE FROM dup_videos WHERE instance = ? AND seen_job != ?",
                 (self.instance, self.job_id),
             )
+            # Made by a Siftar that made them another way: read again.
+            self.conn.execute(
+                "UPDATE dup_videos SET print = NULL"
+                " WHERE instance = ? AND substr(print, 1, 1) != ?",
+                (self.instance, bytes([prints.VERSION])),
+            )
             rows = self.conn.execute(
                 "SELECT asset_id, length FROM dup_videos WHERE instance = ? ORDER BY asset_id",
                 (self.instance,),
