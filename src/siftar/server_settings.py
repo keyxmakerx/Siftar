@@ -15,8 +15,10 @@ Every write follows the same rails as the rest of Siftar:
 * **Safety rails.** URL policy as in the config file. A key for a different
   Immich account than the pinned one needs the server's name typed. A server
   that jobs still use can't be removed.
+* **Immich updates.** A new version of the same server is taken over by the
+  worker (a newer patch, if that is switched on) or accepted by the operator; both are changes here.
 * **Undo.** A change can be undone while the server is still as it left it;
-  undo is a change of its own.
+  undo is a change of its own. An Immich update can't be undone from here.
 """
 
 from __future__ import annotations
@@ -32,8 +34,19 @@ from .config import Config, InstanceConfig, Role, check_instance_url
 from .db import kv_get, tx, utcnow
 from .failures import SiftarError
 from .health import BreakerConfig, CircuitBreaker
-from .immich.client import ImmichClient
-from .instances import ensure_row, read_key
+from .immich.client import Identity, ImmichClient
+from .instances import (
+    ensure_row,
+    forget_seen,
+    log_accepted,
+    move_pin,
+    note_seen,
+    pinned,
+    read_key,
+    set_takes_patches,
+    takes_patches,
+    tested,
+)
 from .keyring import CHANGED_KV, Keyring, binding, seal, sealed_key_id
 from .keyring import key_id as keyring_id
 from .keyring import public_key as keyring_public
@@ -56,6 +69,8 @@ class Kind(enum.StrEnum):
     EDIT = "edit"
     REMOVE = "remove"
     UNDO = "undo"
+    VERSION = "version"  # an Immich update, accepted by the operator
+    PATCH = "patch"  # a small one, taken over by the worker
 
 
 class CheckCode(enum.StrEnum):
@@ -143,6 +158,7 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
             "kind": r["kind"],
             "undone": r["undone_by"] is not None,
             "can_undo": _undo_refusal(conn, r) is None,
+            "versions": _versions(r),
         }
         for r in conn.execute("SELECT * FROM server_changes ORDER BY id DESC LIMIT 20")
     ]
@@ -151,7 +167,15 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
         "keyring": "ready" if pub else "missing",
         "keyring_changed_at": kv_get(conn, CHANGED_KV),
         "changes": changes,
+        "take_patches": takes_patches(conn),
     }
+
+
+def _versions(r: sqlite3.Row) -> list[str] | None:
+    """The old and the new Immich version, for a change that is an update."""
+    if r["kind"] not in (Kind.VERSION, Kind.PATCH):
+        return None
+    return [json.loads(r[k])["pin"][0] for k in ("before", "after")]
 
 
 def in_use(conn: sqlite3.Connection, name: str) -> int:
@@ -220,12 +244,13 @@ def check_view(conn: sqlite3.Connection, check_id: int) -> dict[str, Any]:
     r = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
     if r is None:
         raise KeyError("check")
-    same = None
+    same = pinned_version = None
     if r["state"] == "ok" and not r["adding"]:
         pin = conn.execute(
             "SELECT server_version, key_owner FROM instances WHERE id = ?", (r["instance"],)
         ).fetchone()
         if pin is not None and pin["key_owner"] is not None:
+            pinned_version = pin["server_version"]
             same = {
                 "account": pin["key_owner"] == r["key_owner"],
                 "version": pin["server_version"] == r["server_version"],
@@ -236,6 +261,8 @@ def check_view(conn: sqlite3.Connection, check_id: int) -> dict[str, Any]:
         "code": r["code"],
         "server_version": r["server_version"] if r["state"] == "ok" else None,
         "same": same,
+        "pinned_version": pinned_version,
+        "tested": tested(r["server_version"]) if r["state"] == "ok" else None,
     }
 
 
@@ -294,6 +321,8 @@ def _run_check(
         safelog.emit(SERVER_CHECK_FAILED, check=ref, code=CheckCode.URL_POLICY)
         return
     _finish(conn, row["id"], "ok", server_version=ident.server_version, key_owner=ident.key_owner)
+    if not row["adding"] and row["key_sealed"] is None:
+        note_seen(conn, row["instance"], ident)  # a test of the server as it is saved
     safelog.emit(SERVER_CHECKED, check=ref)
 
 
@@ -388,17 +417,17 @@ def _snapshot(conn: sqlite3.Connection, name: str) -> dict[str, Any]:
     pin = conn.execute(
         "SELECT server_version, key_owner FROM instances WHERE id = ?", (name,)
     ).fetchone()
-    pinned = [pin["server_version"], pin["key_owner"]] if pin else [None, None]
+    pin_now = [pin["server_version"], pin["key_owner"]] if pin else [None, None]
     r = conn.execute("SELECT * FROM servers WHERE id = ?", (name,)).fetchone()
     if r is None:
-        return {"absent": True, "pin": pinned}
+        return {"absent": True, "pin": pin_now}
     return {
         "url": r["url"],
         "ml_url": r["ml_url"],
         "roles": json.loads(r["roles"]),
         "key_sealed": r["key_sealed"],
         "removed": r["removed_at"] is not None,
-        "pin": pinned,
+        "pin": pin_now,
     }
 
 
@@ -409,6 +438,7 @@ def _gone(snap: dict[str, Any]) -> bool:
 def _apply(conn: sqlite3.Connection, name: str, snap: dict[str, Any]) -> None:
     """Make the server row and its pin match ``snap``."""
     ensure_row(conn, name)
+    forget_seen(conn, name)
     now = utcnow()
     version, owner = snap["pin"]
     conn.execute(
@@ -441,13 +471,31 @@ def _record(
     kind: Kind,
     before: dict[str, Any],
     after: dict[str, Any],
+    *,
+    actor: str = "api",
 ) -> int:
     cur = conn.execute(
         "INSERT INTO server_changes(at, instance, kind, before, after) VALUES (?, ?, ?, ?, ?)",
         (utcnow(), name, kind, _dump(before), _dump(after)),
     )
-    _audit(conn, f"server.{kind.value}")
+    _audit(conn, f"server.{kind.value}", actor)
     return int(cur.lastrowid or 0)
+
+
+def _passed_check(conn: sqlite3.Connection, check_id: int, name: str) -> sqlite3.Row:
+    """A test of ``name`` that passed lately and wasn't used yet, or Refused."""
+    chk = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
+    if chk is None:
+        raise KeyError("check")
+    if chk["instance"] != name:
+        raise Refused("check_other_server")
+    if chk["state"] != "ok":
+        raise Refused("check_not_passed")
+    if chk["used_by"] is not None:
+        raise Refused("check_used")
+    if chk["finished_at"] < _ago(CHECK_MAX_AGE_S):
+        raise Refused("check_too_old")
+    return chk
 
 
 def save(
@@ -479,17 +527,7 @@ def save(
     eff = effective(cfg, conn)
     known = next((i for i in eff.instances if i.name == name), None)
     with tx(conn):
-        chk = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
-        if chk is None:
-            raise KeyError("check")
-        if chk["instance"] != name:
-            raise Refused("check_other_server")
-        if chk["state"] != "ok":
-            raise Refused("check_not_passed")
-        if chk["used_by"] is not None:
-            raise Refused("check_used")
-        if chk["finished_at"] < _ago(CHECK_MAX_AGE_S):
-            raise Refused("check_too_old")
+        chk = _passed_check(conn, check_id, name)
         if chk["adding"] and known is not None:
             raise Refused("name_taken")  # someone else took the name meanwhile
         if not chk["adding"] and known is None:
@@ -528,6 +566,62 @@ def save(
     return change
 
 
+def _move_version(
+    conn: sqlite3.Connection, name: str, want: Identity, version: str, kind: Kind, actor: str
+) -> int | None:
+    """Pin the new version and record it, or None if the pin isn't ``want`` any
+    more. Call inside a transaction."""
+    before = _snapshot(conn, name)
+    if not move_pin(conn, name, want, version):
+        return None
+    return _record(conn, name, kind, before, _snapshot(conn, name), actor=actor)
+
+
+def take_patch(conn: sqlite3.Connection, name: str, want: Identity, version: str) -> bool:
+    """Worker side: take over a small update of the same server."""
+    with tx(conn):
+        change = _move_version(conn, name, want, version, Kind.PATCH, "worker")
+    if change is None:
+        return False
+    log_accepted(name, want.server_version, version, by_itself=True)
+    return True
+
+
+def set_patches(conn: sqlite3.Connection, on: bool) -> None:
+    """Switch taking over small Immich updates on or off."""
+    with tx(conn):
+        set_takes_patches(conn, on)
+        _audit(conn, f"server.patches_{'on' if on else 'off'}")
+
+
+def accept_version(
+    cfg: Config, conn: sqlite3.Connection, *, name: str, check_id: int, old: str, new: str
+) -> int:
+    """Pin the Immich version a passed test just found. Returns the change id.
+
+    ``old`` and ``new`` are the versions the operator saw on the button. Only the
+    version may differ; an account is only ever changed with ``save``.
+    """
+    inst = effective(cfg, conn).instance(name)  # KeyError -> not found
+    with tx(conn):
+        chk = _passed_check(conn, check_id, name)
+        if chk["adding"] or chk["key_sealed"] is not None or chk["url"] != inst.url.rstrip("/"):
+            raise Refused("check_other_server")  # not a test of what is saved
+        want = pinned(conn, name)
+        if want is None or want.key_owner != chk["key_owner"]:
+            raise Refused("new_account_here")
+        if want.server_version != old or chk["server_version"] != new or old == new:
+            raise Refused("version_moved")
+        if not tested(new):
+            raise Refused("version_untested")
+        change = _move_version(conn, name, want, new, Kind.VERSION, "api")
+        if change is None:
+            raise Refused("version_moved")
+        conn.execute("UPDATE server_checks SET used_by = ? WHERE id = ?", (change, check_id))
+    log_accepted(name, old, new, by_itself=False)
+    return change
+
+
 def remove(cfg: Config, conn: sqlite3.Connection, name: str, *, confirm_name: str | None) -> int:
     eff = effective(cfg, conn)
     inst = eff.instance(name)  # KeyError -> not found
@@ -553,11 +647,15 @@ def _undo_refusal(conn: sqlite3.Connection, r: sqlite3.Row) -> str | None:
         return "server_undone"
     if r["kind"] == Kind.UNDO:
         return "server_undo_of_undo"
+    if r["kind"] in (Kind.VERSION, Kind.PATCH):
+        return "server_version"  # Immich itself has moved on
     later = conn.execute(
-        "SELECT 1 FROM server_changes WHERE instance = ? AND id > ? LIMIT 1",
+        "SELECT kind FROM server_changes WHERE instance = ? AND id > ?",
         (r["instance"], r["id"]),
-    ).fetchone()
-    if later is not None:
+    ).fetchall()
+    if any(x["kind"] in (Kind.VERSION, Kind.PATCH) for x in later):
+        return "server_updated_since"  # and that one can't be undone first
+    if later:
         return "server_changed_since"
     if _snapshot(conn, r["instance"]) != json.loads(r["after"]):
         return "server_changed_since"
@@ -591,10 +689,10 @@ def _dump(snap: dict[str, Any]) -> str:
     return json.dumps(snap, sort_keys=True)
 
 
-def _audit(conn: sqlite3.Connection, action: str) -> None:
+def _audit(conn: sqlite3.Connection, action: str, actor: str = "api") -> None:
     conn.execute(
-        "INSERT INTO audit(at, actor, action, job_id) VALUES (?, 'api', ?, NULL)",
-        (utcnow(), action),
+        "INSERT INTO audit(at, actor, action, job_id) VALUES (?, ?, ?, NULL)",
+        (utcnow(), actor, action),
     )
 
 

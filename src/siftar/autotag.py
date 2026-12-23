@@ -669,12 +669,12 @@ def _recheck_identity(
     conn: sqlite3.Connection, cfg: Config, instance: str, client_factory: ClientFactory
 ) -> None:
     """While waiting on a changed identity, only ask who the server is. Once it
-    matches the pin again (the operator re-pinned it), checks start again."""
-    from .instances import pinned
+    matches the pin again (accepted, or a small update), checks start again."""
+    from .instances import matches
 
     try:
         with client_factory(cfg, instance) as client:
-            same = client.identity() == pinned(conn, instance)
+            same = matches(conn, instance, client.identity())
     except Exception as exc:  # noqa: BLE001 - try again next time
         _, code = classify(exc, asset_scoped=False)
         _note_error(conn, instance, code.value)

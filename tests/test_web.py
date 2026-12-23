@@ -336,7 +336,13 @@ def test_a_pause_offers_continue_only_where_its_text_does():
 
 def test_a_new_immich_version_is_confirmed_with_buttons_that_exist():
     assert "Test and save" not in APP_JS
-    assert APP_JS.count("press Edit, then Test connection, then Save") == 3
-    for label in ("Test connection", "Save"):
-        assert f'btn("{label}", ' in APP_JS
-    assert '"Move to this page" : "Edit"' in APP_JS
+    assert "press Test in Settings > Immich servers, then Accept" in APP_JS
+    assert 'btn("Test", ' in APP_JS and "btn(`Accept Immich ${" in APP_JS
+    # The job's own button is offered only for the same account.
+    assert "if (canAccept(j)) return acceptAndContinue" in APP_JS
+    assert "canAccept = (j) => !!(j.immich?.account && j.immich.tested);" in APP_JS
+
+
+def test_the_side_box_does_not_say_all_clear_with_a_paused_job():
+    line = next(x for x in APP_JS.splitlines() if '"All clear"' in x and "const state" in x)
+    assert "st.paused_jobs?.length ?" in line
