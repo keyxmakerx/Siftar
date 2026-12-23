@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -41,6 +41,17 @@ class SaveBody(_Body):
     confirm_name: str | None = Field(None, max_length=64)
     # Optional: the machine-learning service's address. Left out: keep; "": remove.
     ml_url: str | None = Field(None, max_length=2048)
+
+
+class AcceptBody(_Body):
+    # The passed test, and the two versions the button named.
+    check: int
+    old: str = Field(max_length=32)
+    new: str = Field(max_length=32)
+
+
+class PatchesBody(_Body):
+    on: StrictBool
 
 
 class RemoveBody(_Body):
@@ -91,6 +102,22 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
             return refused(exc)
         return JSONResponse({"change": change, "server": sb.name}, status_code=201)
 
+    def post_accept(conn, request, body):  # noqa: ANN001, ANN202
+        ab = AcceptBody.model_validate(body)
+        name = request.path_params.get("name", "")
+        try:
+            change = ss.accept_version(
+                cfg, conn, name=name, check_id=ab.check, old=ab.old, new=ab.new
+            )
+        except ss.Refused as exc:
+            return refused(exc)
+        return JSONResponse({"change": change, "server": name})
+
+    def post_patches(conn, request, body):  # noqa: ANN001, ANN202
+        on = PatchesBody.model_validate(body).on
+        ss.set_patches(conn, on)
+        return JSONResponse({"take_patches": on})
+
     def post_remove(conn, request, body):  # noqa: ANN001, ANN202
         rb = RemoveBody.model_validate(body)
         name = request.path_params.get("name", "")
@@ -112,6 +139,8 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         Route("/api/servers", endpoint(post_save), methods=["POST"]),
         Route("/api/servers/check", endpoint(post_check), methods=["POST"]),
         Route("/api/servers/checks/{id}", endpoint(get_check)),
+        Route("/api/servers/patches", endpoint(post_patches), methods=["POST"]),
+        Route("/api/servers/{name}/accept", endpoint(post_accept), methods=["POST"]),
         Route("/api/servers/{name}/remove", endpoint(post_remove), methods=["POST"]),
         Route("/api/servers/changes/{id}/undo", endpoint(post_undo), methods=["POST"]),
     ]

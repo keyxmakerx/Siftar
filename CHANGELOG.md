@@ -74,6 +74,24 @@ notes on the GitHub releases page.
   - Transfers no longer copy or move those items. Before, they did, even when a
     model had flagged an item. In move mode they stay on the source server.
 
+### Fixed
+
+- A paused job says what happened and what to do about it, on its card, its own
+  page and Overview, and says so if it paused again after you pressed Continue.
+  A line at the top of every other page tells you that a job is paused, and
+  Overview no longer says that nothing needs your attention then.
+- Many photos or videos in a row that Immich couldn't deliver were taken for an
+  outage: the job paused with "Immich stopped answering", and did so again after
+  Continue. They are now set aside and the job goes on. After 25 in a row
+  it pauses with a reason of its own, and Continue goes on after them.
+- An Immich update no longer leaves a job pausing again after every Continue. The
+  paused job now has one button that accepts the new version and continues, and
+  Test in Settings has an Accept button too. In Settings > Immich servers you can
+  switch on that jobs carry on by themselves after small updates (4.0.0 to
+  4.0.1). A key for a different account still stops every job.
+- A job that paused because Immich didn't answer now counts for notifications:
+  it doesn't go on by itself.
+
 ## [0.1.0-beta.9] - 2026-12-22
 
 The ninth public beta. The web page has a new look with clearer layouts, also

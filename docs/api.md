@@ -70,8 +70,8 @@ passes or `siftar auth unlock` is run on the server.
 
 | Path | What |
 |---|---|
-| `GET /api/status` | Paused or not, write caps, instances (each with the state and counts of tag new uploads and of rules on new uploads), job counts by state, what waits for you, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
-| `GET /api/jobs?page=N` | Jobs, newest first, with their counts, 50 a page (`more` says if there are older ones). Page 0 also holds every unfinished job, however old. `progress` has the items looked at (`done`), how many in all when known (`total`), when it last moved (`at`) and `waiting` while Immich doesn't answer. `from_job` on a real run is its dry run, and `written_as` on a dry run is its real run |
+| `GET /api/status` | Paused or not, write caps, instances (each with the state and counts of tag new uploads and of rules on new uploads), job counts by state, what waits for you, `paused_jobs` that wait for you to act, totals, and the worker (`running`, `stopped` or `unknown`, when it last checked in, the job it is on, how many are queued) |
+| `GET /api/jobs?page=N` | Jobs, newest first, with their counts, 50 a page (`more` says if there are older ones). Page 0 also holds every unfinished job, however old. `progress` has the items looked at (`done`), how many in all when known (`total`), when it last moved (`at`) and `waiting` while Immich doesn't answer. `paused_again` says a paused job was continued before. `from_job` on a real run is its dry run, and `written_as` on a dry run is its real run |
 | `GET /api/steps?instance=main` | "Tag your library" for one server: `next` (`blocked`, `start`, `running`, `paused`, `review`, `writing` or `done`), why it is `blocked`, items `found`, how many items each mapped model has `seen` of its `total` (`safety_only`: it isn't mapped, but checks for child safety), active models that are `not_mapped` and do nothing, the newest tag `preview` and whether it is `current`, and the `run` under way |
 | `GET /api/jobs/{id}` | One job |
 | `GET /api/jobs/{id}/plan` | A job's counts, its safety checks, whether it can be written and, for a tag run, tags added per group (`groups`, as `[name, count]`, named as in your tag mapping) |
@@ -143,6 +143,8 @@ the API itself, and always start as dry runs.
 | `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
+| `POST /api/servers/patches` `{"on": true}` | Whether jobs carry on by themselves after an Immich update that changes only the last number. Off at first. `GET /api/servers` has it as `take_patches` |
+| `POST /api/servers/{name}/accept` `{"check": 12, "old": "4.0.1", "new": "4.1.0"}` | After an Immich update: pin the new version, from a passed test of the saved server. Refused if the account differs, or if either version isn't the one named |
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it |
 | `POST /api/servers/{name}/remove` `{"confirm_name": "archive"}` | Stop using a server added on the page; refused while jobs use it |
 | `POST /api/servers/changes/{id}/undo` | Put a server back as it was before a change, while it is still as that change left it |

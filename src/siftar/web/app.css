@@ -177,6 +177,8 @@ h2.sub{margin:0;font-size:15px;font-weight:600}
 .error.warn{color:var(--warn)}
 dialog.wide{max-width:520px;width:calc(100% - 32px)}
 dialog.wide input.in{width:100%}
+/* Save stays in view when the window is taller than the screen. */
+dialog.wide>.end{position:sticky;bottom:-20px;margin:16px -20px -20px;padding:12px 20px 20px;background:var(--bg)}
 fieldset.roles{border:0;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
 fieldset.roles legend{font-size:12px;color:var(--muted);font-weight:600;padding:0;margin-bottom:6px}
 label.cb{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer;min-height:44px}

@@ -261,6 +261,10 @@ class RunnerLimits:
     # service is up. If it is, the asset itself is the problem (a v1 lesson:
     # one corrupt file made the ML service return 500 and looked like an outage).
     poison_after: int = 3
+    # Items set aside like that one after another, with none that worked in
+    # between: then it is more than a few bad files (say, Immich's storage is
+    # gone while Immich itself answers), so pause before the whole library fails.
+    poison_run: int = 25
 
 
 @dataclass
@@ -316,6 +320,7 @@ class JobRunner:
         self._last_beat = clock()
         self._last_progress = clock()
         self._outage_since: float | None = None
+        self._poison_run = 0  # items set aside since the last one that worked
         self._batch_report: Report | None = None
         self._progress: dict[str, object] = {}
 
@@ -369,6 +374,8 @@ class JobRunner:
                         self._one(asset_id, batch, work, batch_report)
                         self._batch_ids.append(asset_id)
                         self._clean = self._merged().counts()
+                        if self._poison_run >= self.limits.poison_run:
+                            raise RailTripped(PauseReason.UNREADABLE_ITEMS)
                         if asset_id != ids[-1] or next_cursor is not None:
                             self._rest(self._clock() - began - self._waited)
                 self._batch_report = None
@@ -378,6 +385,9 @@ class JobRunner:
                 if cursor is None:
                     break
         except RailTripped as trip:
+            if trip.reason is PauseReason.UNREADABLE_ITEMS:
+                # Continue goes on after those items, not with them again.
+                self._keep_place()
             return self._pause(trip.reason)
         except _Stop as stop:
             return self._fail(stop.fault)
@@ -581,6 +591,9 @@ class JobRunner:
                     service_faults += 1
                     self._service_fault()
                     if service_faults >= self.limits.poison_after and self._service_is_up():
+                        # The time it took was this item's, not an outage's.
+                        self._outage_since = None
+                        self._poison_run += 1
                         rep.add("assets_poison")
                         self._asset_failed(asset_id, code.value, rep)
                         return
@@ -593,6 +606,7 @@ class JobRunner:
                 raise _Stop(exc) from None
             else:
                 self._outage_since = None
+                self._poison_run = 0
                 rep.add("assets_ok")
                 self._beat()
                 self._tick()
@@ -768,6 +782,18 @@ class JobRunner:
                 self._write_progress(in_tx=True)
         safelog.emit(JOB_STOPPED, job=self._ref(), **self._summary())
         return JobResult(JobState.FAILED, PauseReason.OPERATOR, self.report)
+
+    def _keep_place(self) -> None:
+        """Save what was covered since the last saved batch, as a stop does."""
+        with tx(self.conn):
+            self.conn.execute(
+                "UPDATE jobs SET counters = ? WHERE id = ?",
+                (json.dumps(self._merged().counts()), self.job_id),
+            )
+            self._progress["done"] = self._done()
+            self._progress["at"] = utcnow()
+            self._progress[COVERED] = sorted(self._covered.union(self._batch_ids))
+            self._write_progress(in_tx=True)
 
     def _merged(self) -> Report:
         rep = Report(self.kind)
