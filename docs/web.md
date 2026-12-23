@@ -18,7 +18,7 @@ shows a picture.
 | Overview | Tag your library step by step; see what is running, what waits for you, the latest changes (each with **Undo…**) and how much of the library has tags; switch **Tag new uploads** on or off and see its counts, and let your rules sort them; one line says whether all is well |
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads or of sorting them (dry run first, then for real) |
-| Rules | Add, change, reorder, switch off and delete rules; under **More conditions**, ask for people, places, days, cameras or "in none of my albums"; save (always followed by a dry run); undo a save |
+| Rules | Add, change, reorder, switch off and delete rules; under **More conditions**, ask for people, places, days, cameras or "in none of my albums"; save (always followed by a dry run); undo a save; find [duplicate videos Immich misses](rules.md#duplicate-videos-immich-misses) and say which are the same |
 | Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; find piles of look-alike photos without tags and name them; compare versions and switch |
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |

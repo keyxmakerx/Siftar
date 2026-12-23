@@ -546,3 +546,6 @@ details.checks .check{padding:2px 0}
 .card>h3.second{margin:22px 0 0;font-size:15px;font-weight:600}
 .atonce{margin-bottom:12px}
 .atonce~.note+.note{margin-top:8px}
+.wait .dupv{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;padding:4px 0}
+.wait .t ul{list-style:none;margin:4px 0 0;padding:0}
+.wait .t .dupv>span{font-variant-numeric:tabular-nums}

@@ -44,6 +44,7 @@ from . import (
     auth_routes,
     autotag_routes,
     check_routes,
+    dup_routes,
     judge_routes,
     learned_routes,
     leave_routes,
@@ -433,7 +434,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
 
             if not cfg.rules.file.exists():
                 return _err("rules_missing", 422)
-            version = run_version(conn, cfg.rules.file)
+            version = run_version(conn, cfg.rules.file, instance=nj.instance)
         with tx(conn):
             ensure_row(conn, nj.instance)
         jid = create_job(
@@ -616,7 +617,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             JobKind.REORGANIZE,
             JobMode.DRY_RUN,
             instance=instance,
-            rules_version=run_version(conn, cfg.rules.file),
+            rules_version=run_version(conn, cfg.rules.file, instance=instance),
         )
         edit.link_job(conn, save_id, jid)
         with tx(conn):
@@ -664,6 +665,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *leave_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *dup_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *ai_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *mcp.routes(cfg, db),  # AI apps, with their own keys: never the page's session
         *check_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),

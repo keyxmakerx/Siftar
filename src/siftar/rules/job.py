@@ -59,8 +59,9 @@ from ..ai import marks
 from ..carry_on import was_continued
 from ..config import Config
 from ..db import tx, utcnow
-from ..failures import ErrorCode, SiftarError
-from ..immich.client import AssetState, ImmichClient
+from ..dupvideo import store as dup_videos
+from ..failures import AssetFault, ErrorCode, SiftarError
+from ..immich.client import AssetState, ImmichClient, VideoFacts
 from ..instances import ensure_row, verify
 from ..jobs import (
     JobKind,
@@ -107,6 +108,8 @@ HITS_KEY = "rule_hits."
 # How many items each rule that asks for more than tags matches: "rule_says.r3".
 SAYS_KEY = "rule_says."
 
+DUPLICATES = "~"  # in a version, before what was said about duplicate videos
+
 LARGE_MIN_ASSETS = 20  # below this many changed assets, never ask for a confirmation
 
 
@@ -139,12 +142,31 @@ def rules_version(path: Path) -> str:
     return "rules-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def run_version(conn: sqlite3.Connection, path: Path, layer: tag_layer.Layer | None = None) -> str:
-    """What a rules dry run and its live run must share: the rules file and
-    the tags merged on the web page (merging changes what a rule matches)."""
+def run_version(
+    conn: sqlite3.Connection,
+    path: Path,
+    layer: tag_layer.Layer | None = None,
+    *,
+    instance: str | None = None,
+) -> str:
+    """What a rules dry run and its live run must share: the rules file, the
+    tags merged on the web page (merging changes what a rule matches) and, with
+    the duplicates rule on, the videos that server's operator said are the same.
+    No ``instance``: a run on new uploads, which leaves duplicates out."""
     base = rules_version(path) if path.exists() else "rules-inline"
     merged = tag_layer.merges_version(tag_layer.load(conn) if layer is None else layer)
-    return base if merged is None else f"{base}+{merged}"
+    version = base if merged is None else f"{base}+{merged}"
+    said = dup_videos.rule_version(conn, instance) if instance is not None else None
+    if said is not None and _duplicates_on(path):
+        version += DUPLICATES + said
+    return version
+
+
+def _duplicates_on(path: Path) -> bool:
+    try:
+        return load_rules(path).dup_mode() is not None
+    except (OSError, ValueError):
+        return False
 
 
 # What a run noted about its own pauses and warnings.
@@ -272,7 +294,7 @@ def run_rules_job(
         except (OSError, ValueError):
             raise SiftarError(ErrorCode.MAPPING) from None
     layer = tag_layer.load(conn)  # once: what runs is what the version stands for
-    version = run_version(conn, path, layer)
+    version = run_version(conn, path, layer, instance=instance if scope is None else None)
     parent = cfg.siftar.parent_tag
     whole_file = merged.follow(rules, layer)
     if scope is not None:
@@ -632,7 +654,14 @@ def run_rules_job(
     dup_album = rules.resolve(rules.duplicates.album) if dup_mode == "album" else None  # type: ignore[union-attr]
     dup_groups: list[list[str]] = []
     dup_stacks: set[str] = set()
+    rank: dict[str, int] = {}  # who is on top, in groups with videos you said are the same
     owner: dict[str, str] = {}
+
+    def video_now(asset_id: str) -> VideoFacts | None:
+        try:
+            return client.video_facts(asset_id)
+        except AssetFault:
+            return None
 
     def key_owner() -> str:
         if "id" not in owner:
@@ -654,6 +683,20 @@ def run_rules_job(
         dup_groups = runner.guard(
             lambda: album_steps.duplicate_groups(client, inventoried, rep.add)
         )
+        with_yours = runner.guard(
+            lambda: dup_videos.for_rules(conn, instance, dup_groups, inventoried, video_now)
+        )
+        dup_groups, rank = with_yours.groups, with_yours.rank
+        for key, n in with_yours.counts.items():
+            rep.add(key, n)
+        if with_yours.changed:
+            # The operator's word was about another file, so it no longer counts.
+            version = run_version(conn, path, layer, instance=instance)
+            if not live:
+                with tx(conn):
+                    conn.execute(
+                        "UPDATE jobs SET rules_version = ? WHERE id = ?", (version, job_id)
+                    )
         if dup_mode == "album":
             whole = [g for g in dup_groups if not any(alone(a) or stopped(a) for a in g)]
             rep.add("dup_left_alone", len(dup_groups) - len(whole))
@@ -828,6 +871,8 @@ def run_rules_job(
         free = []
         top = None
         whole = min(ids) in dup_stacks  # a duplicate group: all of it, or none
+        if whole and rank:
+            ids = sorted(ids, key=lambda a: rank.get(a, 0))
         for aid in ids:
             a = client.asset(aid)
             if a.isTrashed:

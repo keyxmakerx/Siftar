@@ -309,6 +309,8 @@ stack = true        # or: album = "Possible duplicates"
   a stack you take apart stays apart. `album = "..."` puts them in a Siftar
   album, and takes a group back out once you've sorted it out in Immich.
   Siftar never deletes or trashes a copy and never picks which one to keep.
+  It also takes the groups you said are the same under
+  [Duplicate videos Immich misses](#duplicate-videos-immich-misses).
 
 Merge and adopt change albums you may care about, so they have more gates:
 
@@ -340,3 +342,58 @@ either.
 `siftar rules undo` reverses one live rules job, newest change first. A
 change a later job made to the same album or field, or a field you changed
 by hand, is left alone and counted as a conflict.
+
+## Duplicate videos Immich misses
+
+Immich compares one picture of each video, so most compressed or shortened
+copies of a video escape it. The card **Duplicate videos Immich misses** on the
+Rules page compares how the whole video moves instead. It only suggests:
+
+1. **Find duplicate videos** reads Immich's list of videos, their lengths and
+   sizes. The page then says how many videos would have to be read and roughly
+   how much that is.
+2. **Read and compare them** reads each of those from Immich once, one at a
+   time, makes a fingerprint and deletes it. Then it compares the fingerprints.
+   Nothing changes in Immich. You can stop it and continue later, and a later
+   search only reads videos that are new.
+3. The page lists groups that look the same, with length, size and a link to
+   each video in Immich. Look at them there, then say **Same video**, **Not the
+   same**, or leave one out of a group with **Not this one**.
+
+"Same video" changes nothing by itself. The group goes to your `[duplicates]`
+rule, so a rules dry run and a real run come first, and History can undo it. If
+that rule is off, nothing happens to the group, and the page says so.
+
+- **In a stack**, a favourite goes on top, else the largest picture, then the
+  largest file. A stack shows that one video and hides the others behind it.
+  **Take back** doesn't undo a stack that was made: History does.
+- **In an album**, the next rules run takes a group out again after Take back.
+- What you say changes what a rules run does, so it needs a new dry run. It
+  doesn't stop your rules from sorting new uploads.
+- "Not the same" is remembered, and two such videos never end up in one group,
+  also not through one of Immich's groups. If they would, that group is left out
+  of the run and counted. **Forget what I said was not the same** ends this.
+- If the file of a video changes in Immich, what you said about it goes.
+- A group with a video on your Leave alone list, or one the child-safety filter
+  stopped, is left out whole, also if that happens later.
+
+What it can't do:
+
+- It compares the picture, not the sound. Two versions with other sound look the
+  same to it.
+- Videos under 3 seconds, videos that hardly move (a still picture, slides), and
+  videos whose movement repeats itself (a loop, a spinner) aren't compared.
+- Videos made from the same animated template can look the same. That is why you
+  look before you say so.
+- Strongly cropped, mirrored, sped up or re-edited copies are mostly missed, and
+  so are copies much shorter than the longest one (under two thirds of it).
+
+It needs an active model with child-safety labels, and compares only videos that
+model has looked at.
+
+What it takes, measured on 4 processor cores: 1 to 3 seconds for each video to
+read (a 25 second clip in 720p to 1080p), plus the time your network needs. So
+5,000 short clips take a few hours, once. Comparing 5,000 videos takes about 10
+seconds and up to 850 MB of memory. For videos over 3 minutes it takes the last
+minute and 20 seconds of every 2 minutes. One video at a time sits on the RAM
+disk (`[video] tmp_dir`), so nothing piles up. The Server load setting applies.

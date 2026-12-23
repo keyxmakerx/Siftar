@@ -234,6 +234,66 @@ class _SourceAsset(AssetRef):
     exifInfo: _ExifSize | None = None  # noqa: N815
 
 
+class _ExifVideo(_Lenient):
+    fileSizeInByte: int | None = None  # noqa: N815
+    exifImageWidth: int | None = None  # noqa: N815
+    exifImageHeight: int | None = None  # noqa: N815
+
+
+class _VideoAsset(AssetRef):
+    visibility: str = "timeline"
+    duration: str | float | None = None
+    exifInfo: _ExifVideo | None = None  # noqa: N815
+
+
+@dataclass(frozen=True)
+class VideoFacts:
+    """What the search for duplicate videos asks about one video. None: Immich
+    didn't tell."""
+
+    id: str
+    file: str | None  # Immich's checksum of the original
+    length: float | None  # seconds
+    size: int | None  # bytes
+    width: int | None
+    height: int | None
+    favorite: bool
+    trashed: bool
+    shown: bool  # in the timeline or the archive: not locked, nor part of a live photo
+    stack: str | None
+
+
+def _seconds(value: str | float | None) -> float | None:
+    """A length: milliseconds since Immich v3, "0:01:02.5" before."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return value / 1000 if value > 0 else None
+    out = 0.0
+    try:
+        for part in value.split(":"):
+            out = out * 60 + float(part)
+    except ValueError:
+        return None
+    return out if 0 < out < float("inf") else None
+
+
+def _video_facts(a: _VideoAsset) -> VideoFacts:
+    ex = a.exifInfo or _ExifVideo()
+    return VideoFacts(
+        id=a.id,
+        file=a.checksum,
+        length=_seconds(a.duration),
+        size=ex.fileSizeInByte or None,
+        width=ex.exifImageWidth or None,
+        height=ex.exifImageHeight or None,
+        favorite=a.isFavorite,
+        trashed=a.isTrashed,
+        shown=a.visibility in ("timeline", "archive"),
+        stack=a.stack.id if a.stack is not None else None,
+    )
+
+
 _BAD_NAME = re.compile(r"[\x00-\x1f\x7f/\\]")
 
 
@@ -369,6 +429,14 @@ class _MorePage(_SearchPage):
 
 class _MoreResponse(_Lenient):
     assets: _MorePage
+
+
+class _VideoPage(_SearchPage):
+    items: list[_VideoAsset]  # type: ignore[assignment]
+
+
+class _VideoResponse(_Lenient):
+    assets: _VideoPage
 
 
 class _Version(_Lenient):
@@ -523,6 +591,18 @@ class ImmichClient:
     def asset(self, asset_id: str) -> AssetRef:
         body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
         return self._parse(AssetRef, body, asset_scoped=True)
+
+    def video_facts(self, asset_id: str) -> VideoFacts:
+        body = self._request("GET", f"/assets/{_uuid(asset_id)}", asset_scoped=True)
+        return _video_facts(self._parse(_VideoAsset, body, asset_scoped=True))
+
+    def videos(
+        self, *, page_size: int = 250, start: str | None = None
+    ) -> tuple[list[VideoFacts], str | None]:
+        """One page of the library's videos, and where the next one starts."""
+        which = {"type": "VIDEO", "withExif": True}
+        page, token = self._search(page_size, start, which, _VideoResponse)
+        return [_video_facts(a) for a in page if a.asset_type is AssetType.VIDEO], token
 
     def preview(self, asset_id: str, *, max_bytes: int = 32 * 1024 * 1024) -> bytes:
         """The asset's preview image as bytes. Kept in memory only, never logged."""

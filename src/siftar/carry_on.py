@@ -42,6 +42,7 @@ KINDS = frozenset(
         JobKind.SPEECH,
         JobKind.JUDGE,
         JobKind.PILES,
+        JobKind.DUP_VIDEOS,
     }
 )
 # These pick the items nobody has looked at yet, so they start from the top:
@@ -172,6 +173,10 @@ def _outdated(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> bool:
 
         now = piles.basis(conn, cfg, str(row["instance"]), int(_params(row)["most"]))
         return now != row["rules_version"]
+    if kind is JobKind.DUP_VIDEOS:
+        from .dupvideo import store as dups
+
+        return dups.basis(conn, cfg, str(row["instance"])) != row["rules_version"]
     if kind in worker.DESCRIBE_KINDS and worker.describe_stale(conn, cfg, row, True):
         return True
     if kind is JobKind.JUDGE and worker.judge_stale(
@@ -230,7 +235,7 @@ def _about(row: sqlite3.Row) -> Any:
         return {k: v for k, v in p.items() if k not in _ABOUT_THE_RUN}
     if row["kind"] in (JobKind.SCORE.value, JobKind.JUDGE.value):
         return p.get("model")
-    if row["kind"] == JobKind.PILES.value:
+    if row["kind"] in (JobKind.PILES.value, JobKind.DUP_VIDEOS.value):
         return p.get("step")
     return None
 

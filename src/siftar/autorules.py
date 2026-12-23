@@ -48,7 +48,7 @@ from .instances import ensure_row
 from .jobs import JobKind, JobMode, JobResult, JobState, create_job
 from .leave import store as leave
 from .rails import KillSwitch, PauseReason, RailTripped
-from .rules.job import HITS_KEY, Scope, note_rules, run_rules_job, run_version
+from .rules.job import DUPLICATES, HITS_KEY, Scope, note_rules, run_rules_job, run_version
 from .rules.model import Rules, automatic, load_rules
 from .safelog import Event, Level, Ref
 from .tagging.job import tag_rules_version
@@ -144,6 +144,12 @@ def _params(row: sqlite3.Row) -> dict[str, Any]:
     return json.loads(row["params"] or "{}")
 
 
+def _with_duplicates(version: str) -> tuple[str, str]:
+    """The same rules, whatever was said about duplicate videos: those are for
+    runs over the whole library, never for new uploads."""
+    return version, f"{version}{DUPLICATES}%"
+
+
 def passed_dry_run(
     conn: sqlite3.Connection, cfg: Config, instance: str, fp: tuple[str, str]
 ) -> sqlite3.Row | None:
@@ -151,8 +157,14 @@ def passed_dry_run(
     limit = _dt.timedelta(hours=cfg.tagging.dry_run_max_age_h)
     for r in conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND rules_version = ? ORDER BY id DESC LIMIT 50",
-        (KIND.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, fp[0]),
+        " AND (rules_version = ? OR rules_version LIKE ?) ORDER BY id DESC LIMIT 50",
+        (
+            KIND.value,
+            JobMode.DRY_RUN.value,
+            instance,
+            JobState.DONE.value,
+            *_with_duplicates(fp[0]),
+        ),
     ):
         if _params(r).get("tags") != fp[1]:
             continue
@@ -182,8 +194,14 @@ def _applied(conn: sqlite3.Connection, instance: str, dry: sqlite3.Row) -> sqlit
         return dry
     for r in conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND rules_version = ? ORDER BY id DESC",
-        (KIND.value, JobMode.LIVE.value, instance, JobState.DONE.value, dry["rules_version"]),
+        " AND (rules_version = ? OR rules_version LIKE ?) ORDER BY id DESC",
+        (
+            KIND.value,
+            JobMode.LIVE.value,
+            instance,
+            JobState.DONE.value,
+            *_with_duplicates(dry["rules_version"].split(DUPLICATES)[0]),
+        ),
     ):
         p = _params(r)
         same = p.get("tags") == _params(dry).get("tags")

@@ -9,6 +9,9 @@ two are held against each other moment by moment (``same``).
 The limits were set on public clips, compressed, shrunk, slowed down and cut
 in the usual ways, against other clips and against other takes of the same
 scene. They lean towards missing a copy: a wrong pair is worse.
+
+A video that repeats itself (a loop, a spinner) is never part of a pair: many
+animations move in exactly the same way and differ in a caption only.
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ SHAPE = 0.55  # how alike the shapes are, on average
 SHAPE_MOMENT = 0.4
 SAYS = 0.5  # of the moments, that must say something
 COMMON = 1 / 3  # of the shorter one's moments, that were read in both
+
+REPEAT_PART = 60 * RATE  # look for a loop in at most this much of a video
 
 PROBES = 6  # moments of a video that are looked up in the others
 PROBE_ALIKE = 0.75
@@ -115,6 +120,23 @@ def _spread(moves: np.ndarray) -> bool:
     return sum(bool(x.any()) for x in np.array_split(moves, 4)) >= 3
 
 
+def repeats(v: Video) -> bool:
+    """Whether its movement agrees with itself, a second or more later."""
+    p = v.print
+    n = min(len(p.at), REPEAT_PART)
+    if n and p.at[n - 1] - p.at[0] != n - 1:  # read in parts: only the first one
+        n = int(np.argmax(np.diff(p.at[:n]) != 1)) + 1
+    x, moves = _unit(p.motion[:n]), p.moved[:n] >= MOVES
+    for later in range(RATE, n // 2 + 1):
+        both = moves[:-later] | moves[later:]
+        if both.sum() < MIN_MOVES:
+            continue
+        alike = (x[:-later][both] * x[later:][both]).sum(1)
+        if alike.mean() >= AGREE and (alike >= MOMENT).mean() >= MOST:
+            return True
+    return False
+
+
 def best(a: Video, b: Video, shifts: Iterable[int]) -> Match:
     out = NO
     for s in sorted({s + d for s in shifts for d in (-1, 0, 1)}):
@@ -137,15 +159,15 @@ def _probes(p: Print) -> np.ndarray:
 
 def pairs(
     videos: Sequence[Video], *, between: Callable[[], None] = lambda: None
-) -> list[tuple[int, int]]:
-    """Every pair, as places in ``videos``. ``between`` is called between blocks
-    of work."""
+) -> tuple[list[tuple[int, int]], set[int]]:
+    """Every pair, as places in ``videos``, and the videos left out of pairs
+    because they repeat themselves. ``between`` is called between blocks of work."""
     order = sorted(
         (i for i, v in enumerate(videos) if v.length >= MIN_S and len(v.print.at)),
         key=lambda i: videos[i].length,
     )
     if len(order) < 2:
-        return []
+        return [], set()
     vs = [videos[i] for i in order]
     lengths = np.array([v.length for v in vs])
     ends = np.searchsorted(lengths, lengths / SHORTER, side="right")
@@ -155,6 +177,13 @@ def pairs(
     moved = np.concatenate([v.print.moved for v in vs])
     motion = np.concatenate([v.print.motion for v in vs])
     out = []
+    loops: dict[int, bool] = {}
+
+    def loop(k: int) -> bool:
+        if k not in loops:
+            loops[k] = repeats(vs[k])
+        return loops[k]
+
     for lo in range(0, len(vs), AT_ONCE):
         hi = min(len(vs), lo + AT_ONCE)
         picks = [begins[k] + _probes(vs[k].print) for k in range(lo, hi)]
@@ -181,7 +210,33 @@ def pairs(
             if n % 200 == 0:
                 between()
             if best(vs[k], vs[m], _agreed(shifts)).ok:
-                out.append((order[k], order[m]))
+                if not (loop(k) | loop(m)):
+                    out.append((order[k], order[m]))
+    return out, {order[k] for k, yes in loops.items() if yes}
+
+
+def groups(
+    lengths: Sequence[float], found: Iterable[tuple[int, int]], apart: Callable[[int, int], bool]
+) -> list[list[int]]:
+    """Groups of the same video, the longest one first. Every other one matches
+    the longest itself, never only by way of a third. Two that the operator
+    said are not the same (``apart``) are never in one group."""
+    near: dict[int, set[int]] = {}
+    for a, b in found:
+        near.setdefault(a, set()).add(b)
+        near.setdefault(b, set()).add(a)
+    taken: set[int] = set()
+    out = []
+    for i in sorted(near, key=lambda i: (-lengths[i], i)):
+        if i in taken:
+            continue
+        group = [i]
+        for j in sorted(near[i] - taken, key=lambda j: (-lengths[j], j)):
+            if not any(apart(j, k) for k in group):
+                group.append(j)
+        if len(group) > 1:
+            taken.update(group)
+            out.append(group)
     return out
 
 

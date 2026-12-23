@@ -49,6 +49,7 @@ class JobKind(enum.StrEnum):
     AI_CHANGE = "ai_change"  # a change an AI app asked for (see ai/changes.py)
     CHECK = "check"  # fetch a sample of pictures for the accuracy check (writes nothing to Immich)
     PILES = "piles"  # find look-alike photos without tags (writes nothing to Immich)
+    DUP_VIDEOS = "dup_videos"  # find duplicate videos (writes nothing to Immich)
 
 
 class JobMode(enum.StrEnum):
@@ -94,6 +95,7 @@ MODEL_KINDS = frozenset(
         JobKind.ROUTE,
         JobKind.LEARN,
         JobKind.PILES,
+        JobKind.DUP_VIDEOS,
         JobKind.OCR,
         JobKind.CAPTION,
         JobKind.SPEECH,

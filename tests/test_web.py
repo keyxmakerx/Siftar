@@ -18,9 +18,10 @@ ACCURACY_JS = (WEB_DIR / "accuracy.js").read_text()
 AI_JS = (WEB_DIR / "ai.js").read_text()
 LEAVE_JS = (WEB_DIR / "leave.js").read_text()
 PILES_JS = (WEB_DIR / "piles.js").read_text()
+DUPS_JS = (WEB_DIR / "dupvideo.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
 MOTION = (WEB_DIR / "motion.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + PILES_JS + MAP + MOTION
+JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + PILES_JS + DUPS_JS + MAP + MOTION
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 
@@ -123,7 +124,27 @@ def test_every_reason_about_piles_has_plain_words():
         assert f"\n    {code}: " in errors, code
 
 
+def test_everything_about_duplicate_videos_has_plain_words():
+    from siftar.dupvideo import job, store
+
+    src = Path(job.__file__).read_text()
+    ended = DUPS_JS[DUPS_JS.index("const ENDED = {") :]
+    codes = set(re.findall(r'code="([a-z_]+)"', src))
+    assert codes == {"no_safety_model"}
+    for code in codes:
+        assert f"\n    {code}: " in ended, code
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    store_src = Path(store.__file__).read_text()
+    for code in set(re.findall(r'DupRefused\("([a-z_]+)"\)', store_src)):
+        assert f"\n    {code}: " in errors, code
+    counts = set(re.findall(r'"((?:videos|dup|immich)_[a-z_]+)"', src)) - {"dup_videos"}
+    assert len(counts) > 15
+    for name in counts | set(re.findall(r'out\.counts\["([a-z_]+)"\]', store_src)):
+        assert f"\n    {name}: " in APP_JS, name
+
+
 def test_only_the_marking_screen_shows_a_picture():
+    assert 'h("img"' not in DUPS_JS
     assert 'h("img"' not in PILES_JS
     assert 'h("img"' not in APP_JS
     assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS
@@ -186,7 +207,7 @@ def test_tag_places_dont_move_or_overlap():
 
 def test_every_progress_bar_has_a_name():
     # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
-    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS, PILES_JS):
+    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS, PILES_JS, DUPS_JS):
         for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
             assert call[-1] in '`"', call
 
@@ -194,7 +215,7 @@ def test_every_progress_bar_has_a_name():
 def test_message_slots_are_marked():
     # The quiet refresh keeps a button and the slot for its messages together.
     # It knows a slot by its class.
-    for js in (APP_JS, ACCURACY_JS, PILES_JS):
+    for js in (APP_JS, ACCURACY_JS, PILES_JS, DUPS_JS):
         for name in set(re.findall(r"\bact\([\w.]+(?:\([^)]*\))?, (\w+),", js)):
             made = re.findall(rf"const {name} = h\(\"([\w.]+)\"", js)
             assert made and all(m.endswith(".slot") or m == "span" for m in made), name

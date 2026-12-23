@@ -135,6 +135,11 @@ the API itself, and always start as dry runs.
 | `POST /api/piles/{id}/name` `{"name": "...", "phrase": "..."}` | Make the pile one of your own tags and start learning it. 409 `piles_old`, `check_working`, `ml_missing`, `pile_too_few` or as for a new tag |
 | `POST /api/piles/{id}/hide` | Leave the pile out of later searches |
 | `POST /api/piles/forget` `{"instance": "main"}` | Delete the piles, the answers about them, and the embeddings if none of your own tags needs them. 409 `piles_busy` or `check_working` |
+| `GET /api/dup-videos?instance=main` | The last search for duplicate videos and its groups: ids, lengths, sizes and dimensions |
+| `POST /api/dup-videos` `{"instance": "main"}` | Read Immich's list of videos, to say how many would be read. 409 `dups_busy` or `mapping_missing` |
+| `POST /api/dup-videos/read` `{"instance": "main"}` | Read those videos and compare them. 409 `dups_busy` or `dups_old` |
+| `POST /api/dup-videos/{id}/same`, `.../apart` `{"only": "..."}`, `.../back` | Say a group is the same video, or not (`only`: leave this one out), or take "same" back. Changes nothing in Immich: the duplicates rule goes by it. 409 `dups_old` or `dups_apart` |
+| `POST /api/dup-videos/forget`, `.../forget-apart` `{"instance": "main"}` | Delete the search with its fingerprints and open groups; delete what was said to be not the same. 409 `dups_busy` |
 | `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
