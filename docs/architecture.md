@@ -36,7 +36,8 @@ with the role chosen at start.
 | Siftar | broken invariant, full disk, a bug | Stop the job, keep its state, alert |
 
 An asset that keeps causing server errors while the server answers a health
-probe is treated as a bad asset, not an outage.
+probe is treated as a bad asset, not an outage. After 25 of those in a row the
+job pauses (`unreadable_items`), and Continue goes on after them.
 
 ## Safety rails (defaults)
 

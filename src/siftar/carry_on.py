@@ -54,6 +54,7 @@ HARMLESS = frozenset(
         PauseReason.KILL_SWITCH,
         PauseReason.RUN_CAP,
         PauseReason.BREAKER,
+        PauseReason.UNREADABLE_ITEMS,
         PauseReason.WAITING_FOR_KEY,
         PauseReason.TARGET_SPACE,
         PauseReason.NIGHT_WINDOW,

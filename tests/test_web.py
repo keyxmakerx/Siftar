@@ -300,3 +300,18 @@ def test_opening_a_page_goes_through_its_turn():
     body = APP_JS.split("async function render(full) {")[1].split("\n  }\n")[0]
     take, done = body.index("turn.take(full)"), body.index("turn.done(t)")
     assert take < body.index("await SCREENS[p]") < done < body.index("arrive()")
+
+
+def test_every_pause_says_what_happened_and_what_to_do():
+    from siftar.rails import PauseReason
+
+    def table(name):
+        body = re.search(rf"const {name} = {{\n(.*?)\n  }};", APP_JS, re.S).group(1)
+        return set(re.findall(r"^    (\w+): [\"`]", body, re.M))
+
+    instead = re.search(r"function continueHelp\(j\) {\n(.*?)\n  }", APP_JS, re.S).group(1)
+    # Those with a condition besides the reason need a line for the other case.
+    always = set(re.findall(r'if \(j\.reason === "(\w+)"\)', instead))
+    every = {r.value for r in PauseReason}
+    assert every <= table("REASONS")
+    assert every == table("PAUSE_HELP") | always

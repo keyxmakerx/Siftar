@@ -23,13 +23,12 @@ DISK_KV = "disk.usage"  # written by the worker: {"data": pct, "models": pct, "a
 DISK_MAX_AGE_S = 3600
 CHECK_FAILED_DAYS = 7  # a failed copy check counts this long after the job last ran
 
-# Paused for a reason that needs the operator. The kill switch and "Stop" are
-# the operator's own doing, and a breaker pause resumes by itself (an outage
-# that lasts is told as server_down).
+# Pauses that don't wait for the operator: the kill switch and "Stop" are their
+# own doing, and some go on by themselves. A job that gave up on an Immich that
+# didn't answer does wait: only batches of new uploads try again by themselves.
 NOT_FOR_YOU = {
     PauseReason.KILL_SWITCH.value,
     PauseReason.OPERATOR.value,
-    PauseReason.BREAKER.value,
     PauseReason.NIGHT_WINDOW.value,  # goes on by itself the next night
     PauseReason.JUDGE_TURN.value,  # goes on by itself once other jobs are done
 }
