@@ -48,6 +48,7 @@ from .instances import ensure_row, verify
 from .jobs import JobKind, JobMode, JobResult, JobState, create_job
 from .rails import KillSwitch, PauseReason, RailTripped, SameTagStop
 from .safelog import Event, Level, Ref, Report
+from .tagging import registry, runaway
 
 AUTOTAG_CHECKED = Event("autotag.checked")
 AUTOTAG_QUEUED = Event("autotag.batch_queued")
@@ -65,6 +66,7 @@ class Refused(enum.StrEnum):
     MAPPING_MISSING = "mapping_missing"
     NO_MODELS = "no_models"
     DRY_RUN_REQUIRED = "dry_run_required"
+    TAGS_UNANSWERED = "tags_unanswered"  # that dry run asks about runaway tags
     NEEDS_BACKFILL = "needs_backfill"
 
 
@@ -213,6 +215,8 @@ def switch_on(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str,
     dry = passed_dry_run(conn, cfg, instance, fp)
     if dry is None:
         raise CannotSwitchOn(Refused.DRY_RUN_REQUIRED)
+    if runaway.unanswered(conn, dry):
+        raise CannotSwitchOn(Refused.TAGS_UNANSWERED)
     st = load(conn, instance)
     if st.get("cursor") is None:
         start = start_cursor(conn, instance)
@@ -729,8 +733,12 @@ class WindowStop(SameTagStop):
         # can't be checked against the table.
         return hmac.new(self._key, tag.encode(), hashlib.sha256).hexdigest()[:12]
 
+    def count(self, tag: str) -> int:
+        return self.counts[self.hashed(tag)]
+
     def observe(self, tag_keys: Iterable[str]) -> None:
-        keys = sorted({self.hashed(t) for t in tag_keys})
+        tags = set(tag_keys)
+        keys = sorted({self.hashed(t) for t in tags})
         with tx(self.conn):
             row = self.conn.execute(
                 "SELECT MAX(seq) FROM autotag_window WHERE instance = ?", (self.instance,)
@@ -748,11 +756,17 @@ class WindowStop(SameTagStop):
                 "SELECT tag_keys FROM autotag_window WHERE instance = ?", (self.instance,)
             ).fetchall()
         self.assets = len(rows)
-        self.counts = Counter(k for r in rows for k in r["tag_keys"].split())
-        if self.assets >= self.min_assets and self.counts:
-            _, top = self.counts.most_common(1)[0]
-            if top / self.assets > self.ratio:
-                raise RailTripped(PauseReason.SAME_TAG)
+        # Items from before the operator said a tag is right still have it here.
+        right = {self.hashed(t) for t in self.ignore}
+        self.counts = Counter(k for r in rows for k in r["tag_keys"].split() if k not in right)
+        if self.assets < self.min_assets:
+            return
+        over = {k for k, n in self.counts.items() if n / self.assets > self.ratio}
+        if over:
+            # For the page: the names of those hashes, from the tags Siftar knows.
+            known = tags | registry.cached(self.conn, self.instance).keys()
+            self.over |= {t for t in known if self.hashed(t) in over}
+            self.crossed()
 
 
 def is_auto(row: sqlite3.Row) -> bool:
@@ -924,7 +938,9 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
             refused = Refused.DRY_RUN_REQUIRED.value
         else:
             dry_run = int(dry["id"])
-            if st.get("cursor") is None and start_cursor(conn, instance) is None:
+            if runaway.unanswered(conn, dry):
+                refused = Refused.TAGS_UNANSWERED.value
+            elif st.get("cursor") is None and start_cursor(conn, instance) is None:
                 refused = Refused.NEEDS_BACKFILL.value
     except CannotSwitchOn as exc:
         refused = exc.reason.value

@@ -14,6 +14,7 @@ from siftar.rails import PauseReason
 from siftar.rules import merged
 from siftar.rules.model import Rules
 from siftar.tagging import layer as L
+from siftar.tagging import runaway
 from siftar.tagging.job import DryRunRequired, tag_rules_version
 from siftar.tagging.plan import Frames, ModelScores, plan_tags
 from siftar.tagging.undo import run_undo
@@ -292,8 +293,10 @@ def test_same_tag_stop_counts_taught_tags_merged_into_an_exempt_family(
         e.score(i, {"photo": 0.9})
     assert e.run(False)[1].state is JobState.DONE  # Style is exempt
     _save(conn, e.cfg, {"op": "merge", "tags": ["Custom/Kites"], "into": "Style/Photo"})
-    _, res = e.run(False)
-    assert res.state is JobState.PAUSED and res.reason is PauseReason.SAME_TAG
+    jid, res = e.run(False)
+    assert res.state is JobState.DONE
+    row = conn.execute("SELECT * FROM jobs WHERE id = ?", (jid,)).fetchone()
+    assert runaway.state(conn, row) == "ask"
 
 
 # -- rules --------------------------------------------------------------------

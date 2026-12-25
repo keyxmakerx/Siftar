@@ -18,6 +18,15 @@ notes on the GitHub releases page.
   deletes anything. It doesn't compare sound, videos under 3 seconds, or ones
   that hardly move or repeat themselves. The API key needs `asset.view` and
   `duplicate.read`.
+- **A tag on nearly everything? Siftar asks you.** A dry run of Tag photos no
+  longer stops when one tag would go on more than 90% of items. It finishes,
+  names each such tag with its share and links to a few examples in Immich, and
+  asks whether that is right. **That's right** is remembered for that tag on
+  that server. **Leave this tag out** stops Siftar from adding it there, after a
+  new dry run. You can take both back. Until you answer, nothing can be written
+  from that dry run, and a real run still stops at any tag you haven't said yes
+  to. A dry run that an older version stopped can be continued. The database
+  goes to version 31.
 
 ### Fixed
 

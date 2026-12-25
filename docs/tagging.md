@@ -419,8 +419,28 @@ Before writing, a live run checks how much would change. If a new plan would
 change more than `shift_ratio` (30%) of the tags Siftar already wrote, it
 pauses without writing (`--accept-shift` goes ahead). While writing: the kill
 switch, the write rate and per-run cap, and the same-tag stop (one tag on
-more than 90% of photos, after 200, means something is wrong) all pause the
-job. Families listed in `same_tag_exempt` are not counted for that stop.
+more than 90% of photos, after 200) all pause the job.
+
+One tag on nearly everything often means that a model or the mapping is off,
+but it can be right. So a dry run doesn't stop there: it finishes, and its page
+names every tag that a real run would stop at, with its share and links to a few
+examples in Immich. You answer for each one:
+
+- **That's right:** the tag no longer counts for that check, on that server
+  only. The dry run stays valid.
+- **Leave this tag out:** Siftar doesn't add the tag on that server, and the
+  next real run takes it off where Siftar put it. This changes what is written,
+  so it needs a new dry run.
+
+Until every tag has an answer, that dry run can't be written, and Tag new
+uploads can't be switched on with it (`tags_unanswered`). A real run still stops
+at any tag you haven't confirmed. The page of any Tag photos job lists your
+answers for its server, with **Take back**. An answer is about the tag as it
+was: Siftar asks again once another tag is merged into it, or once a tag you
+taught that feeds it gets a new version.
+
+Families listed in `same_tag_exempt` are not counted for that stop, on any
+server. The tags you taught Siftar always count; confirm those one by one.
 
 ## Undo
 

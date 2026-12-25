@@ -225,10 +225,13 @@ def recent_dry_run(
     also: tuple[str, ...] = (),
 ) -> bool:
     """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``,
-    and nothing came off the leave-alone list since. ``also``: other servers whose
-    list counts (a transfer reads one server and writes to another)."""
+    nothing came off the leave-alone list since, and the operator answered what it
+    asked (tagging/runaway.py). ``also``: other servers whose list counts (a
+    transfer reads one server and writes to another)."""
+    from .tagging import runaway
+
     row = conn.execute(
-        "SELECT updated_at FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
+        "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
         " AND rules_version = ? ORDER BY id DESC LIMIT 1",
         (kind.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, rules_version),
     ).fetchone()
@@ -236,6 +239,8 @@ def recent_dry_run(
         return False
     if any(leave_store.loosened_since(conn, i, row["updated_at"]) for i in (instance, *also)):
         return False  # it didn't show what happens to items let go since
+    if runaway.unanswered(conn, row):
+        return False
     at = _dt.datetime.fromisoformat(row["updated_at"])
     return _dt.datetime.now(_dt.UTC) - at <= _dt.timedelta(hours=max_age_h)
 
@@ -326,18 +331,33 @@ class JobRunner:
 
     # -- public -----------------------------------------------------------
 
-    def run(self, fetch: Fetch, work: Work, *, remaining: Remaining | None = None) -> JobResult:
+    def run(
+        self,
+        fetch: Fetch,
+        work: Work,
+        *,
+        remaining: Remaining | None = None,
+        finish: Callable[[], None] | None = None,
+    ) -> JobResult:
         """Walk ``fetch`` to the end. ``remaining`` (optional) says how many
-        items are left from a cursor, so the page can show how far along it is."""
+        items are left from a cursor, so the page can show how far along it is.
+        ``finish`` (optional) saves what the job found, just before it counts as
+        done. It only touches Siftar's own database."""
         try:
-            return self._run(fetch, work, remaining)
+            return self._run(fetch, work, remaining, finish)
         finally:
             # A stop asked for applies to this run only.
             if stop_asked(self.conn, self.job_id):
                 with tx(self.conn):
                     kv_set(self.conn, _stop_key(self.job_id), None)
 
-    def _run(self, fetch: Fetch, work: Work, remaining: Remaining | None) -> JobResult:
+    def _run(
+        self,
+        fetch: Fetch,
+        work: Work,
+        remaining: Remaining | None,
+        finish: Callable[[], None] | None,
+    ) -> JobResult:
         row = job_row(self.conn, self.job_id)
         cursor: str | None = row["cursor"]
         batch: int = row["batch"]
@@ -393,6 +413,8 @@ class JobRunner:
             return self._fail(stop.fault)
         except _StopAsked:
             return self._stopped()
+        if finish is not None:
+            finish()
         set_state(self.conn, self.job_id, JobState.DONE)
         safelog.emit(JOB_DONE, job=self._ref(), **self._summary())
         return JobResult(JobState.DONE, None, self.report)

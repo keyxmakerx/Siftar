@@ -34,7 +34,7 @@ from siftar.learned import store as lstore
 from siftar.ledger import Action
 from siftar.rails import PauseReason
 from siftar.routing.clip import MlClient
-from siftar.tagging import scores
+from siftar.tagging import runaway, scores
 from siftar.tagging.job import DryRunRequired, run_tag_job
 from siftar.testing.mock_immich import CANARY, USER_TAG, MockImmich
 from siftar.undo import run_undo
@@ -515,8 +515,18 @@ def test_learned_tags_are_never_exempt_from_the_runaway_tag_stop(
         lid = e.ready()
         v = lstore.nudge(conn, lid, 0.05, actor="test")  # very loose: nearly everything
         lstore.switch(conn, lid, v, actor="test")
-        _, res = e.tag(False)
-        assert res.state is JobState.PAUSED and res.reason is PauseReason.SAME_TAG
+        jid, res = e.tag(False)
+        assert res.state is JobState.DONE
+        row = job_row(conn, jid)
+        assert runaway.state(conn, row) == "ask"
+        ((tag, _, _),) = runaway.found(row)["tags"]
+        with tx(conn):
+            runaway.answer(conn, row, tag, runaway.Answer.RIGHT)
+        assert runaway.state(conn, row) == "right"
+        # The answer was about that version: a looser one is asked about again.
+        v = lstore.nudge(conn, lid, 0.1, actor="test")
+        lstore.switch(conn, lid, v, actor="test")
+        assert runaway.state(conn, row) == "ask"
     finally:
         e.client.close()
 

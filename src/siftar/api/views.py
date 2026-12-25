@@ -17,6 +17,7 @@ from ..notify.conditions import NOT_FOR_YOU
 from ..rails import PAUSE_KV, KillSwitch
 from ..rules.job import HITS_KEY, SAYS_KEY
 from ..server_settings import changed_server
+from ..tagging import runaway
 from ..tagging.job import GROUP_KEY, group_counts
 
 PAGE = 50
@@ -118,6 +119,7 @@ def _more(
         j["written_as"] = written.get(j["id"])
         j["paused_again"] = j["state"] == JobState.PAUSED.value and _was_continued(conn, j["id"])
         j["immich"] = changed_server(conn, r)
+        j["runaway"] = runaway.state(conn, r)
         j["stopping"] = j["state"] == JobState.RUNNING.value and stop_asked(conn, j["id"])
     return out
 
@@ -307,10 +309,11 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     r = job_row(conn, job_id)
     j = _more(conn, [r], cfg)[0]
     c = j["counts"]
+    asking = runaway.unanswered(conn, r)
     checks = [
         {
             "name": "same_tag",
-            "state": "tripped" if r["pause_reason"] == "same_tag" else "ok",
+            "state": "tripped" if r["pause_reason"] == "same_tag" else "ask" if asking else "ok",
             "threshold": cfg.rails.same_tag_ratio,
         },
         {"name": "safety_filter", "state": "on", "value": c.get("assets_safety_skipped", 0)},
@@ -452,6 +455,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
             JobKind.JUDGE.value,
         )
         and not (j["trash"] and not cfg.rules.allow_trash)
+        and not asking
+        and not runaway.left_out(conn, r)
     )
     # Tags added by group, named as in the operator's mapping. No single tags.
     groups = group_counts(json.loads(r["params"] or "{}"), json.loads(r["counters"] or "{}"))
@@ -467,6 +472,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
         "checks": checks,
         "can_write": writable,
         "groups": groups,
+        # tags that would go on nearly every item, by name, and the answers
+        "runaway": runaway.view(conn, r, cfg.rails.same_tag_ratio),
         "rules": [{"rule": k, "items": n} for k, n in sorted(says.items())]
         if done and r["mode"] == JobMode.DRY_RUN.value
         else [],

@@ -48,6 +48,7 @@ class ErrorCode(enum.StrEnum):
     IDENTITY_CHANGED = "identity_changed"
     INVARIANT = "invariant"
     DRY_RUN_REQUIRED = "dry_run_required"
+    TAGS_UNANSWERED = "tags_unanswered"  # the dry run asks about runaway tags
     MAPPING = "mapping"
     DISK_FULL = "disk_full"
     CHECKSUM = "checksum"  # a copied file did not match its source
