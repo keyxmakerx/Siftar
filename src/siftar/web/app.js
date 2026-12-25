@@ -450,7 +450,7 @@
     leave_many: "That's as many as the list holds (200). Take one off first.",
     unauthorised: "That key didn't work.",
     not_found: "That isn't there any more.",
-    tags_unanswered: "First say whether the tag that goes on nearly everything is right.",
+    tags_unanswered: "First say whether the tag that goes on nearly everything is right. The page of the dry run asks.",
     tags_left_out: "You left a tag out since. Start a new dry run first.",
     tag_not_asked: "This job doesn't ask about that tag any more. Reload the page.",
     invalid: "Some of the choices aren't valid.",

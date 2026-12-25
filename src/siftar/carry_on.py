@@ -113,7 +113,15 @@ def refusal(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> str | No
     if outdated(conn, cfg, row):
         return "stopped_changed"
     if live:
-        return None if _dry_run_counts(conn, cfg, row) else "stopped_too_old"
+        if _dry_run_counts(conn, cfg, row):
+            return None
+        from .tagging import runaway
+
+        if row["kind"] == JobKind.TAG.value and runaway.asks(
+            conn, row["instance"], str(row["rules_version"])
+        ):
+            return "tags_unanswered"  # a yes was taken back since
+        return "stopped_too_old"
     ago = _dt.datetime.now(_dt.UTC) - _dt.datetime.fromisoformat(row["updated_at"])
     return "stopped_too_old" if ago > _dt.timedelta(hours=_max_age_h(cfg, row)) else None
 

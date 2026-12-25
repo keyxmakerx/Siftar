@@ -344,6 +344,24 @@ def test_a_real_run_from_before_leave_out_stops(web, env):
     assert get(f"jobs/{live}")["reason"] == "rules_changed" and env.immich.writes == 0
 
 
+def test_a_stopped_real_run_waits_for_an_answer_taken_back(web, env):
+    post, get, work = web
+    dry = post("jobs", {"kind": "tag", "instance": "main"}).json()["job"]
+    work()
+    post(f"jobs/{dry}/tag-answer", {"tag": SKY, "answer": "right"})
+    live = post(f"jobs/{dry}/write").json()["job"]
+    post(f"jobs/{live}/stop")
+    assert get(f"jobs/{live}")["can_continue"]
+    post(f"jobs/{dry}/tag-answer", {"tag": SKY, "answer": None})
+    assert get(f"jobs/{live}")["no_continue"] == "tags_unanswered"
+    r = post(f"jobs/{live}/continue")
+    assert r.status_code == 409 and r.json() == {"error": "tags_unanswered"}
+    post(f"jobs/{dry}/tag-answer", {"tag": SKY, "answer": "right"})
+    assert post(f"jobs/{live}/continue").status_code == 200
+    work()
+    assert get(f"jobs/{live}")["state"] == "done"
+
+
 def test_answers_need_a_session_and_a_known_tag(web, env):
     post, _, work = web
     dry = post("jobs", {"kind": "tag", "instance": "main"}).json()["job"]
