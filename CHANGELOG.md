@@ -823,7 +823,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.10...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.11...HEAD
+[0.1.0-beta.11]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.11
 [0.1.0-beta.10]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.10
 [0.1.0-beta.9]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.9
 [0.1.0-beta.8]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.8
