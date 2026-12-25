@@ -7,6 +7,32 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.11] - 2026-12-25
+
+The eleventh public beta. Siftar asks you when a tag would go on nearly every
+photo instead of just stopping, and finds duplicate videos that Immich misses.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start (version 31), and Siftar makes a backup of it first. An older
+version can't open it after that, so going back means putting the copy back.
+Coming from beta 10, the compose file stays as it is. The Immich API key needs
+nothing new either, unless you want to look for duplicate videos: that needs
+`duplicate.read` to leave out what Immich lists itself. From an older version,
+read the notes of the versions in between too.
+
+If a dry run of Tag photos is paused by the runaway-tag check, press **Continue**
+on it after the update: it goes on to the end and then asks you about the tag.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.11/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.11` (CPU),
+`0.1.0-beta.11-vulkan`, `0.1.0-beta.11-rocm`, and the model converter
+`0.1.0-beta.11-converter`.
+
 ### Added
 
 - **Duplicate videos Immich misses**, on the Rules page: Immich compares one
@@ -25,8 +51,7 @@ notes on the GitHub releases page.
   that server. **Leave this tag out** stops Siftar from adding it there, after a
   new dry run. You can take both back. Until you answer, nothing can be written
   from that dry run, and a real run still stops at any tag you haven't said yes
-  to. A dry run that an older version stopped can be continued. The database
-  goes to version 31.
+  to. A dry run that an older version paused there can be continued.
 
 ### Fixed
 
@@ -798,7 +823,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.10...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.11...HEAD
+[0.1.0-beta.11]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.11
 [0.1.0-beta.10]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.10
 [0.1.0-beta.9]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.9
 [0.1.0-beta.8]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.8
