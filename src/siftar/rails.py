@@ -122,7 +122,10 @@ class SameTagStop:
     """Pause when one tag lands on too many assets, a sign of a broken model.
 
     Tags are tracked by opaque key (a tag id or a family-qualified hash), never
-    logged. Exempt families (by default Style and Rating) are skipped.
+    logged. Exempt families (by default Style and Rating) are skipped. ``ignore``
+    holds the tags the operator said are right (tagging/runaway.py): they are not
+    counted at all, so they can't hide another one. ``over`` holds the keys that
+    crossed the limit, for the page.
     """
 
     def __init__(self, ratio: float = 0.9, min_assets: int = 200) -> None:
@@ -130,14 +133,36 @@ class SameTagStop:
         self.min_assets = min_assets
         self.assets = 0
         self.counts: Counter[str] = Counter()
+        self.ignore: frozenset[str] = frozenset()
+        self.over: set[str] = set()
 
     def observe(self, tag_keys: Iterable[str]) -> None:
+        keys = set(tag_keys) - self.ignore
         self.assets += 1
-        self.counts.update(set(tag_keys))
-        if self.assets >= self.min_assets and self.counts:
-            _, top = self.counts.most_common(1)[0]
-            if top / self.assets > self.ratio:
-                raise RailTripped(PauseReason.SAME_TAG)
+        self.counts.update(keys)
+        if self.assets < self.min_assets:
+            return
+        # Past the first check, only a tag on this item can have crossed the limit.
+        look = self.counts if self.assets == self.min_assets else keys
+        over = {k for k in look if self.counts[k] / self.assets > self.ratio}
+        if over:
+            self.over |= over
+            self.crossed()
+
+    def crossed(self) -> None:
+        raise RailTripped(PauseReason.SAME_TAG)
+
+    def count(self, tag: str) -> int:
+        """How many of ``assets`` got ``tag``."""
+        return self.counts[tag]
+
+
+class SameTagNote(SameTagStop):
+    """The same check for a dry run, which writes nothing: it goes on, and notes
+    every tag that a real run would stop on."""
+
+    def crossed(self) -> None:
+        return
 
 
 def shift_ratio(before: dict[str, set[str]], after: dict[str, set[str]]) -> float:

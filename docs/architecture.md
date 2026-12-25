@@ -43,7 +43,9 @@ job pauses (`unreadable_items`), and Continue goes on after them.
 
 - Writes: 60 assets a minute, 2,000 per run, then a checkpoint pause; at most
   25 tags per asset.
-- Same-tag stop: pause if one tag lands on more than 90% of assets after 200.
+- Same-tag stop: pause a real run if one tag lands on more than 90% of assets
+  after 200, unless the operator said that tag is right on that server. A dry run
+  finishes and asks.
 - Shift check: pause if a re-plan would change more than 30% of existing tags.
 - Kill switch: `SIFTAR_PAUSE=1`, a `PAUSE` file in the data folder, or
   `siftar pause`. Checked before every asset.

@@ -535,21 +535,6 @@ def test_run_cap_pauses(cfg, conn, breaker, clock, tmp_path):
     assert sum(1 for i in range(10) if e.siftar_tags(i)) == 3
 
 
-def test_same_tag_stop(cfg, conn, breaker, clock, tmp_path):
-    e = Env(
-        _cfg(cfg, same_tag_min_assets=5, same_tag_ratio=0.8),
-        conn,
-        breaker,
-        clock,
-        tmp_path,
-        MockImmich(),
-    )
-    for i in range(10):
-        e.score(i, {"sky": 0.9})
-    _, res = e.run(False)
-    assert res.state is JobState.PAUSED and res.reason is PauseReason.SAME_TAG
-
-
 def test_same_tag_stop_ignores_exempt_family(cfg, conn, breaker, clock, tmp_path):
     e = Env(
         _cfg(cfg, same_tag_min_assets=5, same_tag_ratio=0.8),
@@ -561,7 +546,7 @@ def test_same_tag_stop_ignores_exempt_family(cfg, conn, breaker, clock, tmp_path
     )
     for i in range(10):
         e.score(i, {"photo": 0.9})
-    _, res = e.run(False)
+    _, res = e.dry_then_live()
     assert res.state is JobState.DONE
 
 

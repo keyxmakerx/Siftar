@@ -25,7 +25,7 @@ from .models.fetcher import Fetcher
 from .models.manifest import dump_manifest
 from .rails import PAUSE_KV
 from .safelog import Event, Level
-from .tagging.job import DryRunRequired, check_mapping, run_tag_job
+from .tagging.job import DryRunRequired, TagsUnanswered, check_mapping, run_tag_job
 from .tagging.undo import run_undo
 from .tagging.vocab import load_mapping
 
@@ -199,8 +199,8 @@ def cmd_tag(cfg: Config, args: argparse.Namespace) -> int:
                 job_id=args.resume,
                 force_shift=getattr(args, "accept_shift", False),
             )
-        except DryRunRequired:
-            _out({"error": "dry_run_required"})
+        except (DryRunRequired, TagsUnanswered) as exc:
+            _out({"error": exc.code.value})
             return 2
     return _job_out(job_id, result)
 

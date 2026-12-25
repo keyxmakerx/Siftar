@@ -37,6 +37,7 @@ from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row, st
 from ..rails import PAUSE_KV
 from ..rules.job import RULE_NOTES
 from ..server_settings import effective
+from ..tagging import runaway
 from ..tagging.writer import NEW_TAGS
 from . import (
     account_routes,
@@ -104,6 +105,11 @@ class ModelsAtOnceBody(_Body):
 class WriteBody(_Body):
     # A move needs the target's name typed out, as a second confirmation.
     confirm_target: str | None = None
+
+
+class TagAnswerBody(_Body):
+    tag: str = Field(min_length=1, max_length=500)
+    answer: runaway.Answer | None  # None takes it back
 
 
 class UndoBody(_Body):
@@ -474,6 +480,10 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_write(conn, request, body):  # noqa: ANN001, ANN202
         wb = WriteBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
+        if runaway.unanswered(conn, r):
+            return _err("tags_unanswered", 409)
+        if runaway.left_out(conn, r):
+            return _err("tags_left_out", 409)
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
@@ -486,7 +496,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 raise _AlreadyWritten()
 
         params = json.loads(r["params"] or "{}")
-        for k in (carry_on.CONTINUED, NEW_TAGS, *RULE_NOTES):  # about the dry run only
+        for k in (carry_on.CONTINUED, NEW_TAGS, runaway.KEY, *RULE_NOTES):  # about the dry run only
             params.pop(k, None)
         # Moves and trashing rules need the server's name typed out.
         if params.get("mode") == "move" or params.get("trash"):
@@ -543,6 +553,9 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         if r["state"] != JobState.PAUSED.value:
             return _err("not_paused", 409)
         params = json.loads(r["params"] or "{}")
+        # A batch of new uploads can go on this once without an answer.
+        if not params.get("auto") and runaway.unanswered(conn, r):
+            return _err("tags_unanswered", 409)
         if cb.confirm:
             params["confirm"] = 1
         with tx(conn):
@@ -569,6 +582,18 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             carry_on.go_on(conn, r)
             audit(conn, "continue.stopped", jid)
         return JSONResponse({"job": jid, "state": "pending"})
+
+    def post_tag_answer(conn, request, body):  # noqa: ANN001, ANN202
+        """What the operator says about a tag on nearly everything (tagging/runaway.py)."""
+        ab = TagAnswerBody.model_validate(body)
+        r = job_row(conn, _int(request, "id"))
+        try:
+            with tx(conn):
+                runaway.answer(conn, r, ab.tag, ab.answer)
+                audit(conn, f"tag_answer.{ab.answer.value if ab.answer else 'back'}", r["id"])
+        except runaway.AnswerRefused as exc:
+            return _err(exc.code, 409)
+        return JSONResponse({"runaway": runaway.view(conn, r, cfg.rails.same_tag_ratio)})
 
     def post_stop(conn, request, body):  # noqa: ANN001, ANN202
         r = job_row(conn, _int(request, "id"))
@@ -643,6 +668,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/jobs/{id}/plan", endpoint(get_plan)),
         Route("/api/jobs/{id}/write", endpoint(post_write), methods=["POST"]),
         Route("/api/jobs/{id}/undo", endpoint(post_undo), methods=["POST"]),
+        Route("/api/jobs/{id}/tag-answer", endpoint(post_tag_answer), methods=["POST"]),
         Route("/api/jobs/{id}/continue", endpoint(post_continue), methods=["POST"]),
         Route("/api/jobs/{id}/stop", endpoint(post_stop), methods=["POST"]),
         Route("/api/history", endpoint(get_history)),

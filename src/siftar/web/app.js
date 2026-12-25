@@ -278,6 +278,7 @@
     tags_both_say: "Tags it agrees with",
     tags_not_confirmed: "Tags it didn't confirm",
     tags_reaching_agreement: "Tags that reach enough models with its vote",
+    tags_left_out_by_you: "Tags left out because you said so",
     tags_only_second_opinion: "Tags only a second opinion backed, left out",
     detectors_need_safety_model: "Detector tags need a model with the child-safety labels switched on",
     pictures_ready: "Pictures ready to look at",
@@ -449,6 +450,9 @@
     leave_many: "That's as many as the list holds (200). Take one off first.",
     unauthorised: "That key didn't work.",
     not_found: "That isn't there any more.",
+    tags_unanswered: "First say whether the tag that goes on nearly everything is right.",
+    tags_left_out: "You left a tag out since. Start a new dry run first.",
+    tag_not_asked: "This job doesn't ask about that tag any more. Reload the page.",
     invalid: "Some of the choices aren't valid.",
     model_required: "Pick a model first. It has to be switched on in Models.",
     steps_running: "Siftar is already working through these steps.",
@@ -1935,7 +1939,10 @@
     if (j.reason === "operator") return "What this job needs was switched off while it ran. Switch it on again, then start a new dry run.";
     if (j.reason === "caption_answers") return "The model gave several answers in a row that Siftar couldn't use. Those pictures got no description and are tried again later. Try a new dry run; if it stops again, switch the model off.";
     if (j.reason === "judge_answers") return "The model gave several answers in a row that Siftar couldn't use, or failed its test on generated shapes. Nothing was changed. Try a new dry run; if it stops again, switch this model off.";
-    if (j.reason === "same_tag" && !j.auto) return "One tag (or one text) would go on nearly every item, which usually means a model or the tag mapping is off. Check the mapping and the model, then start a new dry run.";
+    if (j.reason === "same_tag" && j.kind !== "tag") return "The same text would go on nearly every item, which usually means the model is off. Check the model, then start a new dry run.";
+    if (j.reason === "same_tag" && j.runaway === "out") return j.auto ? "You left that tag out, so what this batch would write has changed. Stop it, start a new dry run of Tag photos, then approve that in Tag new uploads."
+      : "You left that tag out, so what this job would write has changed. Start a new dry run.";
+    if (j.reason === "same_tag" && j.mode === "live" && !j.auto && !j.runaway) return "One tag would go on nearly every item, which can mean that a model or the tag mapping is off. Start a new dry run: it names the tag and asks you about it.";
     return null;
   }
 
@@ -1946,7 +1953,7 @@
   const PAUSE_HELP = {
     kill_switch: "Everything was paused while this job ran. Resume Siftar, then continue the job. If it pauses again although this page says Siftar isn't paused, SIFTAR_PAUSE is set for the siftar service on the server: take it out and start the service again.",
     run_cap: "This is a checkpoint, not a fault: a real run stops after a set number of writes, so you can look at the result in Immich first. Continue does the next part.",
-    same_tag: "One tag (or one text) went on nearly every item. That can be right for a batch of similar photos. Continue if so. If it isn't, stop the job and check the model and the tag mapping.",
+    same_tag: "One tag would go on nearly every item. That can be right for a library or a batch of similar photos. Open the job to see which tag it is and say whether it's right, then continue. If it isn't right, check the model and the tag mapping.",
     shift: "Far more of the tags already in Immich would change than usual, often because a model or the tag mapping changed. Continue only if you expect that.",
     breaker: "Immich didn't answer, or answered with errors, for about half an hour. Check that Immich is running and that Siftar's server can reach it, then continue.",
     unreadable_items: "Immich itself answers, but it couldn't deliver many items in a row. Check that Immich can reach its photo storage, and that those items open in Immich. Continue goes on after them, and Siftar tries them again later.",
@@ -2008,6 +2015,8 @@
   // The line under a paused job: what happened and what to do.
   function pauseHelp(j) {
     if (j.state !== "paused") return null;
+    if (j.reason === "same_tag" && j.kind === "tag" && j.mode === "dry_run") return "An older version of Siftar stopped this dry run because one tag would go on nearly every item. Continue it: it now goes on to the end, then names the tag and asks you about it.";
+    if (j.reason === "same_tag" && j.runaway === "right") return "You said the tag is right, so it won't stop this job again. Continue goes on from where it was.";
     const text = continueHelp(j) || immichHelp(j) || PAUSE_HELP[j.reason] || "";
     return j.paused_again && !j.immich?.accepted && !CHECKPOINTS.includes(j.reason) ? `You continued this job before, and it is paused again. ${text}` : text;
   }
@@ -2033,8 +2042,9 @@
   function continueButton(j, run) {
     if (canAccept(j)) return acceptAndContinue(j, run);
     const needsOk = ["confirm_large", "shift", "destructive_cap", "judge_holds", "rule_drop", "rule_jump"].includes(j.reason)
-      || (j.auto && j.reason === "same_tag");
+      || (j.auto && j.reason === "same_tag" && j.runaway !== "right");
     const killed = j.reason === "kill_switch" && S.status?.paused;
+    if (j.runaway === "ask" && !j.auto) return run("Continue", { icon: "play", disabled: true, title: "First say whether the tag is right." }, async () => {});
     return run(needsOk ? "Confirm and continue" : "Continue", {
       icon: "play", disabled: killed, title: killed ? "Resume Siftar first (Pause everything is on)." : undefined,
     }, async () => {
@@ -2149,7 +2159,7 @@
 
   // Everything the buttons of a job act on or quote. Its counts and reason
   // stay as they are until it moves on, and then updated_at is new.
-  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account} ${j.immich.accepted}` : ""].join(" ");
+  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.runaway || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account} ${j.immich.accepted}` : ""].join(" ");
 
   const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
 
@@ -2651,6 +2661,7 @@
   const AT_REFUSED = {
     mapping_missing: "Siftar can't read your tag mapping file yet.",
     no_models: "No model used by your tag mapping is switched on yet. Switch one on in Models.",
+    tags_unanswered: "The last dry run of Tag photos found a tag that would go on nearly everything. Open it in Jobs and say whether that is right.",
     dry_run_required: "First run a dry run of Tag photos on this server, so you can see what the current models and mapping would do.",
     needs_backfill: "First tag the whole library once (a dry run, then Write for real), so Siftar knows where to start watching.",
   };
@@ -3054,6 +3065,8 @@
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = nothingToWrite(j);
       const reason = written ? `Already written for real as job #${written.id}.`
+        : j.runaway === "ask" ? "First say whether the tags below are right."
+        : j.runaway === "out" ? "You left a tag out, so a new dry run has to work out the rest."
         : trashOff ? "Trash rules are turned off in Siftar's settings."
         : tripped ? "A safety check stopped this dry run."
         : j.state !== "done" ? "The dry run didn't finish."
@@ -3061,6 +3074,7 @@
             : nothing ? "There is nothing to change." : null;
       why = j.state === "done" ? reason : null;
       if (written) actions.push(linkBtn(`Open real run #${written.id}`, `#/plan/${written.id}`, "o"));
+      if (j.runaway === "out" && !written) { const a = againButton(j, slot); if (a) actions.push(a); }
       const w = btn("Write for real", { disabled: !p.can_write || !!reason, title: reason || undefined });
       w.addEventListener("click", () => act(w, slot, async () => {
         const yes = await confirmDialog(j.trash ? {
@@ -3135,7 +3149,7 @@
     const pl = pairLine(j);
     if (pl) out.push(pl);
     if (why) out.push(h("p.note", `Write for real is off: ${why}`));
-    out.push(slot);
+    out.push(slot, runawayCard(j, p.runaway));
 
     const checked = (c.assets_changed || 0) + (c.assets_unchanged || 0) + (c.assets_failed || 0) + (c.assets_parked || 0);
     if (changes) {
@@ -3180,11 +3194,12 @@
     const lines = p.checks.filter((x) => !isUndo || x.name === "own_tags_only").map(checkFor);
     if (isUndo) lines.push(checkLine("ok", "Your own changes kept", "If you changed something yourself after Siftar did, the undo leaves it alone."));
     if (lines.length) {
-      const warned = p.checks.some((x) => x.state === "warn");
+      const asks = p.checks.some((x) => x.state === "ask");
+      const warned = asks || p.checks.some((x) => x.state === "warn");
       const look = Boolean(tripped || warned);
       out.push(h("details.card.checks", { "data-fold": look ? "checks-look" : "checks", open: look },
         h("summary", icon(look ? "alert" : "shield"),
-          h("b", tripped ? "A safety check stopped this" : warned ? (p.checks.some((x) => x.name === "rule_drop") ? "Look at this before you write it" : "Nothing stopped this, but some items failed") : lines.length === 1 ? "The safety check passed" : `All ${num(lines.length)} safety checks passed`),
+          h("b", tripped ? "A safety check stopped this" : warned ? (asks || p.checks.some((x) => x.name === "rule_drop") ? "Look at this before you write it" : "Nothing stopped this, but some items failed") : lines.length === 1 ? "The safety check passed" : `All ${num(lines.length)} safety checks passed`),
           h("span", lines.map((x) => x.querySelector("b").textContent).join(", "))),
         h("div.g2", ...lines)));
     }
@@ -3202,7 +3217,7 @@
         h("dl.cts", ...keys.map((k) => h("div", h("dt", countName(k, modeOf(j))), h("dd.n", num(c[k]))))),
         zeros ? h("p.note", `${num(zeros)} other ${zeros === 1 ? "count is" : "counts are"} zero.`) : null));
     }
-    out.push(h("p.note", `${looksOnly(j) ? "Ran" : j.mode === "live" ? "Real run" : "Dry run"} on ${j.instance}, ${when(j.updated_at)}. Counts only${p.groups.length ? ", with the group names from your tag mapping" : ""}: this page never shows your photos, or what is on them.`));
+    out.push(h("p.note", `${looksOnly(j) ? "Ran" : j.mode === "live" ? "Real run" : "Dry run"} on ${j.instance}, ${when(j.updated_at)}. Counts only${p.groups.length ? ", with the group names from your tag mapping" : ""}${p.runaway?.tags.length ? " and the tags it asks about" : ""}: this page never shows your photos, or what is on them.`));
     return out;
   };
 
@@ -3242,6 +3257,55 @@
         fill.style.width = `${((n / most) * 100).toFixed(1)}%`;
         return h("div.grp", h("span", name), h("div.gbar", { "aria-hidden": "true" }, fill), h("b.n", num(n)));
       })) : null);
+  }
+
+  // Tags that would go on nearly everything: which ones, and is that right?
+  // Examples are links to Immich, so no picture comes to this page.
+  function runawayCard(j, r) {
+    if (!r || (!r.tags.length && !r.others.length)) return null;
+    const slot = h("div.slot");
+    const url = (S.status?.instances || []).find((i) => i.id === j.instance)?.url;
+    const say = (label, opts, tag, answer) => {
+      const b = btn(label, opts);
+      b.addEventListener("click", () => act(b, slot, async () => {
+        await api(`jobs/${j.id}/tag-answer`, { tag, answer });
+        await refresh();
+      }));
+      return b;
+    };
+    const ANSWERED = { right: ["That's right", "ok"], out: ["Left out", "warn"] };
+    const row = (t, i, asked) => {
+      const share = asked && r.items ? t.items / r.items : 0;
+      // Never "100%" for a tag that isn't on all of them.
+      const pct = share === 1 ? 100 : Math.min(99, Math.round(share * 100));
+      const lines = [];
+      if (asked) {
+        lines.push(h("span", j.mode === "live" ? `On ${num(t.items)} of the last ${items(r.items)}, ${pct}%.` : `Would go on ${num(t.items)} of ${items(r.items)}, ${pct}%.`));
+        if (share <= r.ratio) lines.push(h("span.meta", "At one point it was on nearly every item so far, and a real run would stop there."));
+        if (t.examples.length && url) {
+          lines.push(h("details", { "data-fold": `examples-${j.id}-${i}` }, h("summary", "Look at examples"),
+            h("ul", ...t.examples.map((id, n) => h("li", h("a", { href: `${url.replace(/\/+$/, "")}/photos/${id}`, target: "_blank", rel: "noreferrer" }, `Example ${n + 1} in Immich`))))));
+        }
+      }
+      return h("div.wait.airq", { "data-k": `runaway-${asked ? "a" : "o"}-${i}`, "data-v": JSON.stringify([j.id, t, r.items, url]) },
+        h("div.t", h("b", t.tag), ...lines),
+        h("div.acts", ...(t.answer ? [pill(...ANSWERED[t.answer]), say("Take back", { kind: "g" }, t.tag, null)]
+          : [say("That's right", { kind: "o", icon: "check" }, t.tag, "right"), say("Leave this tag out", { kind: "g" }, t.tag, "out")])));
+    };
+    const single = r.tags.length === 1;
+    const out = [];
+    if (r.tags.length) {
+      out.push(h("h2", `${single ? "One tag goes" : `${num(r.tags.length)} tags go`} on nearly everything${r.tags.some((t) => !t.answer) ? ". Is that right?" : ""}`),
+        h("p.note", `It can be right if most of your photos have that in common. It can also mean that a model or your tag mapping is off. Your answer counts for ${j.instance} only.`),
+        ...r.tags.map((t, i) => row(t, i, true)),
+        h("p.note", "That's right: Siftar writes the tag and doesn't ask about it again. Leave this tag out: Siftar doesn't add it, and the next real run takes it off where Siftar put it before. That needs a new dry run."));
+    }
+    if (r.others.length) {
+      out.push(h("details", { "data-fold": "runaway-others" }, h("summary", `Your ${r.tags.length ? "other " : ""}answers about tags on nearly everything (${num(r.others.length)})`),
+        ...r.others.map((t, i) => row(t, i, false))));
+    }
+    out.push(slot);
+    return h("section.card", ...out);
   }
 
   // What an undo dry run would do, in words, from its counts.
@@ -3312,9 +3376,10 @@
       case "rule_drop":
         return checkLine("warn", "A rule lost most of its items", `${cap(ruleList(x.rules))} ${x.rules.length === 1 ? "matches" : "match"} less than half of the items of the last real run. The real run stops and asks you first.`);
       case "same_tag":
-        return checkLine(x.state, "Runaway-tag check", x.state === "tripped"
+        return checkLine(x.state === "ask" ? "warn" : x.state, "Runaway-tag check", x.state === "tripped"
           ? `One tag would go on more than ${Math.round(x.threshold * 100)}% of items, so this stopped.`
-          : `Stops if one tag would go on more than ${Math.round(x.threshold * 100)}% of items.`);
+          : x.state === "ask" ? `A tag would go on more than ${Math.round(x.threshold * 100)}% of items. Say whether that is right before you write it.`
+          : `A real run stops if one tag would go on more than ${Math.round(x.threshold * 100)}% of items and you haven't said that is right.`);
       case "safety_filter":
         return checkLine("ok", "Child-safety filter", `Always on. ${num(x.value)} items dropped.`);
       case "same_text":

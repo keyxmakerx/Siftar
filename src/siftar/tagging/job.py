@@ -8,6 +8,9 @@ Order of checks for a live run:
    if too much would change, the job pauses before writing anything.
 4. Per asset: the kill switch, the write budget and the same-tag stop.
 
+A dry run doesn't stop at a tag that goes on nearly everything: it notes it, and
+the operator says whether that is right before a real run (see runaway.py).
+
 Reports hold counts only. Which tags, which labels and which assets never
 leave the database.
 """
@@ -18,7 +21,7 @@ import enum
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Mapping as MappingT
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -37,6 +40,8 @@ from ..jobs import (
     JobRunner,
     JobState,
     RunnerLimits,
+    begun,
+    covered,
     create_job,
     job_row,
     recent_dry_run,
@@ -47,6 +52,7 @@ from ..rails import (
     KillSwitch,
     PauseReason,
     RailTripped,
+    SameTagNote,
     SameTagStop,
     WriteBudget,
     WriteLimits,
@@ -54,7 +60,7 @@ from ..rails import (
 )
 from ..safelog import Report
 from . import layer as tag_layer
-from . import registry, scores, settle
+from . import registry, runaway, scores, settle
 from . import shares as tag_shares
 from .plan import ModelScores, Plan, family_of, plan_tags
 from .safety import held, indicates_minor, left_alone
@@ -74,19 +80,29 @@ def mapping_version(path: Path) -> str:
     return "map-" + hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
+class TagsUnanswered(SiftarError):
+    code = ErrorCode.TAGS_UNANSWERED
+
+
 def tag_rules_version(
-    conn: sqlite3.Connection, path: Path, instance: str, layer: tag_layer.Layer | None = None
+    conn: sqlite3.Connection,
+    path: Path,
+    instance: str,
+    layer: tag_layer.Layer | None = None,
+    said: runaway.Said | None = None,
 ) -> str:
     """What a tag dry run and its live run must share: the mapping file, the
-    changes to it saved from the web page, and the learned tags and second-opinion
-    models that are on (each with its version)."""
+    changes to it saved from the web page, the learned tags and second-opinion
+    models that are on (each with its version), and the tags left out here."""
     from ..judge.state import fingerprint as judge_fingerprint
     from ..learned.store import fingerprint as learned_fingerprint
 
     base = mapping_version(path) if path.exists() else "map-inline"
     learned = learned_fingerprint(conn, instance)
-    saved = tag_layer.version(tag_layer.load(conn) if layer is None else layer)
-    return "+".join(p for p in (base, saved, learned, judge_fingerprint(conn)) if p is not None)
+    layer = tag_layer.load(conn) if layer is None else layer
+    said = runaway.load(conn, instance, layer) if said is None else said
+    parts = (base, tag_layer.version(layer), learned, judge_fingerprint(conn), said.version())
+    return "+".join(p for p in parts if p is not None)
 
 
 def models_version(versions: MappingT[str, str]) -> str:
@@ -260,6 +276,7 @@ class _Planner:
         versions: dict[str, str],
         categories: MappingT[str, MappingT[str, str]] | None,
         layer: tag_layer.Layer | None = None,
+        said: runaway.Said | None = None,
     ) -> None:
         from ..describe.state import key as describe_key
         from ..judge import state as judge_state
@@ -270,6 +287,7 @@ class _Planner:
         self.conn = conn
         self.instance = instance
         self.layer = tag_layer.load(conn) if layer is None else layer
+        self.leave_out = (runaway.load(conn, instance, self.layer) if said is None else said).out
         self.versions = versions
         self.categories = categories
         self.parent = cfg.siftar.parent_tag
@@ -391,6 +409,7 @@ class _Planner:
             parent=self.parent,
             max_per_asset=self.max_per_asset,
             layer=self.layer,
+            leave_out=self.leave_out,
         )
         if n_learned or n_detector or n_judge:
             p = replace(p, learned_held=n_learned, detector_held=n_detector, judge_held=n_judge)
@@ -400,6 +419,20 @@ class _Planner:
         """Full tag paths as they are written now: a tag merged into another
         counts as that one, so a merge alone is not a shift."""
         return {self.layer.full(p, self.parent) for p in paths}
+
+    def up_to(
+        self, cursor: str | None, more: list[str], between: Callable[[], None], page: int = 500
+    ) -> Iterator[str]:
+        """The items a job covered: those up to ``cursor``, and ``more``."""
+        after: str | None = None
+        while cursor is not None:
+            between()
+            ids = scores.page(self.conn, self.instance, self.all_versions, after, page)
+            yield from (a for a in ids if a <= cursor)
+            if len(ids) < page or ids[-1] >= cursor:
+                break
+            after = ids[-1]
+        yield from more
 
     def all_assets(self, page: int = 500) -> list[str]:
         out: list[str] = []
@@ -451,13 +484,16 @@ def run_tag_job(
         ensure_row(conn, instance)
     # Read once: what this run writes is exactly what its version stands for.
     layer = tag_layer.load(conn)
-    rules_version = tag_rules_version(conn, path, instance, layer)
+    said = runaway.load(conn, instance, layer)
+    rules_version = tag_rules_version(conn, path, instance, layer, said)
 
     mode = JobMode.LIVE if live else JobMode.DRY_RUN
     if job_id is None:
         if live and not recent_dry_run(
             conn, JobKind.TAG, instance, rules_version, cfg.tagging.dry_run_max_age_h
         ):
+            if runaway.asks(conn, instance, rules_version):
+                raise TagsUnanswered()
             raise DryRunRequired()
         job_id = create_job(
             conn,
@@ -500,7 +536,7 @@ def run_tag_job(
         _note_models(conn, job_id, versions)
     if categories is None and mapping.categories:
         categories = model_categories(cfg, versions)
-    planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer)
+    planner = _Planner(conn, cfg, instance, mapping, versions, categories, layer, said)
     writer = TagWriter(
         conn,
         client,
@@ -520,7 +556,7 @@ def run_tag_job(
         runner.report.add("agreement_settings_unreachable", unreachable)
     if planner.detectors and not (planner.safety - planner.detectors):
         runner.report.add("detectors_need_safety_model")
-    stop = (scope.stop if scope is not None else None) or SameTagStop(
+    stop = (scope.stop if scope is not None else None) or (SameTagStop if live else SameTagNote)(
         cfg.rails.same_tag_ratio, cfg.rails.same_tag_min_assets
     )
     from ..learned import LEARNED_FAMILY
@@ -534,6 +570,12 @@ def run_tag_job(
         for old, into in planner.layer.merges.items()
         if family_of(old, parent) == LEARNED_FAMILY
     }
+    if live:
+        # A dry run notes these too, so the page can list them with their answer.
+        stop.ignore = frozenset(f"{parent}/{t}" for t in said.right)
+
+    def observe(p: Plan) -> None:
+        stop.observe(t for t in p.tags if t in taught or family_of(t, parent) not in exempt)
 
     if live:
         row = conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -609,7 +651,8 @@ def run_tag_job(
         runner.report.add("tags_short_of_agreement", p.short_of_agreement)
         runner.report.add("tags_only_second_opinion", p.judge_only)
         runner.report.add("tags_short_of_share", p.short_of_share)
-        stop.observe(t for t in p.tags if t in taught or family_of(t, parent) not in exempt)
+        runner.report.add("tags_left_out_by_you", p.left_out)
+        observe(p)
         had = writer.written(asset_id) if planner.layer.merges else set()
         if had:
             names = registry.reverse(conn, instance)
@@ -627,7 +670,24 @@ def run_tag_job(
             return sum(1 for a in scoped if a > (cursor or ""))
         return scores.count_after(conn, instance, planner.all_versions, cursor)
 
-    result = runner.run(fetch, work, remaining=remaining)
+    def note_runaway() -> None:
+        ids = scoped if scope is not None else None
+        runaway.note(conn, job_id, instance, planner, stop, parent, ids)
+
+    if not live and begun(row):
+        # The runaway-tag check counts from the first item, whatever came between.
+        def recount() -> None:
+            for asset_id in planner.up_to(row["cursor"], covered(row) or [], runner.between):
+                if not left_alone(conn, instance, asset_id):
+                    observe(planner.plan(asset_id))
+
+        ended = runner.prepare(recount)
+        if ended is not None:
+            return job_id, ended
+
+    result = runner.run(fetch, work, remaining=remaining, finish=None if live else note_runaway)
+    if live and result.reason is PauseReason.SAME_TAG:
+        note_runaway()
     if (
         live
         and scope is None

@@ -998,4 +998,18 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, a, b)
     ) WITHOUT ROWID
     """,
+    # 31: what the operator said about tags that would go on nearly every item of a
+    # server (tagging/runaway.py). "tag" is the operator's own tag path, as in their
+    # mapping. "basis" says what fed the tag then: once that changes, the answer
+    # no longer counts.
+    """
+    CREATE TABLE tag_answers (
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        tag         TEXT NOT NULL,                  -- without the parent tag
+        answer      TEXT NOT NULL,                  -- right, out
+        basis       TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        PRIMARY KEY (instance, tag)
+    ) WITHOUT ROWID
+    """,
 ]

@@ -63,6 +63,7 @@ class Plan:
     judge_only: int = 0  # tags only second opinions backed; left out (see vocab.py)
     short_of_agreement: int = 0  # tags fewer models backed than the mapping asks for
     short_of_share: int = 0  # on a video: labels shown in too little of it
+    left_out: int = 0  # tags the operator leaves out on this server (see runaway.py)
     # On a video: each planned tag's share of frames (see Frames.share).
     shares: dict[str, float] = field(default_factory=dict)
     # Which models back each planned tag (the accuracy check asks; see check/).
@@ -149,7 +150,9 @@ def plan_tags(
     parent: str,
     max_per_asset: int,
     layer: Layer = EMPTY,
+    leave_out: frozenset[str] = frozenset(),
 ) -> Plan:
+    """``leave_out``: tags (without the parent) the operator doesn't want here."""
     # 1. Safety comes first and wins over everything.
     for o in outputs:
         if safety.flagged(o.scores):
@@ -185,8 +188,11 @@ def plan_tags(
     # Second opinions count too, but not without another model behind the tag.
     judges = {o.model for o in outputs if o.judge}
     cand: dict[str, tuple[str, float]] = {}
-    short = judge_only = 0
+    short = judge_only = left_out = 0
     for path, (fam, per_model) in backing.items():
+        if path in leave_out:
+            left_out += 1  # before the limits, so another tag can take its place
+            continue
         if per_model.keys() <= judges and path not in alone:
             judge_only += 1
             continue
@@ -225,6 +231,7 @@ def plan_tags(
         judge_only=judge_only,
         short_of_agreement=short,
         short_of_share=short_share,
+        left_out=left_out,
         shares=tag_shares,
         models={f"{parent}/{p}": tuple(sorted(backing[p][1])) for _, p in kept[:max_per_asset]},
     )

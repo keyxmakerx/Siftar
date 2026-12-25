@@ -104,6 +104,17 @@ def test_every_reason_the_steps_cannot_start_has_plain_words():
         assert f"\n    {code}: " in errors, code
 
 
+def test_everything_about_runaway_tags_has_plain_words():
+    from siftar.tagging import runaway
+
+    card = APP_JS[APP_JS.index("const ANSWERED = {") :].split("\n")[0]
+    for a in runaway.Answer:
+        assert f"{a.value}: [" in card
+    errors = APP_JS[APP_JS.index("const ERRORS = {") :]
+    for code in ("tags_unanswered", "tags_left_out", "tag_not_asked"):
+        assert f"\n    {code}: " in errors, code
+
+
 def test_every_reason_about_piles_has_plain_words():
     from siftar.learned import answers, ask, find, piles
 
@@ -291,7 +302,7 @@ def test_parts_that_keep_their_buttons_say_what_those_act_on():
     for line in APP_JS.splitlines():
         if at := re.search(r'"data-k": [`"](\w+)', line):
             keyed["yes" if '"data-v"' in line else "no"].add(at[1])
-    assert keyed["yes"] == {"job", "steps", "uploads", "sorting"}
+    assert keyed["yes"] == {"job", "steps", "uploads", "sorting", "runaway"}
     # These hold only links, and without data-v the refresh keeps no button.
     assert keyed["no"] == {"wait", "chg", "row", "day"}
 
