@@ -7,7 +7,34 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.12] - 2026-12-26
+
+The twelfth public beta. Links into Immich open at the address you use yourself,
+you can dismiss a dry run you don't want, and Settings has a Danger zone to
+clear previews or start over.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start (version 33), and Siftar makes a backup of it first. An older
+version can't open it after that, so going back means putting the copy back.
+Coming from beta 11, the compose file and the Immich API key stay as they are.
+From an older version, read the notes of the versions in between too.
+
+If links to Immich open an address your browser doesn't know, like
+`http://immich-server:2283`, go to Settings > Immich servers and set the
+**Browser address** of that server.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.12/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.12` (CPU),
+`0.1.0-beta.12-vulkan`, `0.1.0-beta.12-rocm`, and the model converter
+`0.1.0-beta.12-converter`.
+
 ### Added
+
 - **Danger zone** in Settings. **Clear previews** removes dry runs you never
   wrote for real. **Clear everything** makes Siftar forget your library, scores,
   jobs and answers, and keeps your settings and the tags you taught. Neither
@@ -19,10 +46,10 @@ notes on the GitHub releases page.
   from the settings file too, and can be undone.
 - **Dismiss a finished dry run** you don't want to write, on Overview, on Jobs
   or on its page. It stops waiting for your review, nothing is written, and
-  Overview lets you start again. **Put back** on its page takes it back. The
-  database goes to version 33.
+  Overview lets you start again. **Put back** on its page takes it back.
 
 ### Fixed
+
 - Links to photos, people and albums, and the Open Immich button, opened the
   address Siftar's worker uses, which is often a name that only Docker knows.
   With a browser address set, they open there. Siftar's own calls don't change.
@@ -846,7 +873,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.11...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.12...HEAD
+[0.1.0-beta.12]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.12
 [0.1.0-beta.11]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.11
 [0.1.0-beta.10]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.10
 [0.1.0-beta.9]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.9

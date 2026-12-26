@@ -7,4 +7,4 @@ import os
 # part of Siftar and every process it starts, in and outside the images.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-__version__ = "0.1.0-beta.11"
+__version__ = "0.1.0-beta.12"
