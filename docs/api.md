@@ -143,6 +143,8 @@ the API itself, and always start as dry runs.
 | `POST /api/dup-videos/forget`, `.../forget-apart` `{"instance": "main"}` | Delete the search with its fingerprints and open groups; delete what was said to be not the same. 409 `dups_busy` |
 | `POST /api/learned/{id}/forget` | Delete the yes or no answers about that tag |
 | `POST /api/rules/saves/{id}/undo` | Put back the file a save replaced, if the file is still the one it wrote |
+| `GET /api/clear` | What each clear in the Danger zone would remove, as counts, and how the last one went (`last`) |
+| `POST /api/clear` `{"what": "previews"}` or `{"what": "everything", "password": "..."}` | Ask the worker to clear dry runs that were never written, or everything but the settings. Changes nothing in Immich; can't be undone. 409 `clear_busy`, `clear_under_way` or `clear_no_worker`; 401 or 403 for the password |
 | `POST /api/servers/check` `{"name": "archive", "adding": true, "url": "...", "api_key": "..."}` | Queue a connection test for the worker. The key is sealed for the worker at once. For a known server, leave out `url` and `api_key` to test what is saved; a new `url` needs the key |
 | `POST /api/servers/patches` `{"on": true}` | Whether jobs carry on by themselves after an Immich update that changes only the last number. Off at first. `GET /api/servers` has it as `take_patches` |
 | `POST /api/servers/{name}/accept` `{"check": 12, "old": "4.0.1", "new": "4.1.0", "jobs": [7]}` | After an Immich update: pin the new version, from a passed test of the saved server, and continue those of `jobs` that waited for just that (the test's answer lists them). Answers with the jobs that go on. Refused if the account differs, or if either version isn't the one named |

@@ -74,6 +74,7 @@ job pauses (`unreadable_items`), and Continue goes on after them.
 | `immich.client` | Minimal Immich API client that drops content at parse time |
 | `instances` | Client construction and identity pinning |
 | `leave.store`, `leave.guard` | The leave-alone list and people under 18: what they cover, and the check before every write |
+| `clear` | The Danger zone: which table a clear empties, and what no clear removes |
 | `immich.birthdays` | Whether someone was under 18 when an item was taken; only a yes or no leaves it |
 | `inventory` | The first stage of every backfill |
 | `tagging.safety` | The fixed minor-safety filter |

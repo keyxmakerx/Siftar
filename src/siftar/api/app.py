@@ -45,6 +45,7 @@ from . import (
     auth_routes,
     autotag_routes,
     check_routes,
+    clear_routes,
     dup_routes,
     judge_routes,
     learned_routes,
@@ -691,6 +692,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *notify_routes.routes(cfg, endpoint),
         *learned_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *leave_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *clear_routes.routes(endpoint),
         *dup_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *ai_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *mcp.routes(cfg, db),  # AI apps, with their own keys: never the page's session

@@ -23,7 +23,7 @@ shows a picture.
 | Transfers | Copy an album to another Immich server (dry run first) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
-| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), the **Leave alone** list, server load, AI access, safety limits, theme |
+| Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), the **Leave alone** list, server load, AI access, safety limits, theme, and the **Danger zone** |
 
 The page keeps itself up to date: every 5 seconds, or every 2 while a job runs
 or waits. It changes only what is different, and it waits while you type, press
@@ -235,6 +235,38 @@ apps can't change them, and can't name a tag or album that is on the list.
 
 The same page shows how many items the check for people under 18 stopped. See
 [Content that is never tagged](tagging.md#content-that-is-never-tagged).
+
+## Danger zone (Settings > Danger zone)
+
+Two buttons that clear Siftar's own database. Neither changes anything in Immich.
+
+- **Clear previews** removes dry runs that were never written for real, also
+  paused and stopped ones, and the counts on the Tag map. A new dry run makes
+  them again. If captions, speech or second opinions run every night, the newest
+  dry run they go by stays.
+- **Clear everything** also removes the list of your library, all scores, jobs,
+  finished undos, Accuracy answers, piles, duplicate video searches and what AI
+  apps asked for. It asks for your password, because it can't be undone. It also
+  switches off tagging and sorting new uploads, because every photo would look
+  new. Switching them on again takes a new dry run, and so do nightly jobs.
+
+Clearing everything keeps all settings, the tags you taught with their examples
+and answers, duplicates you said aren't, piles you called not useful, and two
+more things:
+
+- **Real runs whose changes are still in Immich.** Without that record Siftar
+  couldn't undo them, and would take its own tags for yours. To have those gone
+  too, undo the runs in History first, then clear. An undone rules run stays, so
+  Siftar doesn't sort those photos again by itself.
+- **What the child-safety filter stopped**, with the scores that say so.
+
+Siftar's worker does the clearing between two jobs, so both buttons wait until no
+job runs or is in the queue. Afterwards start again with **Tag your library** on
+the Overview. The tags you taught look at your library again by themselves after
+the first library check. Second opinions come back with their next run, so write
+tags for real only after that if you use them. Backups of the database made at
+updates stay in the `backups` folder. What was cleared is overwritten in the
+database file, and after clearing everything the file shrinks.
 
 ## AI access (Settings > AI access)
 

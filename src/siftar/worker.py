@@ -24,7 +24,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import carry_on, effort, safelog, steps
+from . import carry_on, clear, effort, safelog, steps
 from .config import Config
 from .db import connect, kv_get, kv_set, tx, utcnow
 from .failures import SiftarError
@@ -145,6 +145,7 @@ def run_one(
         return None
     try:
         job_id = _run_claimed(conn, cfg, row, client_factory, sleep, clock)
+        clear.go_on(conn, cfg, job_id)
         # Part of "Tag your library"? Then the next step's job, if it is done.
         steps.go_on(conn, cfg, job_id)
         return job_id
@@ -736,6 +737,7 @@ def loop(
         tend_learned(conn, cfg)
         tend_check(conn, cfg)
         tend_ai(conn, cfg)
+        clear.tend(conn)
         if not pool.step(conn):
             if time.monotonic() - last_tend >= tend_every_s:
                 last_tend = time.monotonic()
