@@ -6,7 +6,7 @@
 "use strict";
 
 (window.siftarPages = window.siftarPages || []).push((app) => {
-  const { h, btn, pill, card, num, when, api, act, confirmDialog, checkLine, instanceId, S, SETTINGS_SECTIONS } = app;
+  const { h, btn, pill, card, num, when, api, act, confirmDialog, checkLine, instanceId, immichUrl, SETTINGS_SECTIONS } = app;
 
   const KIND = { album: "Album", person: "Person", tag: "Tag" };
   const PATH = { album: "albums", person: "people" };
@@ -41,9 +41,9 @@
   }
 
   function entryRow(v, e, slot) {
-    const url = (S.status?.instances || []).find((i) => i.id === v.instance)?.url;
+    const url = immichUrl(v.instance);
     const what = e.kind === "tag" ? h("b", e.target)
-      : url ? h("a", { href: `${url.replace(/\/+$/, "")}/${PATH[e.kind]}/${e.target}`, target: "_blank", rel: "noreferrer" }, "Open in Immich")
+      : url ? h("a", { href: `${url}/${PATH[e.kind]}/${e.target}`, target: "_blank", rel: "noreferrer" }, "Open in Immich")
         : h("span.note", e.target);
     const state = e.state === "ok" ? items(e.items || 0)
       : e.state === "gone" ? [pill("Not found", "err"), h("div.note", e.kind === "person"

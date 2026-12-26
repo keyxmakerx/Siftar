@@ -41,12 +41,13 @@ def test_no_html_injection_sinks():
 
 def test_nothing_loaded_from_other_sites():
     for text in (JS, HTML, CSS):
-        urls = re.findall(r"https?://[^\s\"')]+", text)
-        # The SVG namespace, and the example Immich address shown as placeholder
+        urls = [u.rstrip(".,") for u in re.findall(r"https?://[^\s\"')]+", text)]
+        # The SVG namespace, and the example Immich addresses shown as placeholder
         # and help text on the servers screen (text, never fetched).
         allowed = (
             "http://www.w3.org/2000/svg",
             "http://immich-server:2283",
+            "https://photos.example.com",
             "http://immich-machine-learning:3003",
         )
         assert all(u in allowed for u in urls), urls

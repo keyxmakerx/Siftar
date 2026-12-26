@@ -736,8 +736,9 @@ def test_the_page_links_entries_to_the_servers_address(cfg, conn):
 
     http = TestClient(create_app(cfg, admin_key=KEY), headers={"authorization": f"Bearer {KEY}"})
     (inst,) = http.get("/api/status").json()["instances"]
-    assert inst["id"] == "main" and inst["url"]
-    assert "(i) => i.id === v.instance)?.url" in (WEB_DIR / "leave.js").read_text()
+    assert inst["id"] == "main" and inst["open_url"]
+    assert "immichUrl(v.instance)" in (WEB_DIR / "leave.js").read_text()
+    assert "i.open_url" in (WEB_DIR / "app.js").read_text()
 
 
 def test_the_page_routes(cfg, conn):

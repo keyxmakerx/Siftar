@@ -7,6 +7,16 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+- Settings > Immich servers has a **Browser address** for each server: where you
+  open Immich yourself, like `https://photos.example.com`. It works for servers
+  from the settings file too, and can be undone. The database goes to version 32.
+
+### Fixed
+- Links to photos, people and albums, and the Open Immich button, opened the
+  address Siftar's worker uses, which is often a name that only Docker knows.
+  With a browser address set, they open there. Siftar's own calls don't change.
+
 ## [0.1.0-beta.11] - 2026-12-25
 
 The eleventh public beta. Siftar asks you when a tag would go on nearly every

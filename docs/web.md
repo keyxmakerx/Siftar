@@ -164,6 +164,12 @@ the last few minutes (green), couldn't (amber) or hasn't tried lately (grey).
   possible after a passed test of exactly what is saved, from the last 15
   minutes. A new address needs the key typed again, because a saved key is
   tied to its server's name and address.
+- **Browser address:** where links to this server open (Open Immich, example
+  photos, people, albums, videos). Set it if Siftar reaches Immich at an address
+  your browser can't open, like `http://immich-server:2283`. You can paste the
+  address of any page in Immich. Siftar never calls it, so it needs no test, and
+  it works for servers from `siftar.toml` too. Left empty, links use the
+  server's own address.
 - **API keys** are sent once and sealed straight away to a key pair that only
   the worker holds (X25519, HKDF-SHA256, AES-256-GCM). The web service can
   store a key but can't open it, and no answer ever contains one. Keys never
@@ -172,7 +178,7 @@ the last few minutes (green), couldn't (amber) or hasn't tried lately (grey).
   remembers needs the server's name typed before it is saved.
 - **Remove** needs the name typed, and is refused while jobs still use the
   server. Nothing in Immich changes.
-- **Recent changes** lists every add, edit and remove, each with **Undo**
+- **Recent changes** lists every add, edit, remove and browser address, each with **Undo**
   while the server is still as that change left it.
 - If the worker's `keyring` folder is lost, saved keys can't be opened: the
   servers show "Needs its key again" and their jobs wait, paused, until the
