@@ -7,6 +7,13 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Dismiss a finished dry run** you don't want to write, on Overview, on Jobs
+  or on its page. It stops waiting for your review, nothing is written, and
+  Overview lets you start again. **Put back** on its page takes it back. The
+  database goes to version 32.
+
 ## [0.1.0-beta.11] - 2026-12-25
 
 The eleventh public beta. Siftar asks you when a tag would go on nearly every

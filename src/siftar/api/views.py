@@ -12,7 +12,7 @@ from ..ai import changes as ai_changes
 from ..ai import store as ai_store
 from ..config import Config
 from ..db import kv_get
-from ..jobs import JobKind, JobMode, JobState, job_row
+from ..jobs import WRITABLE, JobKind, JobMode, JobState, job_row
 from ..notify.conditions import NOT_FOR_YOU
 from ..rails import PAUSE_KV, KillSwitch
 from ..rules.job import HITS_KEY, SAYS_KEY
@@ -89,6 +89,8 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "progress": _progress(r),
         # a live job: the dry run it was written from (None: from before, or not one)
         "from_job": r["from_job"],
+        # a finished dry run the operator put aside without writing it
+        "dismissed": r["dismissed_at"] is not None,
         "created_at": r["created_at"],
         "updated_at": r["updated_at"],
     }
@@ -444,16 +446,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, job_id: int) -> dict[str, Any]:
     writable = (
         done
         and r["mode"] == JobMode.DRY_RUN.value
-        and r["kind"]
-        in (
-            JobKind.TAG.value,
-            JobKind.REORGANIZE.value,
-            JobKind.TRANSFER.value,
-            JobKind.OCR.value,
-            JobKind.CAPTION.value,
-            JobKind.SPEECH.value,
-            JobKind.JUDGE.value,
-        )
+        and r["kind"] in WRITABLE
+        and not j["dismissed"]
         and not (j["trash"] and not cfg.rules.allow_trash)
         and not asking
         and not runaway.left_out(conn, r)

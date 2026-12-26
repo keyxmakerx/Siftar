@@ -144,7 +144,7 @@ def passed_dry_run(
     """The newest finished tag dry run of this fingerprint, if recent enough."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND rules_version = ? ORDER BY id DESC LIMIT 50",
+        " AND rules_version = ? AND dismissed_at IS NULL ORDER BY id DESC LIMIT 50",
         (JobKind.TAG.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, fp[0]),
     ).fetchall()
     limit = _dt.timedelta(hours=cfg.tagging.dry_run_max_age_h)

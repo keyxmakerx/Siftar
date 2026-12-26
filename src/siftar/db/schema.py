@@ -1012,4 +1012,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, tag)
     ) WITHOUT ROWID
     """,
+    # 32: when the operator put a finished dry run aside without writing it (see
+    # jobs.dismiss). It stays "done", but no longer waits for a review or counts
+    # as a dry run they have seen and agreed with. NULL: not put aside.
+    """
+    ALTER TABLE jobs ADD COLUMN dismissed_at TEXT
+    """,
 ]

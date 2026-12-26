@@ -376,3 +376,131 @@ def test_unknown_server_and_sign_in(env):
     r = env.http.post("/api/steps", headers=AUTH, json={"instance": "nope"})
     assert r.status_code == 404
     assert ms.active_version(env.conn, NAME) is None
+
+
+# -- dismissing a finished dry run ---------------------------------------------------
+
+
+def _post(env, path: str, body: dict | None = None) -> tuple[int, dict]:
+    r = env.http.post(f"/api/jobs/{path}", headers=AUTH, json=body or {})
+    return r.status_code, r.json()
+
+
+def _preview(env) -> int:
+    env.model()
+    env.start()
+    env.work_all()
+    v = env.view()
+    assert v["next"] == "review" and not v["preview"]["dismissed"]
+    return v["preview"]["job"]
+
+
+def test_a_dismissed_preview_lets_you_start_again(env):
+    job = _preview(env)
+    at = env.http.get(f"/api/jobs/{job}", headers=AUTH).json()["updated_at"]
+    assert _post(env, f"{job}/dismiss") == (200, {"job": job, "dismissed": True})
+    assert _post(env, f"{job}/dismiss")[0] == 200  # a second click changes nothing
+    v = env.view()
+    assert v["next"] == "start" and v["preview"]["dismissed"]
+
+    j = env.http.get(f"/api/jobs/{job}", headers=AUTH).json()
+    assert j["dismissed"] and j["state"] == "done" and j["updated_at"] == at
+    assert not env.http.get(f"/api/jobs/{job}/plan", headers=AUTH).json()["can_write"]
+    assert _post(env, f"{job}/write") == (409, {"error": "dismissed"})
+    assert env.work() is None and env.immich.writes == 0
+
+    assert env.start().status_code == 201
+    env.work_all()
+    v = env.view()
+    assert v["next"] == "review" and v["preview"]["job"] > job
+    assert _post(env, f"{v['preview']['job']}/write")[0] == 201
+    env.work()
+    assert env.view()["next"] == "done" and env.immich.writes > 0
+
+
+def test_a_dismissed_preview_can_be_put_back(env):
+    job = _preview(env)
+    _post(env, f"{job}/dismiss")
+    assert _post(env, f"{job}/dismiss", {"dismissed": False}) == (
+        200,
+        {"job": job, "dismissed": False},
+    )
+    assert env.view()["next"] == "review"
+    assert _post(env, f"{job}/write")[0] == 201
+    # Written, or on its way: too late to dismiss.
+    assert _post(env, f"{job}/dismiss") == (409, {"error": "already_written"})
+    env.work()
+    assert _post(env, f"{job}/dismiss") == (409, {"error": "already_written"})
+    actions = [r["action"] for r in env.conn.execute("SELECT action FROM audit ORDER BY id")]
+    assert [a for a in actions if a.startswith("dismiss")] == ["dismiss", "dismiss.back"]
+
+
+def test_only_a_finished_dry_run_that_waits_can_be_dismissed(env):
+    job = _preview(env)
+    look = env.conn.execute("SELECT id FROM jobs WHERE kind = 'score'").fetchone()["id"]
+    assert _post(env, f"{look}/dismiss") == (409, {"error": "not_dismissable"})
+    live = _post(env, f"{job}/write")[1]["job"]
+    assert _post(env, f"{live}/dismiss") == (409, {"error": "not_dismissable"})
+    env.work()
+    assert _post(env, f"{live}/dismiss") == (409, {"error": "not_dismissable"})
+    assert _post(env, "999/dismiss")[0] == 404
+    undo = _post(env, f"{live}/undo")[1]["job"]
+    assert _post(env, f"{undo}/dismiss") == (409, {"error": "not_dismissable"})  # still queued
+    env.work()
+    assert _post(env, f"{undo}/dismiss")[0] == 200
+
+
+def test_a_dismissed_dry_run_does_not_count_as_seen(env):
+    from siftar import autotag
+    from siftar.jobs import JobKind, recent_dry_run
+
+    first = _preview(env)
+    version = env.conn.execute("SELECT rules_version FROM jobs WHERE id = ?", (first,)).fetchone()[
+        0
+    ]
+
+    def counts() -> tuple[bool, bool]:
+        seen = autotag.passed_dry_run(
+            env.conn, env.cfg, "main", autotag.fingerprint(env.conn, env.cfg, "main")
+        )
+        return recent_dry_run(env.conn, JobKind.TAG, "main", version, 72), seen is not None
+
+    assert counts() == (True, True)
+    _post(env, f"{first}/dismiss")
+    assert counts() == (False, False)
+    _post(env, f"{first}/dismiss", {"dismissed": False})
+    assert counts() == (True, True)
+
+
+def test_a_stopped_real_run_waits_for_its_dismissed_dry_run(env):
+    from siftar.jobs import stop_now
+
+    job = _preview(env)
+    live = _post(env, f"{job}/write")[1]["job"]
+    with tx(env.conn):
+        row = env.conn.execute("SELECT * FROM jobs WHERE id = ?", (live,)).fetchone()
+        stop_now(env.conn, row, keep=True)
+    assert env.view()["next"] == "review"
+    assert _post(env, f"{job}/dismiss")[0] == 200
+    assert env.view()["next"] == "start"
+    assert _post(env, f"{live}/continue") == (409, {"error": "stopped_dismissed"})
+    _post(env, f"{job}/dismiss", {"dismissed": False})
+    assert _post(env, f"{live}/continue")[0] == 200
+
+
+def test_the_dismissed_migration(tmp_path, monkeypatch):
+    import siftar.db as db
+    from siftar.db.schema import MIGRATIONS
+
+    c = db.connect(tmp_path / "old.db")
+    monkeypatch.setattr(db, "MIGRATIONS", MIGRATIONS[:31])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 31)
+    assert db.migrate(c) == 31
+    c.execute(
+        "INSERT INTO jobs(kind, mode, state, created_at, updated_at)"
+        " VALUES ('tag', 'dry_run', 'done', 'x', 'x')"
+    )
+    monkeypatch.undo()
+    assert db.migrate(c) == len(MIGRATIONS) - 31
+    assert c.execute("SELECT dismissed_at FROM jobs").fetchone()[0] is None
+    c.close()

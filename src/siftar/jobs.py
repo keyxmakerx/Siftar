@@ -117,6 +117,20 @@ ALL = 1_000_000_000
 Remaining = Callable[[str | None], int | None]
 
 
+# Jobs whose finished dry run can be written for real.
+WRITABLE = frozenset(
+    {
+        JobKind.TAG,
+        JobKind.REORGANIZE,
+        JobKind.TRANSFER,
+        JobKind.OCR,
+        JobKind.CAPTION,
+        JobKind.SPEECH,
+        JobKind.JUDGE,
+    }
+)
+
+
 def _stop_key(job_id: int) -> str:
     return f"jobs.stop.{int(job_id)}"
 
@@ -167,6 +181,23 @@ def stop_now(conn: sqlite3.Connection, row: sqlite3.Row, *, keep: bool) -> None:
         ),
     )
     kv_set(conn, _stop_key(row["id"]), None)
+
+
+def can_dismiss(row: sqlite3.Row) -> bool:
+    """Whether this is a finished dry run that waits for the operator."""
+    return (
+        row["state"] == JobState.DONE.value
+        and row["mode"] == JobMode.DRY_RUN.value
+        and JobKind(row["kind"]) in WRITABLE | {JobKind.UNDO}
+    )
+
+
+def dismiss(conn: sqlite3.Connection, job_id: int, on: bool) -> None:
+    """Put a finished dry run aside, or take it back. ``updated_at`` stays: it
+    says how old the dry run is. Call inside a transaction."""
+    conn.execute(
+        "UPDATE jobs SET dismissed_at = ? WHERE id = ?", (utcnow() if on else None, job_id)
+    )
 
 
 def create_job(
@@ -226,13 +257,14 @@ def recent_dry_run(
 ) -> bool:
     """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``,
     nothing came off the leave-alone list since, and the operator answered what it
-    asked (tagging/runaway.py). ``also``: other servers whose list counts (a
+    asked (tagging/runaway.py). One the operator dismissed counts as never run.
+    ``also``: other servers whose list counts (a
     transfer reads one server and writes to another)."""
     from .tagging import runaway
 
     row = conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND rules_version = ? ORDER BY id DESC LIMIT 1",
+        " AND rules_version = ? AND dismissed_at IS NULL ORDER BY id DESC LIMIT 1",
         (kind.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, rules_version),
     ).fetchone()
     if row is None:

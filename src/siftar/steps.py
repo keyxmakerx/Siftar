@@ -394,6 +394,7 @@ def _preview(
         "tags_added": c.get("tags_added", 0),
         "tags_removed": c.get("tags_removed", 0),
         "current": bool(current),
+        "dismissed": row["dismissed_at"] is not None,
         "written": written,
     }
 
@@ -402,9 +403,9 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     """Where a server is, as counts and states. ``next`` is the one thing to do:
 
     ``blocked`` (see ``blocked``), ``running``, ``paused``, ``start`` (something
-    is missing or out of date), ``stopped`` (the same, but the operator stopped
-    a step that can go on), ``review`` (a preview waits), ``writing``, or
-    ``done``.
+    is missing or out of date, or the operator dismissed the preview),
+    ``stopped`` (the same, but the operator stopped a step that can go on),
+    ``review`` (a preview waits), ``writing``, or ``done``.
     """
     m = _mapping(cfg)
     versions = _versions(conn, m) if m is not None else {}
@@ -430,7 +431,7 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
         nxt = "blocked"
     elif written and written["state"] in OPEN:
         nxt = "writing"
-    elif not since or left or preview is None or not preview["current"]:
+    elif not since or left or preview is None or not preview["current"] or preview["dismissed"]:
         nxt = "start"
     elif not (preview["tags_added"] or preview["tags_removed"]):
         nxt = "done"

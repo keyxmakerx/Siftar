@@ -51,7 +51,8 @@ picked:
 **Look and preview** does steps 1 to 3, one job after the other. Items a model
 has already looked at are skipped. If a job pauses, fails or is stopped, the
 ones after it don't start. Step 4 is always yours to start. A preview is out of
-date when the mapping, the models or the scores changed after it.
+date when the mapping, the models or the scores changed after it. If you don't
+want a preview, **Dismiss** it and start again.
 
 A model that is switched on but has no lines in the mapping file adds no tags.
 If it knows labels from the child-safety list, it looks at your items all the
@@ -64,7 +65,12 @@ and left out for now.
 A **dry run** works out what would change and writes nothing. When it is
 done, **Review** shows its counts and safety checks, with **Write for real**.
 That starts a **real run**, which makes the changes. The two link to each
-other, and a dry run is written once. Jobs marked **Reads only** (find
+other, and a dry run is written once. If you don't want what it would do,
+press **Dismiss**, on Overview, on Jobs or on its page: it stops waiting for
+you, nothing is written, and Overview offers **Look and preview** again. It
+stays under **Earlier** on Jobs, and **Put back** on its page makes it ready to
+write again. A dismissed dry run also doesn't count where Siftar wants to see a
+recent dry run first, such as Tag new uploads or the nightly jobs. Jobs marked **Reads only** (find
 photos, look at photos, sort by style) have nothing to write.
 
 A running job shows how many items it has done, how many in all and about how

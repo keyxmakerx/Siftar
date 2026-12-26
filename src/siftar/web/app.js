@@ -485,7 +485,10 @@
     stopped_undone: "What this job did was undone, so it can't go on.",
     stopped_changed: "What it goes by changed since it was stopped (its settings, models, scores, tags or the Leave alone list). The rest wouldn't match the first part, so start a new one.",
     stopped_too_old: "Its dry run is too long ago to go by. Start a new dry run.",
+    stopped_dismissed: "You dismissed the dry run it was written from, so it can't go on. Open that dry run and press Put back first.",
     not_stoppable: "That job can't be stopped now.",
+    not_dismissable: "Only a finished dry run can be dismissed.",
+    dismissed: "You dismissed this dry run. Put it back first to write it.",
     roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
     confirm_target: "The server name you typed doesn't match. Nothing was moved.",
     network: "Couldn't reach Siftar. Check that it is running.",
@@ -1924,6 +1927,7 @@
 
   // A finished dry run you can still write: the next step is yours.
   function readyToWrite(j) {
+    if (j.dismissed) return false;
     if (j.kind === "undo") {
       return j.mode === "dry_run" && j.state === "done" && !j.replaced && !j.undone && undoParts(j.counts || {}) !== "changes nothing";
     }
@@ -2120,6 +2124,12 @@
     });
   }
 
+  // Puts a finished dry run aside without writing it. It stays in the list and
+  // Put back takes it back, so this asks nothing.
+  function dismissButton(id, run) {
+    return run("Dismiss", { kind: "g", icon: "x", title: "Put this dry run aside. Nothing is written." }, () => api(`jobs/${id}/dismiss`, {}));
+  }
+
   // The dry run and real run of one change, linked both ways.
   function pairLine(j) {
     if (j.mode === "dry_run" && j.written_as) {
@@ -2127,7 +2137,7 @@
       if (w.state === "failed") {
         return h("p.note", "Its real run, ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`),
           w.reason === "operator" ? ", was stopped by you part way." : ", didn't finish.",
-          w.can_continue ? " Open it to continue, or write this dry run again." : " You can write this dry run again.");
+          j.dismissed ? "" : w.can_continue ? " Open it to continue, or write this dry run again." : " You can write this dry run again.");
       }
       const st = w.state === "pending" ? "queued" : w.state;
       return h("p.note", "Written for real as ", h("a", { href: `#/plan/${w.id}` }, `job #${w.id}`), ` (${st}).`);
@@ -2148,6 +2158,7 @@
     if (j.state !== "done") return null;
     if (looksOnly(j)) return h("p.note", lookOnly(j) || "This job only looks. There is nothing to write.");
     if (j.mode !== "dry_run") return null;
+    if (j.dismissed) return h("p.note", j.written_as ? "You dismissed this dry run." : "You dismissed this dry run. Nothing from it was written.");
     if (j.kind === "ai_change") return h("p.note", "You answer it in ", h("a", { href: "#/settings/ai" }, "Settings > AI access"), ".");
     if (readyToWrite(j)) return h("p.note.next", `Next: review it, then ${j.kind === "undo" ? "Undo" : "Write"} for real.`);
     if (j.kind === "undo" && j.undone) return h("p.note", "Undone for real as ", h("a", { href: `#/plan/${j.undone}` }, `job #${j.undone}`), ".");
@@ -2159,7 +2170,7 @@
 
   // Everything the buttons of a job act on or quote. Its counts and reason
   // stay as they are until it moves on, and then updated_at is new.
-  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.runaway || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account} ${j.immich.accepted}` : ""].join(" ");
+  const jobNow = (j) => [j.state, j.reason || "", j.paused_again ? "again" : "", j.can_continue ? "can" : j.no_continue || "", j.dismissed ? "dismissed" : "", j.runaway || "", j.state === "running" ? "" : j.updated_at, j.immich ? `${j.immich.instance} ${j.immich.old} ${j.immich.new} ${j.immich.account} ${j.immich.accepted}` : ""].join(" ");
 
   const one = (n, word) => `${num(n)} ${Number(n) === 1 ? word : `${word}s`}`;
 
@@ -2225,7 +2236,7 @@
     const state = j.state === "failed" ? (j.reason === "operator" ? pill("Stopped") : pill("Failed", "err"))
       : j.state === "paused" ? pill("Stopped")
         : j.mode === "live" ? pill("Written", "p")
-          : looksOnly(j) || j.kind === "undo" ? null
+          : j.dismissed ? pill("Dismissed") : looksOnly(j) || j.kind === "undo" ? null
             : j.written_as ? pill(`Real run is #${j.written_as.id}`)
               : j.replaced ? pill("Replaced") : pill("Dry run only");
     const at = new Date(j.updated_at);
@@ -2279,7 +2290,7 @@
       const s = stopButton(j, run);
       if (s) acts.appendChild(s);
     }
-    if (readyToWrite(j)) acts.appendChild(linkBtn("Review", `#/plan/${j.id}`));
+    if (readyToWrite(j)) add(acts, [linkBtn("Review", `#/plan/${j.id}`), dismissButton(j.id, run)]);
     else acts.appendChild(linkBtn(j.state === "done" ? "Details" : "Open", `#/plan/${j.id}`, "o"));
     if (j.mode === "live" && ["done", "failed"].includes(j.state) && Object.keys(c).length && ["tag", "reorganize", "transfer", "ocr", "caption", "speech"].includes(j.kind)) {
       acts.appendChild(linkBtn("Undo…", "#/history", "g"));
@@ -2390,7 +2401,7 @@
     const w = p && p.written;
     const found = !!v.found.at;
     const looked = found && v.models.every(LOOKED) && v.blocked === null;
-    const previewed = looked && !!p && p.current;
+    const previewed = looked && !!p && p.current && !p.dismissed;
     const nothing = previewed && !p.tags_added && !p.tags_removed;
     const wrote = previewed && !!w && w.state === "done" && !w.undone;
     const ok = [found, looked, previewed, wrote || nothing];
@@ -2460,7 +2471,11 @@
       case "review":
         title = p.tags_added ? `${one(p.tags_added, "tag")} ready for you to check` : `${one(p.tags_removed, "tag")} to remove, for you to check`;
         say = `Worked out ${when(p.at)}, from ${items(p.checked)}. Nothing goes to Immich until you press Write for real.`;
-        acts.push(linkBtn("Review", `#/plan/${p.job}`));
+        acts.push(dismissButton(p.job, (label, opts, fn) => {
+          const b = btn(label, opts);
+          b.addEventListener("click", () => act(b, slot, async () => { await fn(); await refresh(); }));
+          return b;
+        }), linkBtn("Review", `#/plan/${p.job}`));
         break;
       case "writing":
         title = w.state === "paused" ? "Writing the tags is paused" : "Writing the tags to Immich";
@@ -2474,7 +2489,7 @@
         break;
       default:
         title = !found ? "Tag your library" : unseen ? `${items(unseen)} to look at` : "Time for a new preview";
-        say = "One button does what is missing, and stops at a preview for you to check. Nothing is written to Immich until you say so.";
+        say = `${p && p.dismissed && looked ? (w ? "You dismissed the last preview. " : "You dismissed the last preview, and nothing from it was written. ") : ""}One button does what is missing, and stops at a preview for you to check. Nothing is written to Immich until you say so.`;
         acts.push(go("Look and preview"));
     }
 
@@ -2483,7 +2498,7 @@
     const under = [
       found ? items(total) : "Not yet",
       at === 1 && !several && run && run.progress && run.progress.total ? `${Math.floor((run.progress.done / run.progress.total) * 100)}%` : v.models.length ? `${num(seen)} of ${one(v.models.length, "model")} done` : "No model yet",
-      at === 2 && busy("tag") ? "Working" : previewed ? `${num((p.tags_added || 0) + (p.tags_removed || 0))} changes` : p ? "Out of date" : "Not yet",
+      at === 2 && busy("tag") ? "Working" : previewed ? `${num((p.tags_added || 0) + (p.tags_removed || 0))} changes` : p ? (p.dismissed ? "Dismissed" : "Out of date") : "Not yet",
       wrote ? "Written" : nothing ? "Nothing to write" : v.next === "writing" ? "Writing" : previewed && w && w.undone ? "Undone" : "After your OK",
     ];
     const names = ["Find photos", "Models look", "Preview", "Write to Immich"];
@@ -2503,7 +2518,7 @@
       h("summary", `What each model has looked at (${num(seen)} of ${num(v.models.length)} done)`),
       h("div.looks", ...v.models.map((m) => lookLine(m)),
         v.not_mapped.length ? h("p.note.warn", `Switched on, but your tag mapping file has no lines for ${v.not_mapped.length === 1 ? "it" : "them"}: ${v.not_mapped.join(", ")}. ${v.not_mapped.length === 1 ? "It adds" : "They add"} no tags.`) : null)) : null;
-    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${(v.stopped || []).map((x) => x.job).join(" ")} ${(several ? runs : run ? [run] : []).map((j) => `${j.id} ${jobNow(j)}${j.stopping ? " stopping" : ""}`).join(" ")}` },
+    return h("section.card.hero", { "data-k": "steps", "data-v": `${v.instance} ${v.next} ${p ? p.job : ""} ${(v.stopped || []).map((x) => x.job).join(" ")} ${(several ? runs : run ? [run] : []).map((j) => `${j.id} ${jobNow(j)}${j.stopping ? " stopping" : ""}`).join(" ")}` },
       h("div.head", h("div.lead", h("h2", title), h("p", say)), h("div.end", ...acts)),
       slot, track, moving, looks);
   }
@@ -3061,7 +3076,10 @@
 
     const tripped = p.checks.find((x) => x.state === "tripped");
     const written = j.written_as && j.written_as.state !== "failed" ? j.written_as : null;
-    if (!isUndo && j.mode === "dry_run" && WRITABLE.has(j.kind)) {
+    const dry = j.mode === "dry_run" && j.state === "done" && (isUndo || WRITABLE.has(j.kind));
+    if (j.dismissed) actions.push(run("Put back", { kind: "o", icon: "undo" }, () => api(`jobs/${jid}/dismiss`, { dismissed: false })));
+    else if (dry && !written && !(isUndo ? undoParts(c) === "changes nothing" : nothingToWrite(j))) actions.push(dismissButton(jid, run));
+    if (!isUndo && j.mode === "dry_run" && WRITABLE.has(j.kind) && !j.dismissed) {
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = nothingToWrite(j);
       const reason = written ? `Already written for real as job #${written.id}.`
@@ -3101,7 +3119,7 @@
       actions.push(w);
     }
 
-    if (isUndo && j.target && j.state === "done" && j.mode === "dry_run") {
+    if (isUndo && j.target && j.state === "done" && j.mode === "dry_run" && !j.dismissed) {
       const target = Number(j.target);
       const u = btn("Undo for real", { kind: "x", disabled: S.status.paused });
       u.addEventListener("click", () => act(u, slot, async () => {
@@ -3128,7 +3146,8 @@
 
     const out = [headBar(title, ...actions)];
     const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
-    if (changes) { /* the result card below says it */ }
+    if (j.dismissed) out.push(h("p.say", `You dismissed this dry run, so it no longer waits for you.${j.written_as ? "" : " Nothing from it was written."} Put back makes it ready to ${isUndo ? "undo" : "write"} again.`));
+    else if (changes) { /* the result card below says it */ }
     else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", lookOnly(j) || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));
     else if (j.state === "done" && isUndo && j.mode === "dry_run") {
