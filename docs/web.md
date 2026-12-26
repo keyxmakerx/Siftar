@@ -70,7 +70,10 @@ press **Dismiss**, on Overview, on Jobs or on its page: it stops waiting for
 you, nothing is written, and Overview offers **Look and preview** again. It
 stays under **Earlier** on Jobs, and **Put back** on its page makes it ready to
 write again. A dismissed dry run also doesn't count where Siftar wants to see a
-recent dry run first, such as Tag new uploads or the nightly jobs. Jobs marked **Reads only** (find
+recent dry run first, such as Tag new uploads or the nightly jobs. Dismissing is
+no answer, though: if the dry run asks about a tag on nearly everything, that
+still holds up real runs by the same rules and switching on Tag new uploads,
+until you answer on its page or a newer dry run is done. Jobs marked **Reads only** (find
 photos, look at photos, sort by style) have nothing to write.
 
 A running job shows how many items it has done, how many in all and about how

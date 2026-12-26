@@ -257,9 +257,10 @@ def recent_dry_run(
 ) -> bool:
     """True if a dry run of ``kind`` with the same rules finished within ``max_age_h``,
     nothing came off the leave-alone list since, and the operator answered what it
-    asked (tagging/runaway.py). One the operator dismissed counts as never run.
-    ``also``: other servers whose list counts (a
-    transfer reads one server and writes to another)."""
+    asked (tagging/runaway.py). One the operator dismissed counts as never run,
+    except that a question it asks still holds until it is answered or a newer dry
+    run is done. ``also``: other servers whose list counts (a transfer reads one
+    server and writes to another)."""
     from .tagging import runaway
 
     row = conn.execute(
@@ -268,6 +269,8 @@ def recent_dry_run(
         (kind.value, JobMode.DRY_RUN.value, instance, JobState.DONE.value, rules_version),
     ).fetchone()
     if row is None:
+        return False
+    if kind is JobKind.TAG and runaway.asks(conn, instance, rules_version):
         return False
     if any(leave_store.loosened_since(conn, i, row["updated_at"]) for i in (instance, *also)):
         return False  # it didn't show what happens to items let go since

@@ -3146,7 +3146,7 @@
 
     const out = [headBar(title, ...actions)];
     const changes = ["tag", "reorganize"].includes(j.kind) && j.state === "done";
-    if (j.dismissed) out.push(h("p.say", `You dismissed this dry run, so it no longer waits for you.${j.written_as ? "" : " Nothing from it was written."} Put back makes it ready to ${isUndo ? "undo" : "write"} again.`));
+    if (j.dismissed) out.push(h("p.say", `You dismissed this dry run, so it no longer waits for you.${j.written_as ? "" : " Nothing from it was written."} Put back makes it ready to ${isUndo ? "undo" : "write"} again.${j.runaway === "ask" ? " Its question about a tag still waits for your answer, or for a newer dry run: until then Siftar writes no tags by the same rules." : ""}`));
     else if (changes) { /* the result card below says it */ }
     else if (j.state === "done" && looksOnly(j)) out.push(h("p.say", lookOnly(j) || "This job only looks. There is nothing to write."));
     else if (j.state === "done" && j.mode === "dry_run" && !isUndo) out.push(h("p.say", writeSentence(j)));

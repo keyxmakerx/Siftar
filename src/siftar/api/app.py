@@ -498,7 +498,11 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_write(conn, request, body):  # noqa: ANN001, ANN202
         wb = WriteBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
-        if runaway.unanswered(conn, r):
+        if runaway.unanswered(conn, r) or (
+            # A newer dry run of the same rules asks, also if it was dismissed.
+            r["kind"] == JobKind.TAG.value
+            and runaway.asks(conn, r["instance"], str(r["rules_version"]))
+        ):
             return _err("tags_unanswered", 409)
         if runaway.left_out(conn, r):
             return _err("tags_left_out", 409)

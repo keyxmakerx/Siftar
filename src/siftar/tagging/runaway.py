@@ -196,10 +196,11 @@ def left_out(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 
 def asks(conn: sqlite3.Connection, instance: str, rules_version: str) -> bool:
-    """Whether the newest finished tag dry run of these rules waits for an answer."""
+    """Whether the newest finished tag dry run of these rules waits for an answer.
+    A dismissed one counts too: putting it aside is no answer."""
     row = conn.execute(
         "SELECT * FROM jobs WHERE kind = 'tag' AND mode = 'dry_run' AND instance = ?"
-        " AND state = 'done' AND rules_version = ? AND dismissed_at IS NULL"
+        " AND state = 'done' AND rules_version = ?"
         " ORDER BY id DESC LIMIT 1",
         (instance, rules_version),
     ).fetchone()
