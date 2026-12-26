@@ -1012,4 +1012,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, tag)
     ) WITHOUT ROWID
     """,
+    # 32: where the operator's browser finds an Immich server, for links on the
+    # web page. NULL: the address Siftar uses itself. Works for servers from the
+    # settings file too, so it isn't in "servers".
+    """
+    ALTER TABLE instances ADD COLUMN open_url TEXT
+    """,
 ]
