@@ -139,9 +139,15 @@ def fingerprint(conn: sqlite3.Connection, cfg: Config, instance: str) -> tuple[s
 
 
 def passed_dry_run(
-    conn: sqlite3.Connection, cfg: Config, instance: str, fp: tuple[str, str]
+    conn: sqlite3.Connection,
+    cfg: Config,
+    instance: str,
+    fp: tuple[str, str],
+    *,
+    dismissed: bool = False,
 ) -> sqlite3.Row | None:
-    """The newest finished tag dry run of this fingerprint, if recent enough."""
+    """The newest finished tag dry run of this fingerprint, if recent enough.
+    ``dismissed``: also one the operator put aside."""
     rows = conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
         " AND rules_version = ? ORDER BY id DESC LIMIT 50",
@@ -149,12 +155,23 @@ def passed_dry_run(
     ).fetchall()
     limit = _dt.timedelta(hours=cfg.tagging.dry_run_max_age_h)
     for r in rows:
+        if r["dismissed_at"] is not None and not dismissed:
+            continue
         if json.loads(r["params"] or "{}").get("models") != fp[1]:
             continue
         if _now() - _ts(r["updated_at"]) <= limit:
             return r
         return None  # the newest match is too old; older ones are older still
     return None
+
+
+def _asking(
+    conn: sqlite3.Connection, cfg: Config, instance: str, fp: tuple[str, str]
+) -> sqlite3.Row | None:
+    """The newest such dry run, if it waits for an answer about a tag. Dismissing
+    it is no answer, so an older dry run doesn't count instead."""
+    row = passed_dry_run(conn, cfg, instance, fp, dismissed=True)
+    return row if row is not None and runaway.unanswered(conn, row) else None
 
 
 def start_cursor(conn: sqlite3.Connection, instance: str) -> str | None:
@@ -212,11 +229,11 @@ def _stop_and_release(conn: sqlite3.Connection, job_ids: Iterable[int]) -> None:
 def switch_on(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]:
     """Switch on (or approve again after a change). Raises CannotSwitchOn."""
     fp = fingerprint(conn, cfg, instance)
+    if _asking(conn, cfg, instance, fp) is not None:
+        raise CannotSwitchOn(Refused.TAGS_UNANSWERED)
     dry = passed_dry_run(conn, cfg, instance, fp)
     if dry is None:
         raise CannotSwitchOn(Refused.DRY_RUN_REQUIRED)
-    if runaway.unanswered(conn, dry):
-        raise CannotSwitchOn(Refused.TAGS_UNANSWERED)
     st = load(conn, instance)
     if st.get("cursor") is None:
         start = start_cursor(conn, instance)
@@ -933,12 +950,13 @@ def view(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]
     dry_run: int | None = None
     try:
         fp = fingerprint(conn, cfg, instance)
-        dry = passed_dry_run(conn, cfg, instance, fp)
+        asking = _asking(conn, cfg, instance, fp)
+        dry = asking or passed_dry_run(conn, cfg, instance, fp)
         if dry is None:
             refused = Refused.DRY_RUN_REQUIRED.value
         else:
             dry_run = int(dry["id"])
-            if runaway.unanswered(conn, dry):
+            if asking is not None:
                 refused = Refused.TAGS_UNANSWERED.value
             elif st.get("cursor") is None and start_cursor(conn, instance) is None:
                 refused = Refused.NEEDS_BACKFILL.value

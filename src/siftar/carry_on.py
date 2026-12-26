@@ -110,6 +110,8 @@ def refusal(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row) -> str | No
     live = row["mode"] == JobMode.LIVE.value
     if live and _undone(conn, row):
         return "stopped_undone"
+    if live and _dismissed(conn, row):
+        return "stopped_dismissed"
     if outdated(conn, cfg, row):
         return "stopped_changed"
     if live:
@@ -270,6 +272,16 @@ def _replaced(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
         conn.execute(
             "SELECT 1 FROM jobs WHERE from_job = ? AND id > ? LIMIT 1",
             (row["from_job"], row["id"]),
+        ).fetchone()
+        is not None
+    )
+
+
+def _dismissed(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """The operator put aside the dry run this real run was written from."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM jobs WHERE id = ? AND dismissed_at IS NOT NULL", (row["from_job"],)
         ).fetchone()
         is not None
     )

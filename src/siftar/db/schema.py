@@ -1018,4 +1018,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE instances ADD COLUMN open_url TEXT
     """,
+    # 33: when the operator put a finished dry run aside without writing it (see
+    # jobs.dismiss). It stays "done", but no longer waits for a review or counts
+    # as a dry run they have seen and agreed with. NULL: not put aside.
+    """
+    ALTER TABLE jobs ADD COLUMN dismissed_at TEXT
+    """,
 ]

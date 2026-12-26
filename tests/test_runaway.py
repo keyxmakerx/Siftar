@@ -16,12 +16,22 @@ from siftar.api.app import create_app
 from siftar.config import Config
 from siftar.db import tx, utcnow
 from siftar.instances import make_client
-from siftar.jobs import JobState, ask_stop, job_row
+from siftar.jobs import (
+    JobKind,
+    JobMode,
+    JobState,
+    ask_stop,
+    create_job,
+    dismiss,
+    job_row,
+    recent_dry_run,
+    set_state,
+)
 from siftar.leave import store as leave_store
 from siftar.rails import PauseReason, RailTripped, SameTagNote, SameTagStop
 from siftar.tagging import layer as tag_layer
 from siftar.tagging import runaway
-from siftar.tagging.job import DryRunRequired, TagsUnanswered, tag_rules_version
+from siftar.tagging.job import DryRunRequired, TagsUnanswered, run_tag_job, tag_rules_version
 from siftar.tagging.undo import run_undo
 from siftar.testing.mock_immich import CANARY, MockImmich
 from siftar.worker import run_one
@@ -417,6 +427,72 @@ def test_uploads_wait_for_the_answer(cfg, conn, breaker, clock, tmp_path):
         autotag.switch_on(conn, e.cfg, "main")
     say(conn, row["id"], SKY, runaway.Answer.RIGHT)
     autotag.switch_on(conn, e.cfg, "main")
+
+
+def test_dismissing_is_no_answer(cfg, conn, breaker, clock, tmp_path):
+    """An older dry run that asked nothing doesn't count while the newest one,
+    dismissed, still asks."""
+    e = _make_env(cfg, conn, breaker, clock, tmp_path)
+    e.backfill()
+    old = conn.execute(
+        "SELECT * FROM jobs WHERE kind = 'tag' AND mode = 'dry_run' ORDER BY id DESC"
+    ).fetchone()
+    version = old["rules_version"]
+    http = TestClient(create_app(e.cfg, admin_key=KEY))
+
+    def newer(asks: bool) -> int:
+        params = json.loads(old["params"])
+        if asks:
+            params["runaway"] = {"items": 9, "tags": [[SKY, 9, []]]}
+        jid = create_job(
+            conn,
+            JobKind.TAG,
+            JobMode.DRY_RUN,
+            instance="main",
+            rules_version=version,
+            params=params,
+        )
+        with tx(conn):
+            set_state(conn, jid, JobState.DONE)
+        return jid
+
+    def put_aside(jid: int, on: bool = True) -> None:
+        with tx(conn):
+            dismiss(conn, jid, on)
+
+    def held() -> bool:
+        no = not recent_dry_run(conn, JobKind.TAG, "main", version, 72)
+        assert runaway.asks(conn, "main", version) is no
+        assert (e.view()["refused"] == "tags_unanswered") is no
+        if no:
+            with pytest.raises(autotag.CannotSwitchOn) as exc:
+                autotag.switch_on(conn, e.cfg, "main")
+            assert exc.value.reason is autotag.Refused.TAGS_UNANSWERED
+            # Nor can the older dry run be written, from the page or by command.
+            r = http.post(f"/api/jobs/{old['id']}/write", headers=AUTH, json={})
+            assert (r.status_code, r.json()) == (409, {"error": "tags_unanswered"})
+            with pytest.raises(TagsUnanswered):
+                run_tag_job(conn, e.cfg, "main", e.client, live=True, **e.kw())
+        return no
+
+    assert not held()
+    asking = newer(asks=True)
+    assert held()
+    put_aside(asking)
+    assert held() and e.view()["dry_run"] == asking  # the page to answer on
+
+    # An answer on the dismissed run frees it; taking that back holds again.
+    say(conn, asking, SKY, runaway.Answer.RIGHT)
+    assert not held()
+    say(conn, asking, SKY, None)
+    assert held()
+    # So does a newer dry run that asks nothing.
+    newer(asks=False)
+    assert not held()
+    autotag.switch_on(conn, e.cfg, "main")
+    r = http.post(f"/api/jobs/{old['id']}/write", headers=AUTH, json={})
+    assert r.status_code == 201
+    http.close()
 
 
 def test_the_migration(tmp_path, monkeypatch):
