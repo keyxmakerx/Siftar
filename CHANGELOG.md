@@ -8,6 +8,12 @@ notes on the GitHub releases page.
 ## [Unreleased]
 
 ### Added
+- **Danger zone** in Settings. **Clear previews** removes dry runs you never
+  wrote for real. **Clear everything** makes Siftar forget your library, scores,
+  jobs and answers, and keeps your settings and the tags you taught. Neither
+  changes anything in Immich, and changes that are still in Immich can still be
+  undone afterwards. Clearing everything asks for your password, and switches off
+  tagging and sorting new uploads until you have looked at a new dry run.
 - Settings > Immich servers has a **Browser address** for each server: where you
   open Immich yourself, like `https://photos.example.com`. It works for servers
   from the settings file too, and can be undone.
