@@ -493,14 +493,14 @@ def test_the_dismissed_migration(tmp_path, monkeypatch):
     from siftar.db.schema import MIGRATIONS
 
     c = db.connect(tmp_path / "old.db")
-    monkeypatch.setattr(db, "MIGRATIONS", MIGRATIONS[:31])
-    monkeypatch.setattr(db, "SCHEMA_VERSION", 31)
-    assert db.migrate(c) == 31
+    monkeypatch.setattr(db, "MIGRATIONS", MIGRATIONS[:32])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 32)
+    assert db.migrate(c) == 32
     c.execute(
         "INSERT INTO jobs(kind, mode, state, created_at, updated_at)"
         " VALUES ('tag', 'dry_run', 'done', 'x', 'x')"
     )
     monkeypatch.undo()
-    assert db.migrate(c) == len(MIGRATIONS) - 31
+    assert db.migrate(c) == len(MIGRATIONS) - 32
     assert c.execute("SELECT dismissed_at FROM jobs").fetchone()[0] is None
     c.close()

@@ -1012,7 +1012,13 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (instance, tag)
     ) WITHOUT ROWID
     """,
-    # 32: when the operator put a finished dry run aside without writing it (see
+    # 32: where the operator's browser finds an Immich server, for links on the
+    # web page. NULL: the address Siftar uses itself. Works for servers from the
+    # settings file too, so it isn't in "servers".
+    """
+    ALTER TABLE instances ADD COLUMN open_url TEXT
+    """,
+    # 33: when the operator put a finished dry run aside without writing it (see
     # jobs.dismiss). It stays "done", but no longer waits for a review or counts
     # as a dry run they have seen and agreed with. NULL: not put aside.
     """

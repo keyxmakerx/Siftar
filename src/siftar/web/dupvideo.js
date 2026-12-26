@@ -6,7 +6,7 @@
 "use strict";
 
 (window.siftarPages = window.siftarPages || []).push((app) => {
-  const { h, btn, pill, num, when, api, act, confirmDialog, checkLine, render, S } = app;
+  const { h, btn, pill, num, when, api, act, confirmDialog, checkLine, render, immichUrl } = app;
 
   const videos = (n) => `${num(n)} ${n === 1 ? "video" : "videos"}`;
 
@@ -29,11 +29,11 @@
   }
 
   function videoLine(inst, v, extra) {
-    const url = (S.status?.instances || []).find((i) => i.id === inst)?.url;
+    const url = immichUrl(inst);
     const dims = v.width && v.height ? `${v.width} × ${v.height}` : "dimensions not known";
     return h("li.dupv",
       h("span", `${long(v.length)} long, ${big(v.size)}, ${dims}`),
-      url ? h("a", { href: `${url.replace(/\/+$/, "")}/photos/${v.id}`, target: "_blank", rel: "noreferrer" }, "Open in Immich") : h("span.note", v.id),
+      url ? h("a", { href: `${url}/photos/${v.id}`, target: "_blank", rel: "noreferrer" }, "Open in Immich") : h("span.note", v.id),
       extra || null);
   }
 

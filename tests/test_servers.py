@@ -381,3 +381,132 @@ def test_canary_key_and_url_stay_out_of_logs_audit_and_errors(web, cfg, conn, lo
         assert canary_key not in text and canary_url not in text and "canary" not in text.lower()
     for text in [changes, *bodies[4:]]:
         assert canary_key not in text  # the URL is the operator's own setting, shown to them
+
+
+# -- the address for opening a server in a browser ---------------------------------
+
+OPEN = "https://photos.example.com"
+
+
+def _link(http, name, url):
+    return http.post(f"/api/servers/{name}/link", headers=AUTH, json={"open_url": url})
+
+
+def _opens(http):
+    """Per server: what Settings shows, and where links on the page go."""
+    saved = http.get("/api/servers", headers=AUTH).json()["servers"]
+    status = http.get("/api/status", headers=AUTH).json()["instances"]
+    return {s["id"]: (s["open_url"], i["open_url"]) for s, i in zip(saved, status, strict=True)}
+
+
+def test_browser_address_for_a_file_server_and_undo(web, cfg, conn):
+    http, _, _, _ = web
+    own = cfg.instance("main").url
+    assert _opens(http) == {"main": (None, own)}
+    # Pasted from the browser's address bar: only the server's part is kept.
+    r = _link(http, "main", f" {OPEN}/photos/abc?at=1#x ")
+    assert r.status_code == 200
+    first = r.json()["change"]
+    assert _opens(http) == {"main": (OPEN, OPEN)}
+    # Siftar's own calls still go to the server's own address.
+    assert ss.effective(cfg, conn).instance("main").url == own
+    assert _link(http, "main", OPEN).json()["change"] is None  # no change, no record
+
+    second = _link(http, "main", "").json()["change"]
+    assert _opens(http) == {"main": (None, own)}
+    r = http.post(f"/api/servers/changes/{first}/undo", headers=AUTH, json={})
+    assert r.status_code == 409 and r.json()["error"] == "server_changed_since"
+    r = http.post(f"/api/servers/changes/{second}/undo", headers=AUTH, json={})
+    assert r.status_code == 200
+    assert _opens(http) == {"main": (OPEN, OPEN)}
+    kinds = [
+        (c["kind"], c["link"]) for c in http.get("/api/servers", headers=AUTH).json()["changes"]
+    ]
+    assert kinds == [("undo", True), ("link", True), ("link", True)]
+
+
+def test_browser_address_rules(web, conn, logbuf):
+    http, _, _, _ = web
+    bad = (
+        "javascript:alert(1)",
+        "photos.example.com",
+        "https://",
+        "https://user:hunter2@photos.example.com",
+        "https://photos.example.com:99999",
+        "https://photos example.com",
+    )
+    for url in bad:
+        r = _link(http, "main", url)
+        assert r.status_code == 409 and r.json() == {"error": "open_url_policy"}, url
+    assert _link(http, "nope", OPEN).status_code == 404
+    assert not conn.execute("SELECT * FROM server_changes").fetchall()
+    # Plain http is fine for any name: only a browser goes there.
+    for url in ("http://photos.example.com:8080", "http://[fd00::1]:2283"):
+        assert _link(http, "main", url).status_code == 200
+        assert _opens(http)["main"] == (url, url)
+        assert url not in logbuf.getvalue()
+
+
+def test_browser_address_when_adding_and_its_own_undo(web, conn):
+    http, checks, _, _ = web
+    cid = http.post(
+        "/api/servers/check",
+        headers=AUTH,
+        json={"name": "archive", "adding": True, "url": URL, "api_key": NEW_KEY},
+    ).json()["check"]
+    checks()
+    body = {"name": "archive", "check": cid, "roles": ["target"]}
+    r = http.post("/api/servers", headers=AUTH, json={**body, "open_url": "ftp://x"})
+    assert r.status_code == 409 and r.json()["error"] == "open_url_policy"
+    r = http.post("/api/servers", headers=AUTH, json={**body, "open_url": OPEN})
+    assert r.status_code == 201
+    added = r.json()["change"]
+    assert _opens(http)["archive"] == (OPEN, OPEN)
+
+    # An edit leaves the address alone.
+    cid = http.post("/api/servers/check", headers=AUTH, json={"name": "archive"}).json()["check"]
+    checks()
+    r = http.post(
+        "/api/servers", headers=AUTH, json={"name": "archive", "check": cid, "roles": ["tag"]}
+    )
+    edited = r.json()["change"]
+    assert _opens(http)["archive"] == (OPEN, OPEN)
+
+    # A newer browser address doesn't stand in the way of undoing the edit, or the reverse.
+    link = _link(http, "archive", "").json()["change"]
+    for change in (edited, link):
+        r = http.post(f"/api/servers/changes/{change}/undo", headers=AUTH, json={})
+        assert r.status_code == 200, r.text
+    assert _opens(http)["archive"] == (OPEN, OPEN)
+    assert conn.execute("SELECT roles FROM servers").fetchone()[0] == '["target"]'
+    r = http.post(f"/api/servers/changes/{added}/undo", headers=AUTH, json={})
+    assert r.json()["error"] == "server_changed_since"
+
+
+def test_every_link_into_immich_uses_the_browser_address():
+    from pathlib import Path
+
+    import siftar.web
+
+    folder = Path(siftar.web.__path__[0])
+    for f in folder.glob("*.js"):
+        text = f.read_text()
+        assert "?.url" not in text and "inst.url" not in text, f.name
+        for line in text.splitlines():
+            if "/photos/${" in line or "/people/${" in line or "/${PATH[" in line:
+                assert "`${url}/" in line, f.name
+
+
+def test_browser_address_migration(tmp_path, monkeypatch):
+    import siftar.db as db
+    from siftar.db.schema import MIGRATIONS
+
+    c = db.connect(tmp_path / "old.db")
+    monkeypatch.setattr(db, "MIGRATIONS", MIGRATIONS[:31])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 31)
+    assert db.migrate(c) == 31
+    c.execute("INSERT INTO instances(id) VALUES ('main')")
+    monkeypatch.undo()
+    assert db.migrate(c) == len(MIGRATIONS) - 31
+    assert ss.open_urls(c) == {}
+    c.close()

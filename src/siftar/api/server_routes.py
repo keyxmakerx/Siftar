@@ -41,6 +41,12 @@ class SaveBody(_Body):
     confirm_name: str | None = Field(None, max_length=64)
     # Optional: the machine-learning service's address. Left out: keep; "": remove.
     ml_url: str | None = Field(None, max_length=2048)
+    # Optional: where links to it open. Left out: keep; "": the server's own address.
+    open_url: str | None = Field(None, max_length=2048)
+
+
+class LinkBody(_Body):
+    open_url: str = Field(max_length=2048)
 
 
 class AcceptBody(_Body):
@@ -98,10 +104,19 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
                 roles=sb.roles,
                 confirm_name=sb.confirm_name,
                 ml_url=(sb.ml_url or "").strip() if "ml_url" in sb.model_fields_set else ss.KEEP,
+                open_url=(sb.open_url or "") if "open_url" in sb.model_fields_set else ss.KEEP,
             )
         except ss.Refused as exc:
             return refused(exc)
         return JSONResponse({"change": change, "server": sb.name}, status_code=201)
+
+    def post_link(conn, request, body):  # noqa: ANN001, ANN202
+        name = request.path_params.get("name", "")
+        try:
+            change = ss.set_open_url(cfg, conn, name, LinkBody.model_validate(body).open_url)
+        except ss.Refused as exc:
+            return refused(exc)
+        return JSONResponse({"change": change, "server": name})
 
     def post_accept(conn, request, body):  # noqa: ANN001, ANN202
         ab = AcceptBody.model_validate(body)
@@ -142,6 +157,7 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         Route("/api/servers/checks/{id}", endpoint(get_check)),
         Route("/api/servers/patches", endpoint(post_patches), methods=["POST"]),
         Route("/api/servers/{name}/accept", endpoint(post_accept), methods=["POST"]),
+        Route("/api/servers/{name}/link", endpoint(post_link), methods=["POST"]),
         Route("/api/servers/{name}/remove", endpoint(post_remove), methods=["POST"]),
         Route("/api/servers/changes/{id}/undo", endpoint(post_undo), methods=["POST"]),
     ]
