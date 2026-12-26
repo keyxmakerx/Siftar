@@ -19,6 +19,9 @@ Every write follows the same rails as the rest of Siftar:
   worker (a newer patch, if that is switched on) or accepted by the operator; both are changes here.
 * **Undo.** A change can be undone while the server is still as it left it;
   undo is a change of its own. An Immich update can't be undone from here.
+
+The address for opening a server in a browser (``open_url``) is separate: Siftar
+never calls it, so it needs no test, and its changes are undone on their own.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from . import safelog
-from .config import Config, InstanceConfig, Role, check_instance_url
+from .config import Config, InstanceConfig, Role, browser_origin, check_instance_url
 from .db import kv_get, tx, utcnow
 from .failures import SiftarError
 from .health import BreakerConfig, CircuitBreaker
@@ -75,6 +78,7 @@ class Kind(enum.StrEnum):
     UNDO = "undo"
     VERSION = "version"  # an Immich update, accepted by the operator
     PATCH = "patch"  # a small one, taken over by the worker
+    LINK = "link"  # the address for opening it in a browser
 
 
 class CheckCode(enum.StrEnum):
@@ -122,6 +126,14 @@ def effective(cfg: Config, conn: sqlite3.Connection) -> Config:
     return cfg.model_copy(update={"instances": merged})
 
 
+def open_urls(conn: sqlite3.Connection) -> dict[str, str]:
+    """Browser addresses by server, for those that have one of their own."""
+    return {
+        r["id"]: r["open_url"]
+        for r in conn.execute("SELECT id, open_url FROM instances WHERE open_url IS NOT NULL")
+    }
+
+
 def keyring_ready(conn: sqlite3.Connection) -> bool:
     return keyring_public(conn) is not None
 
@@ -132,6 +144,7 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
     kid = keyring_id(pub) if pub else None
     eff = effective(cfg, conn)
     hl = health(conn, cfg)
+    opens = open_urls(conn)
     pins = {r["id"]: r for r in conn.execute("SELECT id, server_version, key_owner FROM instances")}
     out = []
     for i in eff.instances:
@@ -145,6 +158,7 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
                 "id": i.name,
                 "url": i.url,
                 "ml_url": i.ml_url,
+                "open_url": opens.get(i.name),
                 "roles": [r.value for r in i.roles],
                 "source": "web" if i.from_web else "file",
                 "key": key,
@@ -160,6 +174,7 @@ def listing(cfg: Config, conn: sqlite3.Connection) -> dict[str, Any]:
             "at": r["at"],
             "instance": r["instance"],
             "kind": r["kind"],
+            "link": _is_link(r),
             "undone": r["undone_by"] is not None,
             "can_undo": _undo_refusal(conn, r) is None,
             "versions": _versions(r),
@@ -533,6 +548,51 @@ def waiting_on(conn: sqlite3.Connection, name: str) -> list[int]:
     return out
 
 
+def _is_link(r: sqlite3.Row) -> bool:
+    """Whether a change, or the undo of one, was about the browser address."""
+    return "open_url" in json.loads(r["after"])
+
+
+def _link(conn: sqlite3.Connection, name: str) -> dict[str, Any]:
+    r = conn.execute("SELECT open_url FROM instances WHERE id = ?", (name,)).fetchone()
+    return {"open_url": r["open_url"] if r else None}
+
+
+def _apply_link(conn: sqlite3.Connection, name: str, snap: dict[str, Any]) -> None:
+    ensure_row(conn, name)
+    conn.execute("UPDATE instances SET open_url = ? WHERE id = ?", (snap["open_url"], name))
+
+
+def _read_link(url: str) -> dict[str, Any]:
+    """What was typed, as a snapshot. Empty: none. Any page of Immich will do:
+    only the part up to its path is kept."""
+    try:
+        return {"open_url": browser_origin(url) if url.strip() else None}
+    except ValueError:
+        raise Refused("open_url_policy") from None
+
+
+def _change_link(conn: sqlite3.Connection, name: str, after: dict[str, Any]) -> int | None:
+    """Call inside a transaction. None if it is so already."""
+    before = _link(conn, name)
+    if before == after:
+        return None
+    _apply_link(conn, name, after)
+    return _record(conn, name, Kind.LINK, before, after)
+
+
+def set_open_url(cfg: Config, conn: sqlite3.Connection, name: str, url: str) -> int | None:
+    """Set where links to this server open; empty goes back to its own address.
+    Returns the change id, or None if nothing changed."""
+    effective(cfg, conn).instance(name)  # KeyError -> not found
+    after = _read_link(url)
+    with tx(conn):
+        change = _change_link(conn, name, after)
+    if change is not None:
+        safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=Kind.LINK)
+    return change
+
+
 def _passed_check(conn: sqlite3.Connection, check_id: int, name: str) -> sqlite3.Row:
     """A test of ``name`` that passed lately and wasn't used yet, or Refused."""
     chk = conn.execute("SELECT * FROM server_checks WHERE id = ?", (check_id,)).fetchone()
@@ -558,12 +618,14 @@ def save(
     roles: list[Role],
     confirm_name: str | None = None,
     ml_url: str | None = KEEP,
+    open_url: str = KEEP,
 ) -> int:
     """Add or edit a server from a passed connection test. Returns the change id.
 
     ``ml_url`` is the address of the server's machine-learning service, used
     to sort items by style (see routing/). Left out: keep what is saved; empty:
     remove it. It follows the same address rules as the server's own address.
+    ``open_url`` is as in ``set_open_url``; left out, it stays as it is.
     """
     if not roles:
         raise Refused("roles_required")
@@ -575,6 +637,7 @@ def save(
         ml_url = ml_url.rstrip("/")
     elif ml_url is not KEEP:
         ml_url = None
+    link = _read_link(open_url) if open_url is not KEEP else None
     eff = effective(cfg, conn)
     known = next((i for i in eff.instances if i.name == name), None)
     with tx(conn):
@@ -612,6 +675,8 @@ def save(
         kind = Kind.ADD if known is None else Kind.EDIT
         _apply(conn, name, after)
         change = _record(conn, name, kind, before, after)
+        if link is not None:
+            _change_link(conn, name, link)
         conn.execute("UPDATE server_checks SET used_by = ? WHERE id = ?", (change, check_id))
     safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=kind)
     return change
@@ -713,16 +778,24 @@ def _undo_refusal(conn: sqlite3.Connection, r: sqlite3.Row) -> str | None:
         return "server_undo_of_undo"
     if r["kind"] in (Kind.VERSION, Kind.PATCH):
         return "server_version"  # Immich itself has moved on
-    later = conn.execute(
-        "SELECT kind FROM server_changes WHERE instance = ? AND id > ?",
-        (r["instance"], r["id"]),
-    ).fetchall()
+    link = _is_link(r)
+    later = [
+        x
+        for x in conn.execute(
+            "SELECT kind, after FROM server_changes WHERE instance = ? AND id > ?",
+            (r["instance"], r["id"]),
+        )
+        if _is_link(x) == link
+    ]
     if any(x["kind"] in (Kind.VERSION, Kind.PATCH) for x in later):
         return "server_updated_since"  # and that one can't be undone first
     if later:
         return "server_changed_since"
-    if _snapshot(conn, r["instance"]) != json.loads(r["after"]):
+    now = _link(conn, r["instance"]) if link else _snapshot(conn, r["instance"])
+    if now != json.loads(r["after"]):
         return "server_changed_since"
+    if link:
+        return None
     if _gone(json.loads(r["before"])) and in_use(conn, r["instance"]):
         return "in_use"
     return None
@@ -739,7 +812,7 @@ def undo(conn: sqlite3.Connection, change_id: int) -> int:
             raise Refused(why)
         name = r["instance"]
         before, after = json.loads(r["before"]), json.loads(r["after"])
-        _apply(conn, name, before)
+        (_apply_link if _is_link(r) else _apply)(conn, name, before)
         new = _record(conn, name, Kind.UNDO, after, before)
         conn.execute("UPDATE server_changes SET undone_by = ? WHERE id = ?", (new, change_id))
     safelog.emit(SERVER_CHANGED, instance=Ref(name), kind=Kind.UNDO)

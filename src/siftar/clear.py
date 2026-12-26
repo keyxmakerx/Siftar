@@ -372,6 +372,7 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
         if (t, col) not in _LOOSE:
             found = conn.execute(f"SELECT DISTINCT {col} FROM {t} WHERE {col} IS NOT NULL")  # noqa: S608
             keep |= {int(r[0]) for r in found}
+    keep |= _waiting_for_answer(conn)
     newest: set[tuple[str, str, str]] = set()
     nightly = _nightly(conn)
     for r in rows:
@@ -382,6 +383,27 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
             newest.add(about)
             keep.add(int(r["id"]))
     return [int(r["id"]) for r in rows if int(r["id"]) not in keep]
+
+
+def _waiting_for_answer(conn: sqlite3.Connection) -> set[int]:
+    """The newest tag dry run of each server, rules and models, if it still asks
+    about a tag on nearly everything. Without it, an older one that asked
+    nothing would allow a real run."""
+    from .tagging import runaway
+
+    seen: set[tuple[str, str | None, str]] = set()
+    out: set[int] = set()
+    for r in conn.execute(
+        "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND state = ? ORDER BY id DESC",
+        (JobKind.TAG.value, JobMode.DRY_RUN.value, JobState.DONE.value),
+    ).fetchall():
+        models = str(json.loads(r["params"] or "{}").get("models"))
+        about = (r["instance"], r["rules_version"], models)
+        if about not in seen:
+            seen.add(about)
+            if runaway.unanswered(conn, r):
+                out.add(int(r["id"]))
+    return out
 
 
 def _nightly(conn: sqlite3.Connection) -> set[str]:

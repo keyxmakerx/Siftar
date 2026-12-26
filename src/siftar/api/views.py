@@ -231,9 +231,10 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     parked = conn.execute("SELECT COUNT(*) FROM assets WHERE status = 'parked'").fetchone()[0]
     if parked:
         waiting.append({"reason": "parked_items", "items": parked})
-    from ..server_settings import health
+    from ..server_settings import health, open_urls
 
     hl = health(conn, cfg)
+    opens = open_urls(conn)
     pinned = {
         r["id"]: r["key_owner"] is not None
         for r in conn.execute("SELECT id, key_owner FROM instances")
@@ -266,7 +267,7 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "instances": [
             {
                 "id": i.name,
-                "url": i.url,  # the operator's own setting, for the "Open Immich" button
+                "open_url": opens.get(i.name, i.url),  # where links to it open in a browser
                 "roles": [r.value for r in i.roles],
                 "pinned": pinned.get(i.name, False),
                 "source": "web" if i.from_web else "file",

@@ -161,22 +161,9 @@ class ApiConfig(_Strict):
         if v is None:
             return None
         parts = urlsplit(v.strip())
-        if (
-            parts.scheme not in ("http", "https")
-            or not parts.hostname
-            or parts.path not in ("", "/")
-            or parts.query
-            or parts.fragment
-            or parts.username
-            or parts.password
-        ):
+        if parts.path not in ("", "/") or parts.query or parts.fragment:
             raise ValueError("public_url must look like https://host or https://host:port")
-        port = parts.port  # raises on a bad port
-        default = {"http": 80, "https": 443}[parts.scheme]
-        host = parts.hostname.lower()
-        if ":" in host:
-            host = f"[{host}]"
-        return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
+        return browser_origin(v)
 
 
 class MailConfig(_Strict):
@@ -523,6 +510,30 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # mesh VPNs such as Tailscale
 
 class UrlPolicyError(ValueError):
     pass
+
+
+def browser_origin(url: str) -> str:
+    """The ``https://host:port`` part of an address opened in a browser.
+
+    Raises ValueError unless it is http or https, without credentials. Plain
+    http is fine for any host here: Siftar itself never calls these addresses.
+    """
+    parts = urlsplit(url.strip())
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username
+        or parts.password
+    ):
+        raise ValueError("the address must look like https://host or https://host:port")
+    port = parts.port  # raises on a bad port
+    default = {"http": 80, "https": 443}[parts.scheme]
+    host = parts.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    elif not re.fullmatch(r"[\w.-]+", host):
+        raise ValueError("the address has no usable host name")
+    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 def check_instance_url(url: str) -> None:

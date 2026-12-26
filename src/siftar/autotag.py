@@ -211,20 +211,22 @@ def _stop_and_release(conn: sqlite3.Connection, job_ids: Iterable[int]) -> None:
 
 def switch_on(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]:
     """Switch on (or approve again after a change). Raises CannotSwitchOn."""
-    fp = fingerprint(conn, cfg, instance)
-    dry = passed_dry_run(conn, cfg, instance, fp)
-    if dry is None:
-        raise CannotSwitchOn(Refused.DRY_RUN_REQUIRED)
-    if runaway.unanswered(conn, dry):
-        raise CannotSwitchOn(Refused.TAGS_UNANSWERED)
-    st = load(conn, instance)
-    if st.get("cursor") is None:
-        start = start_cursor(conn, instance)
-        if start is None:
-            raise CannotSwitchOn(Refused.NEEDS_BACKFILL)
-        st["cursor"] = start
-    changed = (st.get("approved") or {}).get("fp") != list(fp)
+    # All of it is read inside the transaction: it can wait for the worker to
+    # clear everything (clear.py), and what was read before that is gone then.
     with tx(conn):
+        fp = fingerprint(conn, cfg, instance)
+        dry = passed_dry_run(conn, cfg, instance, fp)
+        if dry is None:
+            raise CannotSwitchOn(Refused.DRY_RUN_REQUIRED)
+        if runaway.unanswered(conn, dry):
+            raise CannotSwitchOn(Refused.TAGS_UNANSWERED)
+        st = load(conn, instance)
+        if st.get("cursor") is None:
+            start = start_cursor(conn, instance)
+            if start is None:
+                raise CannotSwitchOn(Refused.NEEDS_BACKFILL)
+            st["cursor"] = start
+        changed = (st.get("approved") or {}).get("fp") != list(fp)
         ensure_row(conn, instance)
         if changed:
             # New models or mapping: batches made for the old ones don't run,

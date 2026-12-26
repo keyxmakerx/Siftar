@@ -134,6 +134,10 @@ networks:
 With that, `http://immich-server:2283` works as the address. If Immich runs on
 another machine, use its address instead and leave Immich's file alone.
 
+Your browser can't open `http://immich-server:2283`, so also give the address you
+open Immich with yourself as the server's **browser address** on the web page.
+Links from Siftar's pages into Immich open there.
+
 To let Siftar sort items by style (so each item only goes through the models
 made for it, see [tagging.md](tagging.md#styles-the-right-models-for-each-picture)),
 add the same network to Immich's machine-learning service too, and give

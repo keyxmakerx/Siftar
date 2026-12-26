@@ -592,6 +592,7 @@
     name_taken: "There's already a server with that name. Pick another name.",
     url_policy: "That address isn't allowed. Use https, or plain http only for an address on your home network (like http://immich-server:2283). Don't put a user name or password in it.",
     url_required: "Enter the server's address.",
+    open_url_policy: "That isn't an address a browser can open. It looks like https://photos.example.com, without a user name or password.",
     key_required: "Enter the API key. A new address, or a server moved from the settings file, needs its key typed again.",
     keyring_missing: "Siftar's worker isn't ready to keep keys safe yet. Check that it is running and that its keyring folder belongs to user 1000, then try again.",
     check_not_passed: "The connection test didn't pass, so nothing was saved.",
@@ -933,6 +934,13 @@
     lostAt: 0, // when Siftar stopped answering this page
   };
 
+  // Where an Immich server opens in this browser: its own setting, or else the
+  // address Siftar uses. Every link into Immich starts with this.
+  function immichUrl(id) {
+    const i = (S.status?.instances || []).find((x) => x.id === id);
+    return i ? i.open_url.replace(/\/+$/, "") : "";
+  }
+
   function instanceId() {
     const ids = (S.status?.instances || []).map((i) => i.id);
     const saved = localStorage.getItem(INST);
@@ -1068,8 +1076,8 @@
     paintSwitcher(st.instances, cur);
     const inst = st.instances.find((i) => i.id === cur);
     const ib = document.getElementById("immich-btn");
-    ib.hidden = !(inst && inst.url);
-    if (inst && inst.url) ib.href = inst.url;
+    ib.hidden = !inst;
+    if (inst) ib.href = immichUrl(cur);
 
     // How many jobs run or wait, beside Jobs in the menu.
     const n = (st.jobs?.running || 0) + (st.jobs?.pending || 0) + (st.jobs?.paused || 0);
@@ -3267,7 +3275,7 @@
   function runawayCard(j, r) {
     if (!r || (!r.tags.length && !r.others.length)) return null;
     const slot = h("div.slot");
-    const url = (S.status?.instances || []).find((i) => i.id === j.instance)?.url;
+    const url = immichUrl(j.instance);
     const say = (label, opts, tag, answer) => {
       const b = btn(label, opts);
       b.addEventListener("click", () => act(b, slot, async () => {
@@ -3287,7 +3295,7 @@
         if (share <= r.ratio) lines.push(h("span.meta", "At one point it was on nearly every item so far, and a real run would stop there."));
         if (t.examples.length && url) {
           lines.push(h("details", { "data-fold": `examples-${j.id}-${i}` }, h("summary", "Look at examples"),
-            h("ul", ...t.examples.map((id, n) => h("li", h("a", { href: `${url.replace(/\/+$/, "")}/photos/${id}`, target: "_blank", rel: "noreferrer" }, `Example ${n + 1} in Immich`))))));
+            h("ul", ...t.examples.map((id, n) => h("li", h("a", { href: `${url}/photos/${id}`, target: "_blank", rel: "noreferrer" }, `Example ${n + 1} in Immich`))))));
         }
       }
       return h("div.wait.airq", { "data-k": `runaway-${asked ? "a" : "o"}-${i}`, "data-v": JSON.stringify([j.id, t, r.items, url]) },
@@ -3908,7 +3916,7 @@
       const set = [w.people.length ? "people" : "", w.places.length ? "places" : "", w.taken_from || w.taken_to ? "days" : "", w.cameras.length ? "cameras" : "", w.in_no_album ? "albums" : ""].filter(Boolean);
       const bad = RE.problems.some((p) => p.rule === RE.sel && ["people", "places", "cameras", "taken"].includes(p.field));
       const home = w.people.length ? w.server : instanceId();
-      const url = (S.status.instances.find((i) => i.id === home)?.url || "").replace(/\/+$/, "");
+      const url = immichUrl(home);
       const away = w.people.length > 0 && home !== instanceId();
       const name = (j) => `person ${j + 1}`;
       const day = (key, label) => h("label.f", { for: `re-${key}` }, label,
@@ -5362,7 +5370,7 @@
   // sent once, to be sealed for Siftar's worker; it never comes back to this
   // page. Saving needs a passed connection test of exactly what is saved.
 
-  const CHANGE_WORDS = { add: "Added", edit: "Changed", remove: "Removed", undo: "Undo", version: "Immich update accepted", patch: "Small Immich update" };
+  const CHANGE_WORDS = { add: "Added", edit: "Changed", remove: "Removed", undo: "Undo", version: "Immich update accepted", patch: "Small Immich update", link: "Browser address changed" };
 
   async function serversSection(query) {
     const [data, st] = [await api("servers"), S.status];
@@ -5417,6 +5425,7 @@
     acts.push(btn(x.source === "file" ? "Move to this page" : "Edit", { kind: "g",
       disabled: data.keyring !== "ready",
       onclick: async () => { if (await serverDialog(x)) render(true); } }));
+    acts.push(btn("Browser address", { kind: "g", onclick: async () => { if (await linkDialog(x)) render(true); } }));
     if (x.source === "web") {
       acts.push(btn("Remove", { kind: "x", icon: "trash", onclick: (e) => act(e.currentTarget, slot, async () => {
         const ok = await confirmDialog({
@@ -5436,9 +5445,51 @@
         h("h3", x.id, ...pills),
         h("div.act", ...acts),
         h("p", x.url),
+        x.open_url ? h("p", `Links open ${x.open_url}`)
+          : dockerName(x.url) ? h("p.note.warn", "Links to Immich open this address too, and your browser may not know it. Set the address you open Immich with under Browser address.") : null,
         h("p", x.roles.map(roleName).join(", ") || "Nothing allowed yet"),
         h("p.note", x.server_version ? `Immich ${x.server_version}. The key's account is checked before every batch.` : "Immich version and account not checked yet. Press Test."),
         autotagRow(x.id)));
+  }
+
+  // A name without a dot, like immich-server: mostly known only inside Docker.
+  const dockerName = (url) => { try { return /^[^.:[\]]+$/.test(new URL(url).hostname); } catch { return false; } };
+
+  const linkInput = (value) => h("input.in", { id: "srv-open", type: "url", autocomplete: "off", spellcheck: "false",
+    maxlength: 2048, placeholder: "https://photos.example.com", value, "aria-describedby": "srv-open-n" });
+
+  // Where links to a server open. Siftar never calls it, so there is no test.
+  // Resolves true when something was saved.
+  function linkDialog(x) {
+    return new Promise((resolve) => {
+      const d = h("dialog", { "aria-labelledby": "link-t" });
+      const done = (v) => { d.close(); d.remove(); resolve(v); };
+      const input = linkInput(x.open_url || "");
+      const slot = h("div.slot");
+      const save = h("button.btn", { type: "submit" }, "Save");
+      d.appendChild(h("form", {
+        method: "dialog",
+        novalidate: true,
+        onsubmit: (e) => {
+          e.preventDefault();
+          act(save, slot, async () => {
+            await api(`servers/${encodeURIComponent(x.id)}/link`, { open_url: input.value.trim() });
+            await refresh();
+            done(true);
+          });
+        },
+      },
+      h("h2", { id: "link-t" }, `Browser address of ${x.id}`),
+      h("p.say", `Siftar itself reaches this server at ${x.url}. That stays as it is.`),
+      h("label.f", { for: "srv-open" }, "Address in your browser", input),
+      h("p.note", { id: "srv-open-n" }, "The address you open Immich with yourself, like https://photos.example.com. You can paste the address of any page in Immich. Leave it empty to use the address above."),
+      slot,
+      h("div.end", btn("Cancel", { kind: "g", onclick: () => done(false) }), save)));
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(false); });
+      document.body.appendChild(d);
+      d.showModal();
+      input.focus();
+    });
   }
 
   // A passed test of a server that only differs by its Immich version.
@@ -5514,7 +5565,8 @@
             : c.can_undo ? btn("Undo", { kind: "g", icon: "undo", onclick: (e) => act(e.currentTarget, slot, async () => {
               const ok = await confirmDialog({
                 title: `Undo this change to ${c.instance}?`,
-                body: [c.kind === "add" ? `Siftar stops using ${c.instance} again.`
+                body: [c.link ? `Links to ${c.instance} open where they did before.`
+                  : c.kind === "add" ? `Siftar stops using ${c.instance} again.`
                   : c.kind === "remove" ? `${c.instance} comes back with its saved key.`
                     : `${c.instance} goes back to its address, key and settings from before.`],
                 ok: "Undo",
@@ -5574,6 +5626,7 @@
         placeholder: "http://immich-server:2283", value: x ? x.url : "", "aria-describedby": "srv-url-n" });
       const ml = h("input.in", { id: "srv-ml", type: "url", autocomplete: "off", spellcheck: "false",
         placeholder: "http://immich-machine-learning:3003", value: x && x.ml_url ? x.ml_url : "", "aria-describedby": "srv-ml-n" });
+      const open = adding ? linkInput("") : null;
       const key = h("input.in", { id: "srv-key", type: "password", autocomplete: "off", spellcheck: "false",
         placeholder: adding || moving ? "" : "Leave empty to keep the saved key", "aria-describedby": "srv-key-n" });
       const boxes = ROLES.map(([r, label, hint]) => {
@@ -5632,6 +5685,7 @@
         const body = { name: f.name, check: passed, roles: f.roles };
         const mlv = ml.value.trim().replace(/\/+$/, "");
         if (adding ? mlv : mlv !== (x.ml_url || "")) body.ml_url = mlv;
+        if (open) body.open_url = open.value.trim();
         if (!confirmRow.hidden) body.confirm_name = confirm.value.trim();
         await api("servers", body);
         await refresh();
@@ -5645,6 +5699,8 @@
         h("p.note", { id: "srv-name-n" }, adding ? "A short name for Siftar's pages and history, like archive. Lowercase letters, numbers and dashes." : "The name can't change, because Siftar's history uses it."),
         h("label.f", { for: "srv-url" }, "Address", url),
         h("p.note", { id: "srv-url-n" }, "The address Siftar's worker uses to reach Immich."),
+        open ? h("label.f", { for: "srv-open" }, "Address in your browser (optional)", open) : null,
+        open ? h("p.note", { id: "srv-open-n" }, "The address you open Immich with yourself, like https://photos.example.com. Links on Siftar's pages open there. Leave it empty if it's the same as the address above.") : null,
         h("label.f", { for: "srv-key" }, "API key", key),
         h("p.note", { id: "srv-key-n" }, "Sent once, sealed so only Siftar's worker can read it, and never shown again."),
         h("label.f", { for: "srv-ml" }, "Machine-learning address (optional)", ml),
@@ -6256,7 +6312,7 @@
 
   // Pages in files of their own (loaded before this one) add themselves here.
   for (const add_ of window.siftarPages || []) {
-    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, render, move, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
+    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, immichUrl, render, move, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
   }
 
   applyTheme();

@@ -62,7 +62,7 @@
     const n = some(v.previews, "preview", "previews");
     return h("section.card.stack", h("h2", "Clear previews"),
       h("p.say", "Removes dry runs you never wrote for real, also paused and stopped ones, and the counts on the Tag map. Nothing in Immich changes, and a new dry run makes it all again."),
-      h("p.note", `${n} to clear. What your models found in your photos stays, so the next dry run is quick. A dry run that a nightly job relies on stays too.`),
+      h("p.note", `${n} to clear. What your models found in your photos stays, so the next dry run is quick. Two kinds of dry run stay too: one that a nightly job relies on, and one that waits for your answer about a tag on nearly everything.`),
       busyNote(v),
       clearButton(v, "Clear previews", "previews", {
         title: "Clear previews?", ok: "Clear previews",

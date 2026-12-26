@@ -7,14 +7,23 @@ import json
 import pytest
 from test_ai import env as ai_env  # noqa: F401 - a fixture
 from test_api import AUTH, _seed, api  # noqa: F401 - api is a fixture
+from test_autorules import env  # noqa: F401 - a fixture
 from test_tagging import MODEL
 
 from siftar import autorules, autotag, clear, steps
 from siftar.auth.passwords import hash_password
 from siftar.db import kv_get, kv_set, tx, utcnow
-from siftar.jobs import JobKind, JobMode, JobState, create_job, set_state
+from siftar.jobs import (
+    JobKind,
+    JobMode,
+    JobState,
+    create_job,
+    job_row,
+    recent_dry_run,
+    set_state,
+)
 from siftar.ledger import Action, current_targets
-from siftar.tagging import safety, scores
+from siftar.tagging import runaway, safety, scores
 from siftar.tagging.scores import safety_flagged
 from siftar.worker import note_alive
 
@@ -109,6 +118,73 @@ def test_a_nightly_run_keeps_the_dry_run_it_goes_by(conn):
 
     set_nightly(conn, True)
     assert clear._preview_jobs(conn) == jobs[:1]
+
+
+def test_a_dry_run_that_asks_keeps_asking(tagged, conn):
+    http, work, _, _, written, _ = tagged
+    asks, newer = [], []
+    for out in (asks, asks, newer):
+        out.append(new_job(http))
+        work()
+    old, new = asks
+    rules = job_row(conn, new)["rules_version"]
+    assert rules == job_row(conn, written)["rules_version"]
+    with tx(conn):
+        for j in asks:
+            params = json.loads(job_row(conn, j)["params"])
+            params["runaway"] = {"items": 9, "tags": [["Scene/Sky", 9, []]]}
+            conn.execute("UPDATE jobs SET params = ? WHERE id = ?", (json.dumps(params), j))
+        # The newest one is of other models, so it doesn't stand for these.
+        conn.execute(
+            "UPDATE jobs SET params = json_set(params, '$.models', 'x') WHERE id = ?", newer
+        )
+    assert clear._preview_jobs(conn) == [*newer, old]
+    ask(http, "previews")
+    assert clear.tend(conn)
+    assert new in ids(conn) and runaway.asks(conn, "main", rules)
+    assert not recent_dry_run(conn, JobKind.TAG, "main", rules, 24)
+    with tx(conn):  # answered: it goes with the next clear
+        runaway.answer(conn, job_row(conn, new), "Scene/Sky", runaway.Answer.RIGHT)
+    assert clear._preview_jobs(conn) == [new]
+
+
+def _clear_while_it_waits(monkeypatch, module):  # noqa: ANN001
+    """The web service waits for the lock while the worker clears everything."""
+    real, cleared = module.tx, []
+
+    def waits(conn):  # noqa: ANN001, ANN202
+        if not cleared:
+            cleared.append(clear._everything(conn))
+        return real(conn)
+
+    monkeypatch.setattr(module, "tx", waits)
+    return cleared
+
+
+@pytest.mark.parametrize("was_on", [False, True])
+def test_tag_new_uploads_is_not_switched_on_over_a_clear(env, conn, monkeypatch, was_on):  # noqa: F811
+    if not was_on:
+        autotag.switch_off(conn, "main")
+    cleared = _clear_while_it_waits(monkeypatch, autotag)
+    with pytest.raises(autotag.CannotSwitchOn) as exc:
+        autotag.switch_on(conn, env.cfg, "main")
+    assert cleared and exc.value.reason is autotag.Refused.DRY_RUN_REQUIRED
+    st = autotag.load(conn, "main")
+    assert not st["on"] and "approved" not in st
+
+
+@pytest.mark.parametrize("tagging_on", [False, True])
+def test_sorting_is_not_switched_on_over_a_clear(env, conn, monkeypatch, tagging_on):  # noqa: F811
+    env.full()
+    cleared = _clear_while_it_waits(monkeypatch, autorules)
+    if tagging_on:  # so that it gets as far as looking for the dry run
+        monkeypatch.setattr(autotag, "load", lambda *_: {"on": True})
+    with pytest.raises(autorules.CannotSwitchOn) as exc:
+        autorules.switch_on(conn, env.cfg, "main")
+    want = autorules.Refused.DRY_RUN_REQUIRED if tagging_on else autorules.Refused.TAGGING_OFF
+    assert cleared and exc.value.reason is want
+    st = autorules.load(conn, "main")
+    assert not st["on"] and "approved" not in st
 
 
 def test_everything_goes_but_settings_and_what_is_in_immich(tagged, conn):

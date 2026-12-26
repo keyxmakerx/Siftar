@@ -256,11 +256,12 @@ def _release(conn: sqlite3.Connection, instance: str, job_ids: Iterable[int]) ->
 
 def switch_on(conn: sqlite3.Connection, cfg: Config, instance: str) -> dict[str, Any]:
     """Switch on (or approve again after a change). Raises CannotSwitchOn."""
-    fp, dry, run = _ready(conn, cfg, instance)
-    st = load(conn, instance)
-    changed = (st.get("approved") or {}).get("fp") != list(fp)
-    was_on = bool(st["on"])
+    # All of it is read inside the transaction, as in autotag.switch_on.
     with tx(conn):
+        fp, dry, run = _ready(conn, cfg, instance)
+        st = load(conn, instance)
+        changed = (st.get("approved") or {}).get("fp") != list(fp)
+        was_on = bool(st["on"])
         ensure_row(conn, instance)
         if changed:
             stale = autotag._auto_jobs(conn, instance, JobState.PENDING, JobState.PAUSED, kind=KIND)
