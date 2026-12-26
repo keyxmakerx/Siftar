@@ -157,7 +157,8 @@ def passed_dry_run(
     limit = _dt.timedelta(hours=cfg.tagging.dry_run_max_age_h)
     for r in conn.execute(
         "SELECT * FROM jobs WHERE kind = ? AND mode = ? AND instance = ? AND state = ?"
-        " AND (rules_version = ? OR rules_version LIKE ?) ORDER BY id DESC LIMIT 50",
+        " AND (rules_version = ? OR rules_version LIKE ?) AND dismissed_at IS NULL"
+        " ORDER BY id DESC LIMIT 50",
         (
             KIND.value,
             JobMode.DRY_RUN.value,

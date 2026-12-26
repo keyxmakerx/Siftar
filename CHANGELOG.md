@@ -16,12 +16,19 @@ notes on the GitHub releases page.
   tagging and sorting new uploads until you have looked at a new dry run.
 - Settings > Immich servers has a **Browser address** for each server: where you
   open Immich yourself, like `https://photos.example.com`. It works for servers
-  from the settings file too, and can be undone. The database goes to version 32.
+  from the settings file too, and can be undone.
+- **Dismiss a finished dry run** you don't want to write, on Overview, on Jobs
+  or on its page. It stops waiting for your review, nothing is written, and
+  Overview lets you start again. **Put back** on its page takes it back. The
+  database goes to version 33.
 
 ### Fixed
 - Links to photos, people and albums, and the Open Immich button, opened the
   address Siftar's worker uses, which is often a name that only Docker knows.
   With a browser address set, they open there. Siftar's own calls don't change.
+- An older dry run of Tag photos could be written for real from its page while a
+  newer one with the same rules still asked about a tag on nearly everything.
+  Now that waits for your answer too.
 
 ## [0.1.0-beta.11] - 2026-12-25
 

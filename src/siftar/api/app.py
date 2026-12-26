@@ -33,7 +33,17 @@ from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
 from ..instances import ensure_row
-from ..jobs import JobKind, JobMode, JobState, ask_stop, create_job, job_row, stop_now
+from ..jobs import (
+    JobKind,
+    JobMode,
+    JobState,
+    ask_stop,
+    can_dismiss,
+    create_job,
+    dismiss,
+    job_row,
+    stop_now,
+)
 from ..rails import PAUSE_KV
 from ..rules.job import RULE_NOTES
 from ..server_settings import effective
@@ -108,6 +118,10 @@ class WriteBody(_Body):
     confirm_target: str | None = None
 
 
+class DismissBody(_Body):
+    dismissed: bool = True  # False takes it back
+
+
 class TagAnswerBody(_Body):
     tag: str = Field(min_length=1, max_length=500)
     answer: runaway.Answer | None  # None takes it back
@@ -118,6 +132,10 @@ class UndoBody(_Body):
 
 
 class _AlreadyWritten(Exception):  # noqa: N818 - an answer, not a fault
+    pass
+
+
+class _Dismissed(Exception):  # noqa: N818 - an answer, not a fault
     pass
 
 
@@ -481,10 +499,16 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
     def post_write(conn, request, body):  # noqa: ANN001, ANN202
         wb = WriteBody.model_validate(body)
         r = job_row(conn, _int(request, "id"))
-        if runaway.unanswered(conn, r):
+        if runaway.unanswered(conn, r) or (
+            # A newer dry run of the same rules asks, also if it was dismissed.
+            r["kind"] == JobKind.TAG.value
+            and runaway.asks(conn, r["instance"], str(r["rules_version"]))
+        ):
             return _err("tags_unanswered", 409)
         if runaway.left_out(conn, r):
             return _err("tags_left_out", 409)
+        if r["dismissed_at"] is not None:
+            return _err("dismissed", 409)
         p = views.plan(conn, cfg, r["id"])
         if not p["can_write"]:
             return _err("not_a_finished_dry_run", 409)
@@ -495,6 +519,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             done = views.written_as(conn, r["id"])
             if done and done["state"] != JobState.FAILED.value:
                 raise _AlreadyWritten()
+            if job_row(conn, r["id"])["dismissed_at"] is not None:
+                raise _Dismissed()
 
         params = json.loads(r["params"] or "{}")
         for k in (carry_on.CONTINUED, NEW_TAGS, runaway.KEY, *RULE_NOTES):  # about the dry run only
@@ -518,6 +544,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             )
         except _AlreadyWritten:
             return _err("already_written", 409)
+        except _Dismissed:
+            return _err("dismissed", 409)
         with tx(conn):
             audit(conn, f"write.{r['kind']}", jid)
         return JSONResponse({"job": jid, "mode": "live"}, status_code=201)
@@ -612,6 +640,22 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             audit(conn, "stop", r["id"])
         return JSONResponse({"job": r["id"], "state": "stopped"})
 
+    def post_dismiss(conn, request, body):  # noqa: ANN001, ANN202
+        """Put a finished dry run aside without writing it, or take it back."""
+        db = DismissBody.model_validate(body)
+        with tx(conn):
+            # Read and marked in one go, so it can't be written in between.
+            r = job_row(conn, _int(request, "id"))
+            if not can_dismiss(r):
+                return _err("not_dismissable", 409)
+            done = views.written_as(conn, r["id"])
+            if db.dismissed and done and done["state"] != JobState.FAILED.value:
+                return _err("already_written", 409)
+            if db.dismissed != (r["dismissed_at"] is not None):
+                dismiss(conn, r["id"], db.dismissed)
+                audit(conn, "dismiss" if db.dismissed else "dismiss.back", r["id"])
+        return JSONResponse({"job": r["id"], "dismissed": db.dismissed})
+
     # -- rules editor (see rules/edit.py) ---------------------------------------
 
     def post_rules_check(conn, request, body):  # noqa: ANN001, ANN202
@@ -672,6 +716,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/jobs/{id}/tag-answer", endpoint(post_tag_answer), methods=["POST"]),
         Route("/api/jobs/{id}/continue", endpoint(post_continue), methods=["POST"]),
         Route("/api/jobs/{id}/stop", endpoint(post_stop), methods=["POST"]),
+        Route("/api/jobs/{id}/dismiss", endpoint(post_dismiss), methods=["POST"]),
         Route("/api/history", endpoint(get_history)),
         Route("/api/models", endpoint(get_models)),
         Route("/api/rules", endpoint(get_rules)),

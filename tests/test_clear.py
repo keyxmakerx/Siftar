@@ -18,6 +18,7 @@ from siftar.jobs import (
     JobMode,
     JobState,
     create_job,
+    dismiss,
     job_row,
     recent_dry_run,
     set_state,
@@ -118,9 +119,13 @@ def test_a_nightly_run_keeps_the_dry_run_it_goes_by(conn):
 
     set_nightly(conn, True)
     assert clear._preview_jobs(conn) == jobs[:1]
+    with tx(conn):  # a dismissed one doesn't count, so it goes by the one before
+        dismiss(conn, jobs[1], True)
+    assert clear._preview_jobs(conn) == jobs[1:]
 
 
-def test_a_dry_run_that_asks_keeps_asking(tagged, conn):
+@pytest.mark.parametrize("dismissed", [False, True])
+def test_a_dry_run_that_asks_keeps_asking(tagged, conn, dismissed):
     http, work, _, _, written, _ = tagged
     asks, newer = [], []
     for out in (asks, asks, newer):
@@ -138,6 +143,8 @@ def test_a_dry_run_that_asks_keeps_asking(tagged, conn):
         conn.execute(
             "UPDATE jobs SET params = json_set(params, '$.models', 'x') WHERE id = ?", newer
         )
+        if dismissed:
+            dismiss(conn, new, True)
     assert clear._preview_jobs(conn) == [*newer, old]
     ask(http, "previews")
     assert clear.tend(conn)

@@ -358,7 +358,7 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
     real (History and the page link a real run to its dry run)."""
     marks = ",".join("?" * len(PREVIEW_KINDS))
     rows = conn.execute(
-        "SELECT id, kind, instance, state, params FROM jobs WHERE mode = ?"  # noqa: S608
+        "SELECT id, kind, instance, state, params, dismissed_at FROM jobs WHERE mode = ?"  # noqa: S608
         f" AND kind IN ({marks}) AND state NOT IN (?, ?) ORDER BY id DESC",
         (
             JobMode.DRY_RUN.value,
@@ -378,6 +378,8 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
     for r in rows:
         if r["kind"] not in nightly or r["state"] != JobState.DONE.value:
             continue
+        if r["dismissed_at"] is not None:
+            continue  # a nightly run goes by the one before it
         about = (r["kind"], r["instance"], str(json.loads(r["params"] or "{}").get("model")))
         if about not in newest:
             newest.add(about)
@@ -388,7 +390,8 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
 def _waiting_for_answer(conn: sqlite3.Connection) -> set[int]:
     """The newest tag dry run of each server, rules and models, if it still asks
     about a tag on nearly everything. Without it, an older one that asked
-    nothing would allow a real run."""
+    nothing would allow a real run. One that was dismissed counts too: putting
+    it aside is no answer."""
     from .tagging import runaway
 
     seen: set[tuple[str, str | None, str]] = set()
