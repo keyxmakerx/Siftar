@@ -5,9 +5,31 @@ target). By default it only copies: nothing on the source is changed or
 deleted. A **move** copies too, then sends each original to the source's
 trash once its copy checks out (see [Moving](#moving)).
 
-## Setting up
+## On the web page
 
-Give each server a role in `siftar.toml`:
+**Transfers > New transfer** asks for everything in one place:
+
+1. **From** and **To**: the two servers. If Siftar isn't allowed to copy from or
+   to one yet, a button allows it: it tests the connection, then saves. Settings >
+   Immich servers lists that change, with **Undo**. A server from `siftar.toml`
+   gets its role there (see below).
+2. **Album**: pick one of your own albums from the list, or paste an album's link.
+3. **Album for the copies**: filled in with the same name. Change it, or empty it
+   to copy without an album. If the target has an album of that name that a
+   transfer didn't make, Siftar leaves it alone and makes a second one.
+4. **Copy or move**, then **Start dry run**.
+
+If an API key lacks a permission this needs, the page names it. Tick it in Immich
+and press **Check again**.
+
+Siftar's worker reads the album names when you open New transfer, also while a job
+runs. They are deleted from Siftar's database after five minutes. The name you give
+the album for the copies stays with the job.
+
+## Setting up in the settings file
+
+Servers added on the web page need nothing here. For others, give each a role in
+`siftar.toml`:
 
 ```toml
 [[instances]]
@@ -33,8 +55,8 @@ and, for undo, taking them back out.
 
 ## Picking what to copy
 
-- **An album**: open it in Immich on the source and copy its address. The
-  web page takes the link; the command line takes the album's id.
+- **An album**: pick it from the list on the web page, or open it in Immich on
+  the source and copy its address. The command line takes the album's id.
 - **Siftar tags**: items that have all the given Siftar tags
   (command line and API).
 - Optionally, name an album on the target for the copies (`--into`). Siftar

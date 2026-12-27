@@ -10,7 +10,8 @@ Counts, states and job numbers. It never shows file names or captions. Two
 screens show pictures: **Photos**, which is also the only one that says which
 item has which tag, and the marking screen (Accuracy, and yes or no in Your own
 tags), which shows one at a time so you can say whether a tag fits it. The
-Rules page shows the rules you wrote yourself.
+Rules page shows the rules you wrote yourself, and
+New transfer lists your albums by name so you can pick one.
 
 | Screen | What you can do |
 |---|---|
@@ -20,7 +21,7 @@ Rules page shows the rules you wrote yourself.
 | Photos | See your photos and videos by tag, the least sure first; see what couldn't be read and why, and try it again |
 | Rules | Add, change, reorder, switch off and delete rules; under **More conditions**, ask for people, places, days, cameras or "in none of my albums"; save (always followed by a dry run); undo a save; find [duplicate videos Immich misses](rules.md#duplicate-videos-immich-misses) and say which are the same |
 | Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; find piles of look-alike photos without tags and name them; compare versions and switch |
-| Transfers | Copy an album to another Immich server (dry run first) |
+| Transfers | Copy or move an album to another Immich server (dry run first): pick it from a list, see [transfers.md](transfers.md#on-the-web-page) |
 | Models | **Your models**: versions, self-test result, how far each has looked, updates. **Add models**: ready-to-use ones. **Text, speech and more**: styles, text in pictures, descriptions, speech, second opinion |
 | Accuracy | Say whether tags fit a sample of your pictures; see how often each model is right, overall and per tag |
 | Settings | Immich servers (add, test, edit, remove, undo, and a Tag new uploads switch each), the **Leave alone** list, server load, AI access, safety limits, theme, and the **Danger zone** |

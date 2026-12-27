@@ -1024,6 +1024,19 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE jobs ADD COLUMN dismissed_at TEXT
     """,
+    # 34: the albums to pick from in New transfer, read by the worker when the page
+    # asks (see transfer/albums.py). "albums": JSON with ids, names and counts, for
+    # five minutes. "missing": JSON, permissions the key lacks for each part.
+    """
+    CREATE TABLE transfer_lists (
+        instance    TEXT PRIMARY KEY REFERENCES instances(id),
+        state       TEXT NOT NULL,                  -- wanted, ok, failed
+        at          TEXT NOT NULL,                  -- when it was asked for or read
+        code        TEXT,
+        missing     TEXT,
+        albums      TEXT
+    ) WITHOUT ROWID
+    """,
     # 35: the Photos page (see photos/). What the child-safety labels said about
     # each scored item, how sure the models are of its tags, and the small
     # pictures the open page asked for. Ids, tag paths and numbers only: the

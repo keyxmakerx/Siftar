@@ -37,6 +37,7 @@ from .photos import keeper
 from .rails import PauseReason, RailTripped
 from .safelog import Event, Level, Ref
 from .secrets import SecretMissing
+from .transfer import albums as transfer_albums
 
 WORKER_CLAIMED = Event("worker.claimed")
 AI_FAILED = Event("ai.failed", Level.ERROR)
@@ -728,6 +729,7 @@ def loop(
     keyring = Keyring.for_config(cfg)
     start_alive(cfg.db_path)
     keeper.start(cfg, _default_client)
+    transfer_albums.start(cfg, _default_client)
     recover(conn)
     pool = Pool(cfg)
     while True:
