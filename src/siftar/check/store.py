@@ -393,11 +393,13 @@ def tidy(conn: sqlite3.Connection, cfg: Config, *, between_jobs: bool = False) -
 
 
 def wanted(conn: sqlite3.Connection) -> set[str]:
-    """Every picture in the RAM disk that is still needed: this check's, and
-    those of a yes or no round about an own tag (learned/answers.py)."""
+    """Every picture in the RAM disk that is still needed: this check's, those of
+    a yes or no round about an own tag (learned/answers.py), and those of the
+    open Photos page (photos/pics.py)."""
     from ..learned.answers import tokens
+    from ..photos.pics import tokens as photo_tokens
 
-    return _tokens(conn) | tokens(conn)
+    return _tokens(conn) | tokens(conn) | photo_tokens(conn)
 
 
 def _tokens(conn: sqlite3.Connection) -> set[str]:

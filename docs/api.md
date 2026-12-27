@@ -80,8 +80,11 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/mapping` | Changes to the tag mapping saved on top of the file (merged tags, cutoffs, agreement), its version, trash rules waiting for an OK, and recent saves |
 | `GET /api/check?instance=main` | The accuracy check: the open round, figures per model and tag, and tags to check next |
 | `GET /api/check/rounds/{id}/next` | The next question: `ask` (with `item` and the tag), `waiting`, `needs_pictures` or `closed` |
-| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. Only this route and the one under `/api/teach` return one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
+| `GET /api/check/items/{id}/picture` | The picture of an unanswered question, as JPEG. Only this route, the one under `/api/teach` and the one under `/api/photos` return one. 404 unless the round is open, less than a day old, and the child-safety check passes again |
 | `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, and for looking at a pile (`"kind": "pile"`, with its number and counts), under the same rules |
+| `GET /api/photos/pictures?ids=1,2` | Whether pictures the Photos page asked for are there: `wait`, `ready` or `none` |
+| `GET /api/photos/pictures/{id}` | One of them, as JPEG. 404 unless it was asked for in the last 10 minutes and the child-safety check passes again |
+| `GET /api/photos/failed?instance=main` | Items that couldn't be read, by reason; `code` and `page` for more of one reason |
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
@@ -124,6 +127,9 @@ the API itself, and always start as dry runs.
 | `POST /api/mapping` `{"base": "<version>", "changes": [...]}` | Save them. A change is `{"op": "merge", "tags": [...], "into": "..."}`, `{"op": "split", "tag": "..."}`, `{"op": "cutoff", "model": "...", "label": "...", "at": 0.6}` or `{"op": "agree", "tag": "...", "models": 2}` (`null` goes back to the mapping file's). 409 `mapping_changed` if something was saved since `base` |
 | `POST /api/mapping/saves/{id}/undo` | Put back what a save replaced, if nothing was saved after it |
 | `POST /api/mapping/trash-ok` `{"rule": 0, "fingerprint": "..."}` | Confirm a trash rule that names a merged tag, for exactly the merges it has now |
+| `POST /api/photos/list` `{"instance": "main", "tag": "...", "kind": "image"\|"video", "sort": "unsure"\|"new", "page": 0}` | What the Photos page shows: items with Siftar's tags and how sure the models are, and items per tag. `"tag": "none"` for items without one. It changes nothing; it is a POST so that no tag's name is in the address |
+| `POST /api/photos/pictures` `{"instance": "main", "items": ["..."], "size": "tile"\|"large"}` | Ask the worker for up to 60 pictures; returns a number for each that may be shown |
+| `POST /api/photos/failed/retry` `{"instance": "main"}` | Try items that couldn't be read again: all, or those in `items` or with one `code`. 409 `nothing_to_retry` or `no_models` |
 | `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
 | `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |
 | `POST /api/check/rounds/{id}/back`, `.../pictures`, `.../end` | Take the last answer back; get pictures again after they expired; end the check early (answers stay) |

@@ -604,13 +604,16 @@ class ImmichClient:
         page, token = self._search(page_size, start, which, _VideoResponse)
         return [_video_facts(a) for a in page if a.asset_type is AssetType.VIDEO], token
 
-    def preview(self, asset_id: str, *, max_bytes: int = 32 * 1024 * 1024) -> bytes:
-        """The asset's preview image as bytes. Kept in memory only, never logged."""
+    def preview(
+        self, asset_id: str, *, max_bytes: int = 32 * 1024 * 1024, small: bool = False
+    ) -> bytes:
+        """The asset's preview image as bytes. Kept in memory only, never logged.
+        ``small``: Immich's own small thumbnail instead."""
         data = self._request(
             "GET",
             f"/assets/{_uuid(asset_id)}/thumbnail",
             asset_scoped=True,
-            params={"size": "preview"},
+            params={"size": "thumbnail" if small else "preview"},
             raw=True,
         )
         if not isinstance(data, bytes) or not data or len(data) > max_bytes:

@@ -1,4 +1,5 @@
-"""The RAM disk where a round's pictures wait to be looked at.
+"""The RAM disk where pictures wait to be looked at: those of a round, and the
+small ones of the open Photos page.
 
 The worker writes them, the web service reads them; it is the only thing the
 two share besides the database. Files are re-encoded copies without metadata,
@@ -48,10 +49,10 @@ def problem(folder: Path) -> str | None:
     return None if os.access(folder, os.R_OK | os.W_OK | os.X_OK) else "pictures_no_folder"
 
 
-def shrink(data: bytes) -> bytes:
+def shrink(data: bytes, side: int = MAX_SIDE) -> bytes:
     """A preview as a small JPEG with no metadata."""
-    img = decode(data, target=MAX_SIDE)
-    img.thumbnail((MAX_SIDE, MAX_SIDE))
+    img = decode(data, target=side)
+    img.thumbnail((side, side))
     img.info = {}  # Pillow would write a comment found here into the new file
     buf = io.BytesIO()
     try:

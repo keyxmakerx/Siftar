@@ -6,18 +6,18 @@ own pages, in Siftar's teal, with light and dark themes.
 
 ## What it shows
 
-Counts, states and job numbers only. It never shows file names, captions or
-which item got which tag. There are two exceptions: the Rules page shows the
-rules you wrote yourself, and the marking screen (Accuracy, and
-yes or no in Your own tags) shows one picture at a time, so you can say whether
-a tag fits it. No other screen
-shows a picture.
+Counts, states and job numbers. It never shows file names or captions. Two
+screens show pictures: **Photos**, which is also the only one that says which
+item has which tag, and the marking screen (Accuracy, and yes or no in Your own
+tags), which shows one at a time so you can say whether a tag fits it. The
+Rules page shows the rules you wrote yourself.
 
 | Screen | What you can do |
 |---|---|
 | Overview | Tag your library step by step; see what is running, what waits for you, the latest changes (each with **Undo…**) and how much of the library has tags; switch **Tag new uploads** on or off and see its counts, and let your rules sort them; one line says whether all is well |
 | Jobs | Start a dry run; see what runs now, what waits for you and what ran earlier, a line each by day; **Review** a finished dry run and **Write for real**; continue or stop a job |
 | History and undo | See every batch of changes; undo a whole job, or a day of tag new uploads or of sorting them (dry run first, then for real) |
+| Photos | See your photos and videos by tag, the least sure first; see what couldn't be read and why, and try it again |
 | Rules | Add, change, reorder, switch off and delete rules; under **More conditions**, ask for people, places, days, cameras or "in none of my albums"; save (always followed by a dry run); undo a save; find [duplicate videos Immich misses](rules.md#duplicate-videos-immich-misses) and say which are the same |
 | Your own tags | Teach Siftar a tag from your own examples; answer yes or no about the pictures it is least sure of; find piles of look-alike photos without tags and name them; compare versions and switch |
 | Transfers | Copy an album to another Immich server (dry run first) |
@@ -94,6 +94,34 @@ job, the job carries on from its last finished batch.
 
 **Pause everything** in the sidebar stops all writes at once, with no
 confirm. **Resume** undoes it.
+
+## Photos
+
+**By tag** shows small pictures of the items with a tag, or of those without
+one, 48 to a page. Pick a tag, or search for one, and choose photos, videos or
+both. **Least sure first** puts the tags that are most likely wrong on top: it
+goes by how far a score is above that tag's cutoff. Press a picture to see it
+larger, with the figure for each tag and a link to it in Immich. The arrow keys
+go to the previous and next one.
+
+- Only Siftar's own tags are shown, not the ones you gave in Immich.
+- Items the child-safety check stopped, and items on the Leave alone list, are
+  only counted. An item that no model with the child-safety labels has scored
+  yet is listed without a picture.
+- **Blur pictures** and **Hide pictures** are remembered in this browser. While
+  they are hidden, none is fetched.
+- After an update, a new model or a changed mapping, the worker sorts the
+  library again in the background.
+
+**Couldn't be read** lists the items a model couldn't look at, by reason: how
+often Siftar tried, whether it gave up, and a link to each in Immich. **Try
+again**, for one, for a reason or for all, starts the count of tries anew and
+queues the models that still have to look. It writes nothing to Immich.
+
+The pictures are held in memory only, see
+[privacy.md](privacy.md#pictures-on-the-photos-page). They need the same
+`siftar-check` volume as the Accuracy page; without it the page works without
+pictures.
 
 ## Accuracy
 

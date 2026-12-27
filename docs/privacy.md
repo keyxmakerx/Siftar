@@ -36,8 +36,9 @@ output discarded.
 
 ## Pictures in the accuracy check
 
-The marking screen is the only place where Siftar shows a picture. The
-accuracy check uses it, and so do yes or no and looking at a pile in Your own
+Siftar shows pictures in two places: the marking screen, and the
+[Photos page](#pictures-on-the-photos-page). The accuracy check uses the
+marking screen, and so do yes or no and looking at a pile in Your own
 tags; the same rules hold for all three.
 
 - The worker fetches the previews of a check's sample from Immich, makes them
@@ -58,6 +59,27 @@ tags; the same rules hold for all three.
   short of memory. Encrypt or switch off swap if that matters to you.
 
 Your answers, with the item id and the tag, stay in the local database.
+
+## Pictures on the Photos page
+
+The Photos page shows many small pictures, and which item has which of Siftar's
+tags. Only a fully signed-in session gets either. AI apps can't reach any of it.
+
+- The page asks for the pictures it shows and for those of the next page. The
+  worker fetches them from Immich, makes them smaller, drops their metadata and
+  puts them in the same RAM disk, under random names.
+- They are deleted 10 minutes after the page last asked for them, sooner when
+  there are more than 300 or they take more than 20 MB, and all of them when
+  the worker starts. They are never cached by the browser on disk (`no-store`).
+- The child-safety check runs when a picture is asked for, again with a fresh
+  look at the item in Immich before it is fetched, and each time it is served.
+  The rules are those above: never one that was flagged or held, is of someone
+  under 18, is on the Leave alone list, or that not every active model with the
+  child-safety labels has scored. Such items are counted, never listed.
+- For sorting, the database keeps how sure the models are of each tag, by item
+  id. Clear everything in the Danger zone deletes it.
+- Tags and item ids stay out of the address bar, the tab's title, the logs and
+  the audit log.
 **Forget all answers** deletes them, and those of an item that left Immich go
 by themselves. Answers about your own tags are kept apart from those, with the
 item id and the tag's number. **Forget these answers** or removing the tag

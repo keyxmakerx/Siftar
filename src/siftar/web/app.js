@@ -3,7 +3,7 @@
  * (textContent), never as HTML. Errors are shown in fixed words: server
  * text is never echoed. The page shows counts, states and ids only, except
  * the marking screen of the accuracy check (accuracy.js), which shows one
- * picture at a time. */
+ * picture at a time, and the Photos page (photos.js). */
 "use strict";
 
 (() => {
@@ -21,6 +21,7 @@
   const SVG = "http://www.w3.org/2000/svg";
   const ICONS = {
     sieve: "M3 8h18l-3 9a3 3 0 0 1-3 2H9a3 3 0 0 1-3-2z M8 12h.01 M12 12h.01 M16 12h.01 M10 15h.01 M14 15h.01 M7 4l2 2 M12 3v3 M17 4l-2 2",
+    image: "M4 4h16v16H4z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M20 15l-5-5L5 20",
     home: "M3 11l9-7 9 7 M5 10v10h14V10 M10 20v-6h4v6",
     list: "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
     flask: "M9 3h6 M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3 M7 15h10",
@@ -455,6 +456,7 @@
     tag_not_asked: "This job doesn't ask about that tag any more. Reload the page.",
     invalid: "Some of the choices aren't valid.",
     model_required: "Pick a model first. It has to be switched on in Models.",
+    nothing_to_retry: "None of these can be tried again any more.",
     steps_running: "Siftar is already working through these steps.",
     mapping_invalid: "Siftar can't read your tag mapping file. Run siftar tag check-mapping on the server to see where the mistake is.",
     no_models: "No model is switched on yet. Add one in Models and switch it on.",
@@ -957,6 +959,7 @@
     ["jobs", "Jobs", "list"],
     ["history", "History and undo", "undo"],
     "Library",
+    ["photos", "Photos", "image"],
     ["rules", "Rules", "sliders"],
     ["transfers", "Transfers", "swap"],
     ["learned", "Your own tags", "spark"],
@@ -1831,8 +1834,8 @@
       // The marking screen moves on by itself, picture by picture.
       if (p === "teach" || (p === "accuracy" && routeArgs()[0] === "mark")) return;
       // Settings is mostly forms and changes only when you change it. The
-      // tag map refreshes itself.
-      if (p === "settings" || p === "tag-map") return;
+      // tag map and Photos refresh themselves.
+      if (["settings", "tag-map", "photos"].includes(p)) return;
       const at = document.activeElement;
       if (at && at !== mainEl && mainEl.contains(at) && (!LIVE_PAGES.has(p) || typing(at))) return;
     }
@@ -2618,7 +2621,7 @@
         w.servers ? null : linkBtn("Open", w.requests ? "#/settings/ai" : "#/jobs", "g"))]);
     }
     // Nothing to press for these, so they don't count as waiting.
-    if (parked) add(waitCard, [h("p.note", `${items(parked.items)} set aside: Siftar couldn't read ${parked.items === 1 ? "it" : "them"} after several tries, so jobs leave ${parked.items === 1 ? "it" : "them"} out.`)]);
+    if (parked) add(waitCard, [h("p.note", `${items(parked.items)} set aside: Siftar couldn't read ${parked.items === 1 ? "it" : "them"} after several tries, so jobs leave ${parked.items === 1 ? "it" : "them"} out. `, h("a", { href: "#/photos/failed" }, "See what couldn't be read"))]);
 
     if (waitN || parked) out.push(waitCard);
 

@@ -10,7 +10,8 @@ Fixed in code, with no setting. A picture is shown only if
 * every active model with child-safety labels that looks at pictures has
   scored it, and there is at least one.
 
-The worker checks when it draws the sample and again when it fetches the
+The Photos page (photos/) goes by the same rules. For the accuracy check, the
+worker checks when it draws the sample and again when it fetches the
 picture; the web service checks again each time it serves one. Only the
 worker can read which models carry the labels, so a round records them. If
 any model version changes after that, the round no longer shows pictures.
@@ -64,12 +65,11 @@ def fingerprint(conn: sqlite3.Connection, mapping: Mapping) -> str:
     return models_version(model_versions(conn, mapping))
 
 
-def clear(conn: sqlite3.Connection, instance: str, asset_id: str, need: MappingT[str, str]) -> bool:
-    """True if the picture passed every check above. Fails closed."""
-    if not need or safety.held(conn, instance, asset_id):
-        return False
-    if leave.unread(conn, instance) or leave.listed(conn, instance, asset_id):
-        return False
+def by_scores(
+    conn: sqlite3.Connection, instance: str, asset_id: str, need: MappingT[str, str]
+) -> bool | None:
+    """What the stored scores alone say. False: one trips the filter, or can't be
+    read. None: a model that has to look hasn't yet, or there is none."""
     seen: set[tuple[str, str]] = set()
     rows = conn.execute(
         "SELECT model, model_version, output FROM scores WHERE instance = ? AND asset_id = ?",
@@ -83,7 +83,16 @@ def clear(conn: sqlite3.Connection, instance: str, asset_id: str, need: MappingT
         except (KeyError, ValueError, TypeError, AttributeError, zlib.error):
             return False
         seen.add((r["model"], r["model_version"]))
-    return set(need.items()) <= seen
+    return True if need and set(need.items()) <= seen else None
+
+
+def clear(conn: sqlite3.Connection, instance: str, asset_id: str, need: MappingT[str, str]) -> bool:
+    """True if the picture passed every check above. Fails closed."""
+    if not need or safety.held(conn, instance, asset_id):
+        return False
+    if leave.unread(conn, instance) or leave.listed(conn, instance, asset_id):
+        return False
+    return by_scores(conn, instance, asset_id, need) is True
 
 
 def may_show(conn: sqlite3.Connection, cfg: Config, rnd: sqlite3.Row, asset_id: str) -> bool:
