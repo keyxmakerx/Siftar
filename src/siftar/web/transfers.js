@@ -20,6 +20,8 @@
   const servers = () => S.status.instances;
   const server = (id) => servers().find((i) => i.id === id);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A name as Siftar takes it for the copies: one line, 200 characters at most.
+  const fit = (name) => [...(name || "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim()].slice(0, 200).join("").trim();
   const note = (...kids) => h("p.note", ...kids);
   const problem = (...kids) => h("div.error", { role: "alert" }, icon("alert"), h("span", ...kids));
 
@@ -147,7 +149,7 @@
 
       function choose(a) {
         album = a;
-        if (!named) into.value = a?.name || "";
+        if (!named) into.value = fit(a?.name);
         paintPicked();
         slot.replaceChildren();
       }
@@ -201,7 +203,7 @@
         picked.textContent = !album ? "" : album.name === null ? "Picked: the album at this link." : `Picked: ${title(album)}.`;
         intoLabel.textContent = `Album on ${dst} for the copies`;
         const name = into.value.trim();
-        const same = name ? (lists[dst]?.albums || []).filter((a) => a.name === name) : [];
+        const same = name ? (lists[dst]?.albums || []).filter((a) => fit(a.name) === name) : [];
         intoNote.textContent = !name && !album ? "Filled in with the album's own name once you pick one."
           : !name ? `Left empty, the photos go to ${dst} without an album.`
           : same.some((a) => a.copies) ? `Siftar adds them to the album it made on ${dst} before.`

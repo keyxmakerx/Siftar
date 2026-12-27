@@ -150,6 +150,9 @@ def tend(conn: sqlite3.Connection, cfg: Config, client_factory: ClientFactory) -
             code = exc.code.value
         except KeyError:  # removed meanwhile
             code = "not_found"
+        except Exception as exc:  # noqa: BLE001 - failed once, not asked again every second
+            safelog.emit(READ_FAILED, instance=Ref(name), **safelog.exc_fields(exc))
+            code = ErrorCode.UNKNOWN.value
         with tx(conn):
             conn.execute(
                 "UPDATE transfer_lists SET state = ?, at = ?, code = ?, missing = ?, albums = ?"
@@ -172,7 +175,7 @@ def _keep_reading(
         while not stop.wait(POLL_S):
             try:
                 tend(conn, effective(cfg, conn), client_factory)
-            except (SiftarError, ValueError, OSError, sqlite3.Error) as exc:
+            except Exception as exc:  # noqa: BLE001 - this thread must outlive any fault
                 safelog.emit(READ_FAILED, **safelog.exc_fields(exc))
 
 

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
+import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -12,7 +15,7 @@ from pydantic import ValidationError
 from starlette.testclient import TestClient
 from test_transfer import ALBUM, AUTH, KEY, run, spec, two  # noqa: F401 - a fixture
 
-from siftar.api.app import create_app
+from siftar.api.app import WEB_DIR, create_app
 from siftar.db import tx
 from siftar.immich.client import _PickAlbumList
 from siftar.leave import store as leave
@@ -113,6 +116,73 @@ def test_reads_while_a_job_runs(two, http):  # noqa: F811
         assert v["state"] == "ok"
     finally:
         stop.set()
+
+
+def test_an_unexpected_error_fails_once_and_the_reader_lives(two, http, logbuf):  # noqa: F811
+    c2, _, _, _, client = two
+    calls = []
+
+    def factory(_, name):
+        calls.append(name)
+        if len(calls) == 1:
+            raise RuntimeError(CANARY)
+        return client(name)
+
+    def answer():
+        http.post(URL, headers=AUTH, json={"instance": "main"})
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            v = http.get(URL, headers=AUTH, params={"instance": "main"}).json()
+            if v["state"] != "wanted":
+                return v
+            time.sleep(0.05)
+        raise AssertionError("no answer")
+
+    stop = albums.start(c2, factory)
+    try:
+        v = answer()
+        assert (v["state"], v["code"]) == ("failed", "unknown")
+        time.sleep(albums.POLL_S * 2.2)
+        assert len(calls) == 1  # not tried again by itself
+        assert answer()["state"] == "ok"
+    finally:
+        stop.set()
+    assert CANARY not in logbuf.getvalue()
+
+
+def test_the_reader_outlives_a_fault_outside_a_read(two, http, monkeypatch):  # noqa: F811
+    c2, _, _, _, client = two
+    real, calls = albums.prune, []
+
+    def prune(conn):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TypeError
+        real(conn)
+
+    monkeypatch.setattr(albums, "prune", prune)
+    http.post(URL, headers=AUTH, json={"instance": "main"})
+    stop = albums.start(c2, lambda _, n: client(n))
+    try:
+        until = time.monotonic() + 10
+        state = "wanted"
+        while state == "wanted" and time.monotonic() < until:
+            state = http.get(URL, headers=AUTH, params={"instance": "main"}).json()["state"]
+            time.sleep(0.05)
+        assert state == "ok" and len(calls) >= 2
+    finally:
+        stop.set()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_name_the_page_fills_in_is_one_the_server_takes():
+    line = next(x for x in (WEB_DIR / "transfers.js").read_text().splitlines() if "const fit" in x)
+    names = ["A\tb\r\nc", " " + "é" * 199 + " x", "\U0001f33b" * 300, "\n\t", "Lisbon 2024"]
+    js = f"{line}\nconsole.log(JSON.stringify({json.dumps(names)}.map(fit)));"
+    out = subprocess.run(["node", "-e", js], capture_output=True, check=True, timeout=30)
+    got = json.loads(out.stdout)
+    assert got == ["A b c", "é" * 199, "\U0001f33b" * 200, "", "Lisbon 2024"]
+    assert all(spec(into=n).into == n for n in got if n)
 
 
 def test_the_copies_keep_the_albums_name(two, http, clock):  # noqa: F811
