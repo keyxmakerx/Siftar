@@ -4191,99 +4191,6 @@
     return [headBar("Rules", RE.dirty ? pill("Not saved", "warn") : null, discard, dry, save), slot, body];
   };
 
-  // ------------------------------------------------------------ transfers
-
-  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-  function withRole(role) {
-    return S.status.instances.filter((i) => i.roles.includes(role));
-  }
-
-  function transferDialog() {
-    return new Promise((resolve) => {
-      const opts = (list) => list.map((i) => h("option", { value: i.id }, i.id));
-      const from = h("select.in", { id: "tr-from" }, ...opts(withRole("source")));
-      const to = h("select.in", { id: "tr-to" }, ...opts(withRole("target")));
-      const link = h("input.in", {
-        id: "tr-album", type: "text", autocomplete: "off", spellcheck: "false",
-        placeholder: "Paste the album's address", "aria-describedby": "tr-album-note",
-      });
-      const into = h("input.in", { id: "tr-into", type: "text", maxlength: 64, autocomplete: "off" });
-      const how = h("select.in", { id: "tr-how", "aria-describedby": "tr-how-note" },
-        h("option", { value: "copy" }, "Copy: keep the originals"),
-        h("option", { value: "move" }, "Move: originals go to the source's trash"));
-      const howNote = h("p.note", { id: "tr-how-note" }, "");
-      const sayHow = () => {
-        howNote.textContent = how.value === "move"
-          ? "Each original goes to the trash on the source only after its copy checks out. You type the target's name before it runs, and undo can bring the originals back while Immich still has them in its trash."
-          : "Nothing on the source changes.";
-      };
-      how.addEventListener("change", sayHow);
-      sayHow();
-      const slot = h("div.slot");
-      const d = h("dialog", { "aria-labelledby": "tr-t" });
-      const close = (v) => { d.close(); d.remove(); resolve(v); };
-      const go = btn("Start dry run", { icon: "flask" });
-      go.addEventListener("click", () => {
-        const m = UUID.exec(link.value);
-        if (!m) {
-          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "That doesn't look like an album link. Open the album in Immich and copy the address from the browser."));
-          link.focus();
-          return;
-        }
-        if (from.value === to.value) {
-          slot.replaceChildren(h("div.error", { role: "alert" }, icon("alert"), "Pick two different servers."));
-          return;
-        }
-        act(go, slot, async () => {
-          const body = { kind: "transfer", source: from.value, instance: to.value, album: m[0].toLowerCase() };
-          if (how.value === "move") body.mode = "move";
-          if (into.value.trim()) body.into = into.value.trim();
-          const r = await api("jobs", body);
-          close(r.job);
-        });
-      });
-      add(d, [
-        h("h2", { id: "tr-t" }, "Copy or move an album to another server"),
-        h("p.note", "This starts as a dry run. It counts what would happen and changes nothing."),
-        h("label.f", { for: "tr-from" }, "From", from),
-        h("label.f", { for: "tr-to" }, "To", to),
-        h("label.f", { for: "tr-album" }, "Album link", link),
-        h("p.note", { id: "tr-album-note" }, "Open the album in Immich on the source server and copy the address from your browser."),
-        h("label.f", { for: "tr-how" }, "What to do", how),
-        howNote,
-        h("label.f", { for: "tr-into" }, "Put the copies in an album named (optional)", into),
-        slot,
-        h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go),
-      ]);
-      d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
-      document.body.appendChild(d);
-      d.showModal();
-      link.focus();
-    });
-  }
-
-  SCREENS.transfers = async () => {
-    const ready = withRole("source").length > 0 && withRole("target").length > 0;
-    const list = (await jobs()).filter((j) => j.kind === "transfer");
-    const out = [
-      steadyHead("Transfers", btn("New transfer", {
-        icon: "plus", disabled: !ready,
-        onclick: async () => { const id = await transferDialog(); if (id) location.hash = `#/plan/${id}`; },
-      })),
-      h("p.say", "Copy or move an album from one Immich server to another. Each copy is checked against the original. A copy leaves the source alone. A move sends each original to the source's trash once its copy checks out."),
-    ];
-    if (!ready) {
-      out.push(card("Set up two servers first",
-        h("p.say", "Siftar needs one server it may copy from and another it may copy to."),
-        h("p.note", "In Settings > Immich servers, tick \"Copy from here\" on one server and \"Copy to here\" on the other."),
-        h("div.head", linkBtn("Open server settings", "#/settings/servers", "g"))));
-    }
-    out.push(h("h2.vh", "Your transfers"), ...jobList(list, "No transfers yet."));
-    out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
-    return out;
-  };
-
   // -------------------------------------------------------- your own tags
   //
   // Tags taught by example. The operator names one of their Immich tags or
@@ -6331,7 +6238,7 @@
 
   // Pages in files of their own (loaded before this one) add themselves here.
   for (const add_ of window.siftarPages || []) {
-    add_({ h, icon, btn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, immichUrl, render, move, passwordDialog, checkLine, SCREENS, SETTINGS_SECTIONS, S });
+    add_({ h, icon, btn, linkBtn, pill, card, head, bar, busyBar, num, when, span, swap, api, act, confirmDialog, switchBox, errorLine, instanceId, immichUrl, render, move, passwordDialog, checkLine, steadyHead, jobs, jobList, refresh, runCheck, CHECK_FAILS, SCREENS, SETTINGS_SECTIONS, S });
   }
 
   applyTheme();

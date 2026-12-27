@@ -22,6 +22,12 @@ far as you allow. What it reads goes to the company that runs the app. See
 [ai.md](ai.md). The names of tags and albums you made yourself are a permission
 of their own, denied until you change it. An app never learns which items a tag is on.
 
+## Album names in New transfer
+
+When you open New transfer, the worker reads the names, ids and item counts of your
+own albums on the two servers, so you can pick one. Only a signed-in page gets them.
+They are never logged, and are deleted from the local database after five minutes.
+
 ## Previews
 
 To score a photo, Siftar asks Immich for its preview, decodes it in memory,

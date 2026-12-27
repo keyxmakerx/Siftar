@@ -551,6 +551,11 @@ def test_the_other_calls_siftar_makes(live):
         assert c.key_permissions() == documented_permissions(KEYS["main"])
         assert isinstance(c.server_ocr(), bool)
         assert c.duplicates() == []
+        # New transfer's list: own albums with their counts.
+        mine = main.call("POST", "/albums", json={"albumName": "To pick", "assetIds": [a, b]})
+        found = {x.id: (x.name, x.items) for x in c.album_choices(main.user_id)}
+        assert found[mine["id"]] == ("To pick", 2)
+        main.call("DELETE", f"/albums/{mine['id']}")
 
         # Siftar's text block, onto an empty description and onto the user's own,
         # and off again. Each write waits for Immich to copy the one before to the

@@ -20,9 +20,21 @@ LEAVE_JS = (WEB_DIR / "leave.js").read_text()
 DANGER_JS = (WEB_DIR / "danger.js").read_text()
 PILES_JS = (WEB_DIR / "piles.js").read_text()
 DUPS_JS = (WEB_DIR / "dupvideo.js").read_text()
+TRANSFERS_JS = (WEB_DIR / "transfers.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
 MOTION = (WEB_DIR / "motion.js").read_text()
-JS = APP_JS + ACCURACY_JS + AI_JS + LEAVE_JS + DANGER_JS + PILES_JS + DUPS_JS + MAP + MOTION
+JS = (
+    APP_JS
+    + ACCURACY_JS
+    + AI_JS
+    + LEAVE_JS
+    + DANGER_JS
+    + PILES_JS
+    + DUPS_JS
+    + TRANSFERS_JS
+    + MAP
+    + MOTION
+)
 HTML = (WEB_DIR / "index.html").read_text()
 CSS = (WEB_DIR / "app.css").read_text() + (WEB_DIR / "tagmap.css").read_text()
 

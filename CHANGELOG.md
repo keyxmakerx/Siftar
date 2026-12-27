@@ -7,6 +7,15 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Changed
+
+- **New transfer is easier to set up.** Pick the album from a list you can search,
+  with the number of items in each, instead of pasting its link (the link still
+  works). The copies go in an album of the same name unless you change it, in any
+  language. If Siftar isn't allowed to copy from or to a server yet, one button
+  there allows it. If an API key lacks a permission, the page names it before you
+  start instead of the job stopping on it.
+
 ## [0.1.0-beta.12] - 2026-12-26
 
 The twelfth public beta. Links into Immich open at the address you use yourself,
