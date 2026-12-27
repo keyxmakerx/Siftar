@@ -311,6 +311,74 @@ def test_a_child_safety_stop_takes_an_added_tag_off_again(fx):
     assert not any(x["item"] == fx.ids[1] for x in fx.corrections())
 
 
+def test_undoing_a_correction_asks_the_child_safety_scores_again(fx):
+    job = fx.do([1, 2, 3], remove=[TAG])["job"]
+    entry = next(x["id"] for x in fx.corrections() if x["item"] == fx.ids[1])
+    body = {"instance": "main", "id": entry}
+    # Flagged after the page said yes: the worker still leaves the tag off.
+    assert fx.web.post("/api/photos/fixes/undo", json={**body, "live": True}).status_code == 201
+    fx.score(1, {"child": 0.9, "beach": 0.9}, {})
+    fx.run()
+    assert fx.names(1) == set()
+    # From then on the page refuses as well, and so does undoing the whole save.
+    for live in (False, True):
+        r = fx.web.post("/api/photos/fixes/undo", json={**body, "live": live})
+        assert r.status_code == 409 and r.json()["error"] == "fix_gone"
+    fx.score(2, {"child": 0.9, "beach": 0.9}, {})
+    assert fx.undo(job)["tags_kept_off_for_safety"] == 2
+    assert fx.names(1) == set() == fx.names(2) and fx.names(3) == {TAG}
+
+
+def test_undoing_the_run_that_cleared_a_flagged_item_puts_nothing_back(fx):
+    fx.do([1], add=[SKY])
+    fx.score(1, {"child": 0.9, "beach": 0.9}, {})
+    run = fx.tag_run()
+    assert fx.names(1) == set()
+    assert fx.undo(run)["tags_kept_off_for_safety"] == 2  # the plan's tag and the added one
+    assert fx.names(1) == set()
+
+
+def test_what_an_ai_app_put_on_stays_off_a_flagged_item_too(fx):
+    ids = registry.cached(fx.conn, "main")
+    job = create_job(fx.conn, JobKind.AI_CHANGE, JobMode.LIVE, instance="main")
+    with fx.client() as c:
+        from siftar.leave.guard import UNDO
+
+        c.guard = UNDO
+        c.add_tags(fx.ids[1], [ids[f"Siftar/{SKY}"]])
+    with tx(fx.conn):
+        fx.conn.execute("UPDATE jobs SET state = 'done' WHERE id = ?", (job,))
+        what = Change("main", fx.ids[1], Action.AI_TAG_ADD, ids[f"Siftar/{SKY}"], False, True)
+        record(fx.conn, job, 1, what)
+    fx.score(1, {"child": 0.9, "beach": 0.9}, {})
+    run = fx.tag_run()
+    assert fx.names(1) == set()
+    fx.undo(run)
+    assert fx.names(1) == set()
+
+
+def test_a_merge_keeps_a_tag_that_another_part_still_stands_for(fx):
+    """Two tags on an item, one taken off, then both merged: the other was right."""
+    fx.do([0], remove=[SKY])
+    old = layer.load(fx.conn)
+    with tx(fx.conn):
+        both = {**old.merges, SKY: "Scene/View", TAG: "Scene/View"}
+        layer._put(fx.conn, layer.Layer(both, old.cutoffs, old.agreement))
+    for _ in range(2):
+        fx.tag_run()
+        assert fx.names(0) == {"Scene/View"} == fx.names(1)
+
+
+def test_a_merged_tag_nobody_needs_is_not_made_in_immich(fx):
+    fx.do([0], remove=[SKY])  # the only one that had it
+    _merge(fx.conn, SKY, "Scene/View")
+    fx.conn.execute("DELETE FROM scores WHERE asset_id = ?", (fx.ids[0],))
+    fx.score(0, {"beach": 0.9, "sky": 0.1}, {"seaside": 0.1})
+    fx.tag_run()
+    assert fx.names(0) == {TAG}
+    assert "Siftar/Scene/View" not in registry.cached(fx.conn, "main")
+
+
 def test_corrections_go_first_and_hold_back_what_writes(fx):
     looks = create_job(
         fx.conn, JobKind.SCORE, JobMode.DRY_RUN, instance="main", params={"model": SEES}
@@ -339,9 +407,12 @@ def test_limits(fx, monkeypatch):
 
 def _rules(fx, text: str):  # noqa: ANN001, ANN202
     raw = fx.cfg.model_dump(mode="json")
-    raw["rules"]["allow_trash"] = True
+    raw["rules"] = {
+        **raw["rules"],
+        "allow_trash": True,
+        "file": str(fx.cfg.siftar.data_dir / "rules.toml"),  # its own, not shared by tests
+    }
     cfg = type(fx.cfg).model_validate(raw)
-    cfg.rules.file.parent.mkdir(parents=True, exist_ok=True)
     cfg.rules.file.write_text(text)
     return cfg
 
@@ -421,3 +492,28 @@ def test_ai_apps_have_no_way_to_corrections():
     import siftar.api.mcp as mcp
 
     assert "photos" not in Path(mcp.__file__).read_text()
+
+
+def test_undoing_rules_puts_no_flagged_item_back_in_an_album(fx):
+    from siftar.rules.job import run_rules_job
+
+    text = f'[[rules]]\ntitle = "a"\nwhen = {{ all = ["{TAG}"] }}\nthen = {{ album = "Shore" }}\n'
+    cfg = _rules(fx, text)
+
+    def run() -> int:
+        with fx.client() as c:
+            kw = {"sleep": fx.clock.sleep, "clock": fx.clock}
+            run_rules_job(fx.conn, cfg, "main", c, live=False, **kw)
+            return run_rules_job(fx.conn, cfg, "main", c, live=True, confirm_large=True, **kw)[0]
+
+    def inside() -> set[str]:
+        (album,) = [a for a in fx.immich.albums.values() if "Shore" in a["albumName"]]
+        return set(album["assets"])
+
+    run()
+    assert fx.ids[1] in inside()
+    fx.score(1, {"child": 0.9, "beach": 0.9}, {})
+    second = run()
+    assert fx.ids[1] not in inside()
+    assert fx.undo(second)["albums_kept_out_for_safety"] == 1
+    assert fx.ids[1] not in inside()

@@ -89,11 +89,13 @@ class TagWriter:
         return marks.own_added(self.conn, self.instance, asset_id, kind)
 
     def _follow(
-        self, on: set[str], off: set[str], have: set[str], batch: int
+        self, on: set[str], off: set[str], have: set[str], wanted: dict[str, str], batch: int
     ) -> tuple[dict[str, str], set[str]]:
         """What merges do to corrections: each tag they put on that is written as
         another tag now, with that tag, and the tags that stay off because a part
-        of them was taken off. One Siftar has on the item already stays."""
+        of them was taken off. Such a tag doesn't stay off if the item has it, or
+        has another part of it that nobody took off. ``have``: what a tag run or an
+        AI app put on. ``wanted``: the ids of the tags planned now."""
         if self.merged is None or not on | off:
             return {}, set()
         names = registry.reverse(self.conn, self.instance)
@@ -102,10 +104,13 @@ class TagWriter:
             for t in on | off
             if t in names and self.merged(names[t]) != names[t]
         }
-        ids = self._ids(into.values(), batch)
+        ids = self._ids({p for t, p in into.items() if t in on}, batch)
+        right = {self.merged(names[t]) for t in (have | on) - off if t in names}
+        # A tag that isn't in Immich yet is no item's, so it needn't be kept off.
+        known = {**registry.cached(self.conn, self.instance), **wanted, **ids}
         return (
             {t: ids[p] for t, p in into.items() if t in on},
-            {ids[p] for t, p in into.items() if t in off} - have - on,
+            {known[p] for t, p in into.items() if t in off and p not in right and p in known},
         )
 
     def _ids(self, paths: Iterable[str], batch: int) -> dict[str, str]:
@@ -181,7 +186,9 @@ class TagWriter:
         add -= ai_off
         remove -= ai_on
         you_on, you_off = yours.of(self.conn, self.instance, asset_id)
-        moves, more_off = ({}, set()) if safety_skip else self._follow(you_on, you_off, have, batch)
+        moves, more_off = (
+            ({}, set()) if safety_skip else self._follow(you_on, you_off, have | ai_on, ids, batch)
+        )
         self.report.add("tags_left_off_by_you", len(add & (you_off | more_off)))
         add -= you_off | more_off
         remove -= you_on - set(moves)

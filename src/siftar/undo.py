@@ -30,6 +30,7 @@ from .photos import marks as yours
 from .rails import KillSwitch, WriteBudget, WriteLimits
 from .safelog import Report
 from .tagging import safety
+from .tagging.scores import safety_flagged
 
 UNDOABLE = {
     Action.TAG_ADD,
@@ -411,7 +412,9 @@ def run_undo(
         ]
         ready: list[tuple[Entry, Change]] = []
         settled: list[Entry] = []
-        kept_off = safety.held(conn, instance, asset_id)
+        # Stopped by the child-safety check, as of now: held, or flagged by what
+        # any model has said since. Nothing Siftar or an AI app put on comes back.
+        kept_off = safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id)
         gone_ids = [e.id for e, _ in pending]
         you = set().union(*yours.of(conn, instance, asset_id, without=gone_ids))
         back = yours.tags_without(conn, instance, asset_id, gone_ids)
@@ -429,14 +432,14 @@ def run_undo(
                 settled.append(e)
                 rep.add("tags_left_to_you")
             elif kept_off and c.action in _TAG_ON:
-                # Held by the minor-safety filter: Siftar's tags stay off.
+                # Siftar's tags stay off.
                 rep.add("tags_kept_off_for_safety")
             elif kept_off and c.action in _OWN_ON and row["kind"] != JobKind.AI_CHANGE.value:
                 # An app had put it on and the safety check took it off. (What an
                 # app took off was the operator's own, and does come back.)
                 rep.add("own_kept_off_for_safety")
-            elif kept_off and c.action is Action.AI_ALBUM_ADD:
-                rep.add("albums_kept_out_for_safety")  # likewise, an AI app's album place
+            elif kept_off and c.action in {Action.ALBUM_ADD, Action.AI_ALBUM_ADD}:
+                rep.add("albums_kept_out_for_safety")  # likewise, a place in an album
             elif c.action in _OWN_ON and c.after and gone(c):
                 # Nothing to put back; the rest of the item still is.
                 tag = c.action is Action.AI_OWN_TAG_ADD

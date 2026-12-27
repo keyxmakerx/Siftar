@@ -30,6 +30,12 @@ notes on the GitHub releases page.
   there allows it. If an API key lacks a permission, the page names it before you
   start instead of the job stopping on it.
 
+### Fixed
+
+- Undo could put Siftar's tags back on an item, or put it back in Siftar's albums,
+  after a model had flagged it for child safety. Undo now looks at what the models
+  said once more, right before it writes, and leaves both off.
+
 ## [0.1.0-beta.12] - 2026-12-26
 
 The twelfth public beta. Links into Immich open at the address you use yourself,

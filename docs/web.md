@@ -136,7 +136,9 @@ go to the previous and next one.
   so a large one takes a while.
 
 **Your corrections** lists them, each with **Undo**, which puts back what was
-there before. To undo a whole save, use History and undo.
+there before. To undo a whole save, use History and undo. If tags were merged
+since, that leaves out the corrections that moved to the merged tag and counts
+them: undo those here, one by one.
 
 ### What couldn't be read
 

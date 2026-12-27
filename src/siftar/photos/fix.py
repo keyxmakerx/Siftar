@@ -50,6 +50,7 @@ from ..ledger import Action, Change, Entry, entries, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import layer as tag_layer
 from ..tagging import registry, safety
+from ..tagging.scores import safety_flagged
 from ..tagging.vocab import load_mapping
 from ..undo import ONLY
 from . import index, marks
@@ -354,7 +355,9 @@ def undo_one(
     back = tag in marks.tags_without(conn, instance, asset_id, {entry_id})
     added = e.action is Action.YOU_TAG_ADD
     says = "stays" if e.before == e.after or back == added else "back" if back else "off"
-    if says == "back" and safety.held(conn, instance, asset_id):
+    if says == "back" and (
+        safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id)
+    ):
         raise FixRefused("fix_gone")
     if not live:
         return {"says": says}
