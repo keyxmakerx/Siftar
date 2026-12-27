@@ -130,7 +130,7 @@ the API itself, and always start as dry runs.
 | `POST /api/mapping/trash-ok` `{"rule": 0, "fingerprint": "..."}` | Confirm a trash rule that names a merged tag, for exactly the merges it has now |
 | `POST /api/photos/list` `{"instance": "main", "tag": "...", "kind": "image"\|"video", "sort": "unsure"\|"new", "page": 0}` | What the Photos page shows: items with Siftar's tags and how sure the models are, and items per tag. `"tag": "none"` for items without one. It changes nothing; it is a POST so that no tag's name is in the address |
 | `POST /api/photos/pictures` `{"instance": "main", "items": ["..."], "size": "tile"\|"large"}` | Ask the worker for up to 60 pictures; returns a number for each that may be shown |
-| `POST /api/photos/failed/retry` `{"instance": "main"}` | Try items that couldn't be read again: all, or those in `items` or with one `code`. 409 `nothing_to_retry` or `no_models` |
+| `POST /api/photos/failed/retry` `{"instance": "main"}` | Try items that couldn't be read again: all, or those in `items` or with one `code`. `looks` counts those a model looks at again now; the next run takes the rest along. 409 `nothing_to_retry` |
 | `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
 | `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |
 | `POST /api/check/rounds/{id}/back`, `.../pictures`, `.../end` | Take the last answer back; get pictures again after they expired; end the check early (answers stay) |

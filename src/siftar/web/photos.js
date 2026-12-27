@@ -389,14 +389,18 @@
       return min < 90 ? `${num(min)} ${min === 1 ? "minute" : "minutes"}` : `${num(Math.round(min / 60))} hours`;
     }
     const tries = (n) => (n === 1 ? "Tried once" : n === 2 ? "Tried twice" : `Tried ${num(n)} times`);
-    const state = (r) => (r.gave_up ? `Gave up after ${num(r.tries)} ${r.tries === 1 ? "try" : "tries"}`
+    const state = (r) => (r.looked && r.gave_up ? `Every model has looked at it, but a later job gave up after ${num(r.tries)} ${r.tries === 1 ? "try" : "tries"}`
+      : r.gave_up ? `Gave up after ${num(r.tries)} ${r.tries === 1 ? "try" : "tries"}`
       : r.next ? `${tries(r.tries)}, tries again in ${until(r.next)} or later` : `${tries(r.tries)}, tries again with the next look`);
 
     function again(b, body) {
       act(b, slot, async () => {
         const r = await api("photos/failed/retry", { instance: P.inst, ...body });
         await load();
-        slot.replaceChildren(h("p.say", { role: "status" }, `Siftar will try ${r.items === 1 ? "it" : `these ${num(r.items)}`} again. Nothing is written to Immich by that. `, h("a", { href: "#/jobs" }, "See Jobs")));
+        const rest = r.items - r.looks;
+        slot.replaceChildren(h("p.say", { role: "status" },
+          r.looks ? [`The models will look at ${r.looks === 1 ? "one" : num(r.looks)} again. Nothing is written to Immich by that. `, h("a", { href: "#/jobs" }, "See Jobs"), ". "] : null,
+          rest ? `No model has to look at ${rest === 1 ? (r.looks ? "the other one" : "it") : r.looks ? `the other ${num(rest)}` : "them"} any more, so no job starts for ${rest === 1 ? "it" : "them"} now. The next dry run or real run takes ${rest === 1 ? "it" : "them"} along again.` : null));
       });
     }
 
@@ -428,7 +432,9 @@
       const kept = v.hidden ? h("p.note", `${num(v.hidden)} more ${v.hidden === 1 ? "isn't" : "aren't"} listed: the child-safety check or your Leave alone list keeps ${v.hidden === 1 ? "it" : "them"} out, and trying again doesn't change that.`) : null;
       root.replaceChildren(...[head("Photos", v.total > 1 ? all : null), tabs("failed", v.total),
         h("p.say", v.total
-          ? [h("b", `${num(v.total)} ${v.total === 1 ? "item" : "items"} couldn't be read.`), " A model still has to look at them, so they may miss tags."]
+          ? [h("b", `${num(v.total)} ${v.total === 1 ? "item" : "items"} couldn't be read.`), v.unseen === v.total ? " A model still has to look at them, so they may miss tags."
+            : v.unseen ? ` A model still has to look at ${num(v.unseen)} of them. The others failed in a later job, so they may miss tags too.`
+              : " Every model has looked at them, but a later job, like tagging, failed on them. They may miss tags."]
           : "Everything Siftar looked at could be read."),
         v.looking ? h("p.note", h("a", { href: "#/jobs" }, v.looking === 1 ? "A job that looks at photos" : `${num(v.looking)} jobs that look at photos`), " runs or waits now. This list shrinks as it gets on.") : null,
         slot, v.reasons.length ? h("div.ph-why", ...v.reasons.map((g) => group(g, v.size))) : null, kept].filter(Boolean));

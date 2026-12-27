@@ -117,7 +117,9 @@ go to the previous and next one.
 **Couldn't be read** lists the items a model couldn't look at, by reason: how
 often Siftar tried, whether it gave up, and a link to each in Immich. **Try
 again**, for one, for a reason or for all, starts the count of tries anew and
-queues the models that still have to look. It writes nothing to Immich.
+queues the models that still have to look. An item every model has looked at
+failed in a later job, such as tagging: no job starts for it, and the next run
+takes it along again. Trying again writes nothing to Immich.
 
 The pictures are held in memory only, see
 [privacy.md](privacy.md#pictures-on-the-photos-page). They need the same

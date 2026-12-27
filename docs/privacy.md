@@ -65,6 +65,10 @@ tags; the same rules hold for all three.
   short of memory. Encrypt or switch off swap if that matters to you.
 
 Your answers, with the item id and the tag, stay in the local database.
+**Forget all answers** deletes them, and those of an item that left Immich go
+by themselves. Answers about your own tags are kept apart from those, with the
+item id and the tag's number. **Forget these answers** or removing the tag
+deletes them.
 
 ## Pictures on the Photos page
 
@@ -86,10 +90,6 @@ tags. Only a fully signed-in session gets either. AI apps can't reach any of it.
   id. Clear everything in the Danger zone deletes it.
 - Tags and item ids stay out of the address bar, the tab's title, the logs and
   the audit log.
-**Forget all answers** deletes them, and those of an item that left Immich go
-by themselves. Answers about your own tags are kept apart from those, with the
-item id and the tag's number. **Forget these answers** or removing the tag
-deletes them.
 
 ## Piles of photos without tags
 

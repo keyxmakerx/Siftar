@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
+import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -20,7 +22,7 @@ from siftar.db import tx, utcnow
 from siftar.jobs import JobKind, JobMode, JobState, create_job
 from siftar.leave import store as leave
 from siftar.ledger import Action, Change, record
-from siftar.photos import pics, view
+from siftar.photos import index, keeper, pics, view
 from siftar.photos.keeper import Keeper
 from siftar.tagging import safety
 from siftar.testing.mock_immich import CANARY, _asset
@@ -302,7 +304,7 @@ def test_failures_by_reason_and_trying_again(photos):
     assert (row["status"], row["tries"], row["next_retry"]) == ("new", 0, None)
     # The jobs already wait: the rest joins them.
     r = photos.web.post("/api/photos/failed/retry", json={"instance": "main"})
-    assert r.json() == {"items": 2, "jobs": []}
+    assert r.json() == {"items": 2, "looks": 2, "jobs": []}
     r = photos.web.post("/api/photos/failed/retry", json={"instance": "main"})
     assert (r.status_code, r.json()["error"]) == (409, "nothing_to_retry")
 
@@ -369,3 +371,108 @@ def test_thousands_of_items_stay_quick(photos, monkeypatch):
     p = photos.page(tag="none", page=5)
     assert (p["total"], p["page"], len(p["items"])) == (n, 5, view.PAGE)
     assert len(seen) == view.PAGE
+
+
+def test_trying_again_says_when_no_model_has_to_look(photos):
+    """Set aside by a later job, with every model done: nothing to queue."""
+    photos.score(0, GOOD, {})
+    photos.fail(0)
+    photos.fail(1)
+    f = photos.failed()
+    assert (f["total"], f["unseen"]) == (2, 1)
+    assert sorted(i["looked"] for i in f["reasons"][0]["list"]) == [False, True]
+    body = {"instance": "main", "items": [photos.ids[0]]}
+    r = photos.web.post("/api/photos/failed/retry", json=body)
+    assert r.json() == {"items": 1, "looks": 0, "jobs": []}
+    row = photos.conn.execute("SELECT status FROM assets WHERE asset_id = ?", (photos.ids[0],))
+    assert row.fetchone()["status"] == "new"  # so the next run takes it along
+
+
+# -- the worker's thread -------------------------------------------------------------------
+
+
+def _until(ok) -> None:  # noqa: ANN001
+    end = time.monotonic() + 10
+    while not ok():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def test_the_thread_outlives_any_fault_and_says_so(photos, monkeypatch, logbuf):
+    monkeypatch.setattr(keeper, "FAULT_S", 0.01)
+    photos.score(0, GOOD, {})
+    real, calls = index.Indexer.step, []
+
+    def step(self):  # noqa: ANN001, ANN202
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError(CANARY)
+        return real(self)
+
+    monkeypatch.setattr(index.Indexer, "step", step)
+    stop = keeper.start(photos.cfg, photos.factory)
+    try:
+        _until(lambda: photos.conn.execute("SELECT COUNT(*) FROM photo_items").fetchone()[0])
+    finally:
+        stop.set()
+    assert "photos.failed" in logbuf.getvalue() and CANARY not in logbuf.getvalue()
+
+
+def test_no_picture_is_fetched_before_the_old_ones_are_gone(photos, monkeypatch):
+    monkeypatch.setattr(keeper, "FAULT_S", 0.01)
+    photos.score(0, GOOD, {})
+    photos.work()
+    photos.ask(0)
+    photos.work()
+    old = photos.files()
+    assert len(old) == 1
+    order: list[str] = []
+    real_connect, real_forget, real_step = keeper.connect, pics.forget_all, Keeper.step
+
+    def connect(path):  # noqa: ANN001, ANN202
+        order.append("connect")
+        if order.count("connect") == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real_connect(path)
+
+    def forget(conn, cfg):  # noqa: ANN001, ANN202
+        order.append("forget")
+        if order.count("forget") == 1:
+            raise sqlite3.OperationalError("database is locked")
+        real_forget(conn, cfg)
+
+    def step(self):  # noqa: ANN001, ANN202
+        order.append("step")
+        return real_step(self)
+
+    monkeypatch.setattr(keeper, "connect", connect)
+    monkeypatch.setattr(pics, "forget_all", forget)
+    monkeypatch.setattr(Keeper, "step", step)
+    stop = keeper.start(photos.cfg, photos.factory)
+    try:
+        _until(lambda: "step" in order)
+    finally:
+        stop.set()
+    assert order[:5] == ["connect", "connect", "forget", "connect", "forget"]
+    assert not old[0].exists()
+
+
+def test_a_server_that_is_down_does_not_hold_up_the_rest(photos):
+    photos.score(0, GOOD, {})
+    photos.work()
+    photos.ask(0)
+    real, photos.keeper.factory = photos.keeper.factory, None
+    down = []
+
+    def factory(cfg, name):  # noqa: ANN001, ANN202
+        down.append(name)
+        raise OSError("no route")
+
+    photos.keeper.factory = factory
+    photos.score(1, GOOD, {})
+    photos.work()
+    assert down == ["main"]  # asked once, not in a loop
+    assert photos.conn.execute("SELECT COUNT(*) FROM photo_items").fetchone()[0] == 2
+    photos.keeper.factory = real
+    photos.work()
+    assert len(photos.files()) == 1

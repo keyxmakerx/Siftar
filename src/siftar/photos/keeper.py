@@ -8,6 +8,7 @@ reads from Immich, and one item at a time.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 import time
@@ -31,6 +32,7 @@ IDLE_S = 60.0  # an Immich client nobody needed for this long is closed
 QUICK_S = 0.25  # between two looks for asked pictures, while a page is open
 SLOW_S = 1.0
 FAULT_S = 5.0
+DOWN_S = 15.0  # how long a server that didn't answer is left alone
 SAY_S = 600.0  # a fault that stays is logged this often
 
 ClientFactory = Callable[[Config, str], ImmichClient]
@@ -50,10 +52,13 @@ class Keeper:
         self._used = clock()
         self._looked: float | None = None
         self._todo: list[index.Indexer] = []
+        self._down: dict[str, float] = {}  # a server that didn't answer: left alone until
 
     def step(self) -> bool:
         """Do one small piece of work. False if there was none."""
-        rows = pics.waiting(self.conn)
+        now = self.clock()
+        self._down = {n: t for n, t in self._down.items() if t > now}
+        rows = pics.waiting(self.conn, skip=self._down)
         if rows:
             self._used = self.clock()
             self._fetch(rows)
@@ -77,19 +82,29 @@ class Keeper:
         return effective(self.cfg, self.conn)
 
     def _fetch(self, rows: list[sqlite3.Row]) -> None:
+        """One server that is down keeps neither the others' pictures nor the
+        sorting waiting."""
         for name in dict.fromkeys(r["instance"] for r in rows):
-            if name not in self._clients:
-                client = self.factory(self._effective(), name)
-                guard = Guard(self.conn, name, client)
-                self._clients[name] = (client, guard)
-                verify(self.conn, name, client)
-                guard.read_list()
-                client.guard = guard
-            client, guard = self._clients[name]
-            guard.refresh()
-            for r in rows:
-                if r["instance"] == name:
-                    pics.fetch(self.conn, self.cfg, client, r)
+            try:
+                self._fetch_from(name, [r for r in rows if r["instance"] == name])
+            except (SiftarError, RailTripped, KeyError, ValueError, OSError) as exc:
+                safelog.emit(KEEPER_FAILED, **safelog.exc_fields(exc))
+                self._down[name] = self.clock() + DOWN_S
+                if name in self._clients:
+                    self._clients.pop(name)[0].close()
+
+    def _fetch_from(self, name: str, rows: list[sqlite3.Row]) -> None:
+        if name not in self._clients:
+            client = self.factory(self._effective(), name)
+            guard = Guard(self.conn, name, client)
+            self._clients[name] = (client, guard)
+            verify(self.conn, name, client)
+            guard.read_list()
+            client.guard = guard
+        client, guard = self._clients[name]
+        guard.refresh()
+        for r in rows:
+            pics.fetch(self.conn, self.cfg, client, r)
 
     def _index(self) -> bool:
         now = self.clock()
@@ -111,33 +126,41 @@ class Keeper:
 
 
 def _run(cfg: Config, client_factory: ClientFactory, stop: threading.Event) -> None:
-    conn = connect(cfg.db_path)
-    keeper = Keeper(conn, cfg, client_factory)
+    """Whatever goes wrong, it is noted and tried again: nothing else would start
+    this thread before the worker's next start."""
+    conn: sqlite3.Connection | None = None
+    keeper: Keeper | None = None
+    cleaned = False  # pictures from before this start are gone
     said: float | None = None
     try:
-        pics.forget_all(conn, cfg)
         while not stop.is_set():
             try:
+                if conn is None:
+                    conn = connect(cfg.db_path)
+                if not cleaned:
+                    pics.forget_all(conn, cfg)
+                    cleaned = True
+                if keeper is None:
+                    keeper = Keeper(conn, cfg, client_factory)
                 pause = 0.005 if keeper.step() else QUICK_S if keeper.busy() else SLOW_S
-            except (
-                SiftarError,
-                RailTripped,
-                KeyError,
-                ValueError,
-                OSError,
-                sqlite3.Error,
-            ) as exc:
+            except Exception as exc:  # noqa: BLE001 - see above
                 now = time.monotonic()
                 if said is None or now - said >= SAY_S:
                     said = now
                     safelog.emit(KEEPER_FAILED, **safelog.exc_fields(exc))
-                keeper.close()
-                keeper = Keeper(conn, cfg, client_factory)
+                _shut(keeper, conn)
+                keeper = conn = None
                 pause = FAULT_S
             stop.wait(pause)
     finally:
-        keeper.close()
-        conn.close()
+        _shut(keeper, conn)
+
+
+def _shut(keeper: Keeper | None, conn: sqlite3.Connection | None) -> None:
+    for x in (keeper, conn):
+        if x is not None:
+            with contextlib.suppress(Exception):
+                x.close()
 
 
 def start(cfg: Config, client_factory: ClientFactory) -> threading.Event:

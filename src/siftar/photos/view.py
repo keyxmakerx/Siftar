@@ -314,6 +314,8 @@ def failures(
     for r in rows:
         groups[str(r["error_code"] or "unknown")].append(r)
     now = utcnow()
+    look = _lookers(conn, cfg)
+    left = {r["asset_id"] for r in rows if _todo(conn, instance, r, look)}
 
     def item(r: sqlite3.Row) -> dict[str, Any]:
         at = r["next_retry"]
@@ -321,6 +323,7 @@ def failures(
             "id": r["asset_id"],
             "type": r["type"],
             "tries": r["tries"],
+            "looked": r["asset_id"] not in left,
             "gave_up": r["status"] == AssetStatus.PARKED.value,
             "next": at if at is not None and at > now else None,
         }
@@ -339,6 +342,7 @@ def failures(
         )
     return {
         "total": len(rows),
+        "unseen": len(left),
         "hidden": hidden,
         "reasons": out,
         "looking": _looking(conn, instance),
@@ -376,16 +380,8 @@ def retry(
     if not rows:
         raise PhotosRefused("nothing_to_retry")
     look = _lookers(conn, cfg)
-    if not look:
-        raise PhotosRefused("no_models")
-    models = [
-        name
-        for name, (version, sound, _) in sorted(look.items())
-        if any(
-            (not sound or r["type"] == "video") and not _has(conn, instance, r, name, version)
-            for r in rows
-        )
-    ]
+    todo = [_todo(conn, instance, r, look) for r in rows]
+    models = sorted(set().union(*todo))
     with tx(conn):
         conn.executemany(
             "UPDATE assets SET status = 'new', tries = 0, next_retry = NULL, error_class = NULL,"
@@ -407,7 +403,22 @@ def retry(
         for name in models
         if name not in waits
     ]
-    return {"items": len(rows), "jobs": jobs}
+    # The rest failed in another kind of job, which takes them along when it next runs.
+    return {"items": len(rows), "looks": sum(bool(t) for t in todo), "jobs": jobs}
+
+
+def _todo(
+    conn: sqlite3.Connection,
+    instance: str,
+    row: sqlite3.Row,
+    look: dict[str, tuple[str, bool, bool]],
+) -> set[str]:
+    """The models that still have to look at an item."""
+    return {
+        name
+        for name, (version, sound, _) in look.items()
+        if (not sound or row["type"] == "video") and not _has(conn, instance, row, name, version)
+    }
 
 
 def _has(

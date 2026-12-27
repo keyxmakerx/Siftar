@@ -18,7 +18,7 @@ import datetime as _dt
 import enum
 import secrets
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from ..check import gate, pictures
 from ..config import Config
@@ -158,12 +158,16 @@ def tokens(conn: sqlite3.Connection) -> set[str]:
     }
 
 
-def waiting(conn: sqlite3.Connection, limit: int = 8) -> list[sqlite3.Row]:
-    """The next pictures to fetch: a large one first, then the page opened last."""
+def waiting(
+    conn: sqlite3.Connection, limit: int = 8, *, skip: Collection[str] = ()
+) -> list[sqlite3.Row]:
+    """The next pictures to fetch: a large one first, then the page opened last.
+    ``skip``: servers to leave out."""
     return conn.execute(
-        "SELECT * FROM photo_pictures WHERE state = 'wait' AND asked_at >= ?"
-        " ORDER BY size, asked_at DESC, id LIMIT ?",
-        (_at(WAIT), limit),
+        "SELECT * FROM photo_pictures WHERE state = 'wait' AND asked_at >= ?"  # noqa: S608
+        f" AND instance NOT IN ({','.join('?' * len(skip))}) ORDER BY size, asked_at DESC, id"
+        " LIMIT ?",
+        (_at(WAIT), *skip, limit),
     ).fetchall()
 
 
