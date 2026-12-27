@@ -10,7 +10,8 @@ a part already, if what it goes by changed since (carry_on.py).
 Jobs run one at a time, except that several models may look at photos at the
 same time, each in a thread of its own, if the operator allows it (see Pool).
 When idle, the worker also tends model updates and tag new uploads; between
-jobs it runs learned tags' example checks.
+jobs it runs learned tags' example checks. The Photos page has a thread of its
+own (photos/keeper.py), so it doesn't wait for a long job.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from .immich.client import ImmichClient
 from .instances import make_client
 from .jobs import JobKind, JobMode, JobState, set_state
 from .keyring import Keyring
+from .photos import keeper
 from .rails import PauseReason, RailTripped
 from .safelog import Event, Level, Ref
 from .secrets import SecretMissing
@@ -726,6 +728,7 @@ def loop(
     last_tend = last_ping = -tend_every_s
     keyring = Keyring.for_config(cfg)
     start_alive(cfg.db_path)
+    keeper.start(cfg, _default_client)
     transfer_albums.start(cfg, _default_client)
     recover(conn)
     pool = Pool(cfg)

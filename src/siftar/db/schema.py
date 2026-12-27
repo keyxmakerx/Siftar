@@ -1037,4 +1037,40 @@ MIGRATIONS: list[str] = [
         albums      TEXT
     ) WITHOUT ROWID
     """,
+    # 35: the Photos page (see photos/). What the child-safety labels said about
+    # each scored item, how sure the models are of its tags, and the small
+    # pictures the open page asked for. Ids, tag paths and numbers only: the
+    # pictures are in the RAM disk, under "token". The index lets the worker
+    # find new scores without reading the scores themselves.
+    """
+    CREATE INDEX scores_when ON scores(instance, asset_id, created_at);
+    CREATE TABLE photo_items (
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        asset_id    TEXT NOT NULL,
+        state       TEXT NOT NULL,                  -- clear, open, stopped
+        basis       TEXT NOT NULL,                  -- models and mapping it was worked out with
+        scored_at   TEXT NOT NULL,                  -- its newest score then
+        scored_by   INTEGER NOT NULL,               -- and how many there were
+        PRIMARY KEY (instance, asset_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE photo_sure (
+        instance    TEXT NOT NULL,
+        asset_id    TEXT NOT NULL,
+        tag         TEXT NOT NULL,                  -- without the parent tag
+        score       REAL NOT NULL,
+        cutoff      REAL NOT NULL,
+        PRIMARY KEY (instance, asset_id, tag)
+    ) WITHOUT ROWID;
+    CREATE TABLE photo_pictures (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        instance    TEXT NOT NULL REFERENCES instances(id),
+        asset_id    TEXT NOT NULL,
+        size        TEXT NOT NULL,                  -- tile, large
+        state       TEXT NOT NULL,                  -- wait, ready, none
+        token       TEXT,
+        bytes       INTEGER NOT NULL DEFAULT 0,
+        asked_at    TEXT NOT NULL,
+        UNIQUE (instance, asset_id, size)
+    )
+    """,
 ]

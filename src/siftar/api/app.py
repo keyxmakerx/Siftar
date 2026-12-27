@@ -65,6 +65,7 @@ from . import (
     model_routes,
     notify_routes,
     oauth,
+    photo_routes,
     server_routes,
     text_routes,
     transfer_routes,
@@ -745,6 +746,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         *mcp.routes(cfg, db),  # AI apps, with their own keys: never the page's session
         *check_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
         *mapping_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
+        *photo_routes.routes(cfg, endpoint, servers=lambda conn: effective(cfg, conn)),
     ]
     if WEB_DIR.is_dir():
         from starlette.staticfiles import StaticFiles

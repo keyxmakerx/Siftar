@@ -20,6 +20,7 @@ LEAVE_JS = (WEB_DIR / "leave.js").read_text()
 DANGER_JS = (WEB_DIR / "danger.js").read_text()
 PILES_JS = (WEB_DIR / "piles.js").read_text()
 DUPS_JS = (WEB_DIR / "dupvideo.js").read_text()
+PHOTOS_JS = (WEB_DIR / "photos.js").read_text()
 TRANSFERS_JS = (WEB_DIR / "transfers.js").read_text()
 MAP = (WEB_DIR / "tagmap.js").read_text()
 MOTION = (WEB_DIR / "motion.js").read_text()
@@ -31,6 +32,7 @@ JS = (
     + DANGER_JS
     + PILES_JS
     + DUPS_JS
+    + PHOTOS_JS
     + TRANSFERS_JS
     + MAP
     + MOTION
@@ -168,11 +170,22 @@ def test_everything_about_duplicate_videos_has_plain_words():
         assert f"\n    {name}: " in APP_JS, name
 
 
-def test_only_the_marking_screen_shows_a_picture():
+def test_only_marking_and_photos_show_pictures():
     assert 'h("img"' not in DUPS_JS
     assert 'h("img"' not in PILES_JS
     assert 'h("img"' not in APP_JS
     assert ACCURACY_JS.count('h("img"') == 1 and "/picture`" in ACCURACY_JS
+    assert PHOTOS_JS.count('h("img"') == 1 and "`api/photos/pictures/${n}`" in PHOTOS_JS
+    for js in (AI_JS, LEAVE_JS, DANGER_JS, MAP):
+        assert 'h("img"' not in js
+
+
+def test_the_photos_page_leaves_nothing_behind():
+    # Tags and ids stay out of the address, the tab's title and the storage.
+    assert "location" not in PHOTOS_JS and "document.title" not in PHOTOS_JS
+    assert set(re.findall(r"localStorage\.\w+\((\w+)", PHOTOS_JS)) == {"key"}
+    assert set(re.findall(r"\b(?:on|flip)\(([A-Z]+)\)", PHOTOS_JS)) == {"BLUR", "HIDE"}
+    assert '"photos"' in APP_JS.split("Photos refresh themselves.")[1].split("\n")[1]
 
 
 def test_every_merge_problem_has_plain_words():
@@ -232,7 +245,7 @@ def test_tag_places_dont_move_or_overlap():
 
 def test_every_progress_bar_has_a_name():
     # A screen reader reads the name, so "bar(done, total)" alone isn't enough.
-    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS, PILES_JS, DUPS_JS):
+    for js in (APP_JS, ACCURACY_JS, AI_JS, LEAVE_JS, PILES_JS, DUPS_JS, PHOTOS_JS):
         for call in re.findall(r"(?<![\w.])bar\((?!done, total, label\))[^`\"]*[`\"]?", js):
             assert call[-1] in '`"', call
 
@@ -240,7 +253,7 @@ def test_every_progress_bar_has_a_name():
 def test_message_slots_are_marked():
     # The quiet refresh keeps a button and the slot for its messages together.
     # It knows a slot by its class.
-    for js in (APP_JS, ACCURACY_JS, PILES_JS, DUPS_JS):
+    for js in (APP_JS, ACCURACY_JS, PILES_JS, DUPS_JS, PHOTOS_JS):
         for name in set(re.findall(r"\bact\([\w.]+(?:\([^)]*\))?, (\w+),", js)):
             made = re.findall(rf"const {name} = h\(\"([\w.]+)\"", js)
             assert made and all(m.endswith(".slot") or m == "span" for m in made), name

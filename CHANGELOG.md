@@ -7,6 +7,15 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Photos**, a new page. It shows your photos and videos by tag, with small
+  pictures and the least sure tags first, so wrong ones are quick to find. Search
+  your tags, show only photos or only videos, and open one to see how sure the
+  models are of each tag. **Couldn't be read** lists what Siftar couldn't look at
+  and why, with links to Immich and **Try again**. Pictures are held in memory
+  only, behind your sign-in, and you can blur or hide them.
+
 ### Changed
 
 - **New transfer is easier to set up.** Pick the album from a list you can search,
