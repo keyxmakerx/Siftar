@@ -7,6 +7,34 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.13] - 2026-12-27
+
+The thirteenth public beta. The new Photos page shows which picture has which
+tag and lets you correct them, and copying an album to another server is easier
+to set up. It also closes a gap in the child-safety check: undoing a run could
+put Siftar's tags back on an item that a model had flagged.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own
+at the next start (version 36), and Siftar makes a backup of it first. An older
+version can't open it after that, so going back means putting the copy back.
+Coming from beta 12, the compose file and the Immich API key stay as they are.
+From an older version, read the notes of the versions in between too.
+
+After the update, Siftar sorts your library for the Photos page in the
+background. With thousands of photos, that can take a few minutes. The pictures
+need the same in-memory folder as the Accuracy page; if it is missing, that page
+says what to add to the compose file.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.13/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.13` (CPU),
+`0.1.0-beta.13-vulkan`, `0.1.0-beta.13-rocm`, and the model converter
+`0.1.0-beta.13-converter`.
+
 ### Added
 
 - **Photos**, a new page. It shows your photos and videos by tag, with small
@@ -902,7 +930,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.12...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.13...HEAD
+[0.1.0-beta.13]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.13
 [0.1.0-beta.12]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.12
 [0.1.0-beta.11]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.11
 [0.1.0-beta.10]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.10
