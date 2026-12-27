@@ -26,6 +26,7 @@ from .instances import verify
 from .jobs import JobKind, JobMode, JobResult, JobRunner, RunnerLimits, create_job, job_row
 from .leave.guard import UNDO
 from .ledger import Action, Change, Entry, entries, inverse, mark_undone, record
+from .photos import marks as yours
 from .rails import KillSwitch, WriteBudget, WriteLimits
 from .safelog import Report
 from .tagging import safety
@@ -35,6 +36,8 @@ UNDOABLE = {
     Action.TAG_REMOVE,
     Action.AI_TAG_ADD,
     Action.AI_TAG_REMOVE,
+    Action.YOU_TAG_ADD,
+    Action.YOU_TAG_REMOVE,
     Action.ALBUM_ADD,
     Action.ALBUM_REMOVE,
     Action.ASSET_UPDATE,
@@ -59,6 +62,8 @@ _FAMILY = {
     Action.TAG_REMOVE: "tag",
     Action.AI_TAG_ADD: "tag",
     Action.AI_TAG_REMOVE: "tag",
+    Action.YOU_TAG_ADD: "tag",
+    Action.YOU_TAG_REMOVE: "tag",
     Action.ALBUM_ADD: "album",
     Action.ALBUM_REMOVE: "album",
     Action.ASSET_UPDATE: "field",
@@ -77,6 +82,8 @@ _FAMILY = {
 }
 
 _TAG_ON = {Action.TAG_ADD, Action.AI_TAG_ADD}
+_PLAN_TAGS = {Action.TAG_ADD, Action.TAG_REMOVE, Action.AI_TAG_ADD, Action.AI_TAG_REMOVE}
+ONLY = "only"  # in an undo's params: the ledger entries it is for
 _ALBUM_IN = {
     Action.ALBUM_ADD,
     Action.ALBUM_MERGE_IN,
@@ -94,6 +101,7 @@ UNDO_KINDS = {
     JobKind.SPEECH.value,
     JobKind.AI_CHANGE.value,
     JobKind.JUDGE.value,
+    JobKind.FIX.value,
 }
 
 
@@ -102,11 +110,19 @@ class CannotUndo(SiftarError):
 
 
 def _later_touch(conn: sqlite3.Connection, e: Entry) -> bool:
-    acts = [a.value for a, f in _FAMILY.items() if f == _FAMILY[e.action]]
+    # The operator's corrections and everything else don't count for each other:
+    # what a correction says holds either way (photos/marks.py).
+    mine = e.action in yours.ACTIONS
+    acts = [
+        a.value
+        for a, f in _FAMILY.items()
+        if f == _FAMILY[e.action] and (a in yours.ACTIONS) == mine
+    ]
+    by_undo = " AND job_id NOT IN (SELECT id FROM jobs WHERE kind = 'undo')" if mine else ""
     marks = ",".join("?" * len(acts))
     row = conn.execute(
         "SELECT 1 FROM ledger WHERE instance = ? AND asset_id = ? AND target = ? AND id > ?"  # noqa: S608
-        f" AND undone_by IS NULL AND job_id != ? AND action IN ({marks}) LIMIT 1",
+        f" AND undone_by IS NULL AND job_id != ? AND action IN ({marks}){by_undo} LIMIT 1",
         (e.instance, e.asset_id, e.target, e.id, e.job_id, *acts),
     ).fetchone()
     return row is not None
@@ -153,11 +169,13 @@ def run_undo(
     live: bool = False,
     job_id: int | None = None,
     others: dict[str, ImmichClient] | None = None,
+    only: frozenset[int] | None = None,
     sleep=None,  # noqa: ANN001 - injectable for tests
     clock=None,  # noqa: ANN001
 ) -> tuple[int, JobResult]:
     """Undo ``target_job``. ``others`` holds clients for other instances a job
-    touched: a move's source, where its originals are restored."""
+    touched: a move's source, where its originals are restored. ``only``: just
+    these entries of its record, for one correction on the Photos page."""
     clients = {instance: client, **(others or {})}
     try:
         row = job_row(conn, target_job)
@@ -171,6 +189,8 @@ def run_undo(
         raise CannotUndo()
 
     todo = [e for e in entries(conn, target_job) if e.action in UNDOABLE and e.asset_id]
+    if only is not None:
+        todo = [e for e in todo if e.id in only and e.action in yours.ACTIONS]
     if any(e.instance not in clients for e in todo):
         raise CannotUndo()
     by_asset: dict[str, list[Entry]] = defaultdict(list)
@@ -183,6 +203,8 @@ def run_undo(
     album_level = [
         e for e in entries(conn, target_job) if e.action in ALBUM_LEVEL and not e.asset_id
     ]
+    if only is not None:
+        album_level = []
     if album_level:
         order.append(_ALBUM_KEY)
 
@@ -192,7 +214,10 @@ def run_undo(
             JobKind.UNDO,
             JobMode.LIVE if live else JobMode.DRY_RUN,
             instance=instance,
-            params={"target": target_job},
+            params={
+                "target": target_job,
+                **({ONLY: ",".join(map(str, sorted(only)))} if only is not None else {}),
+            },
         )
     kwargs = {}
     if sleep is not None:
@@ -257,6 +282,8 @@ def run_undo(
                 Action.TAG_REMOVE: "tags_removed",
                 Action.AI_TAG_ADD: "tags_added",
                 Action.AI_TAG_REMOVE: "tags_removed",
+                Action.YOU_TAG_ADD: "tags_added",
+                Action.YOU_TAG_REMOVE: "tags_removed",
                 Action.ALBUM_ADD: "album_adds",
                 Action.ALBUM_REMOVE: "album_removes",
                 Action.ASSET_UPDATE: "fields_set",
@@ -383,10 +410,24 @@ def run_undo(
             is None
         ]
         ready: list[tuple[Entry, Change]] = []
+        settled: list[Entry] = []
         kept_off = safety.held(conn, instance, asset_id)
+        gone_ids = [e.id for e, _ in pending]
+        you = set().union(*yours.of(conn, instance, asset_id, without=gone_ids))
+        back = yours.tags_without(conn, instance, asset_id, gone_ids)
         for e, c in pending:
             if _later_touch(conn, e):
                 rep.add("undo_conflicts")
+            elif e.action in yours.ACTIONS:
+                # Back to what the rest of the record says, not to the opposite.
+                if kept_off and e.action is Action.YOU_TAG_REMOVE:
+                    rep.add("tags_kept_off_for_safety")
+                else:
+                    ready.append((e, c))
+            elif e.action in _PLAN_TAGS and e.target in you:
+                # They corrected this tag since: it stays as they set it.
+                settled.append(e)
+                rep.add("tags_left_to_you")
             elif kept_off and c.action in _TAG_ON:
                 # Held by the minor-safety filter: Siftar's tags stay off.
                 rep.add("tags_kept_off_for_safety")
@@ -405,6 +446,27 @@ def run_undo(
                 rep.add("blocks_not_restorable")
             else:
                 ready.append((e, c))
+        if live and settled:
+            with tx(conn):
+                for e in settled:
+                    mark_undone(conn, e.id, job_id)
+        # A correction that changed nothing, or whose tag is no longer anyone's
+        # either way, is only forgotten.
+        same = {
+            e.id
+            for e, _ in ready
+            if e.action in yours.ACTIONS
+            and (
+                e.before == e.after
+                or ((e.target or "") in back) == (e.action is Action.YOU_TAG_ADD)
+            )
+        }
+        if live and same:
+            with tx(conn):
+                for i in same:
+                    mark_undone(conn, i, job_id)
+        rep.add("already_right", len(same))
+        ready = [(e, c) for e, c in ready if e.id not in same]
         if not ready:
             rep.add("assets_unchanged")
             return
@@ -452,7 +514,11 @@ def run_undo(
                 if _FAMILY.get(c.action) == "tag":
                     if tags is None:
                         tags = client.asset_tags(asset_id)[1]
-                    want_on = c.action in {*_TAG_ON, Action.AI_OWN_TAG_ADD} and bool(c.after)
+                    want_on = c.action in {
+                        *_TAG_ON,
+                        Action.AI_OWN_TAG_ADD,
+                        Action.YOU_TAG_ADD,
+                    } and bool(c.after)
                     if want_on != (target in tags):
                         if want_on:
                             client.add_tags(asset_id, [target])

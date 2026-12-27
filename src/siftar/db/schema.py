@@ -1073,4 +1073,16 @@ MIGRATIONS: list[str] = [
         UNIQUE (instance, asset_id, size)
     )
     """,
+    # 36: tags corrected on the Photos page (see photos/fix.py): what a preview
+    # covers. "changes": JSON with the tags to put on and take off, "had": Siftar's
+    # tags on the item then, by id. No key to jobs, so it doesn't keep a dry run.
+    """
+    CREATE TABLE photo_fix_items (
+        job_id      INTEGER NOT NULL,
+        asset_id    TEXT NOT NULL,
+        changes     TEXT NOT NULL,
+        had         TEXT NOT NULL,
+        PRIMARY KEY (job_id, asset_id)
+    ) WITHOUT ROWID
+    """,
 ]

@@ -188,6 +188,17 @@ def test_the_photos_page_leaves_nothing_behind():
     assert '"photos"' in APP_JS.split("Photos refresh themselves.")[1].split("\n")[1]
 
 
+def test_every_refused_correction_has_plain_words():
+    from siftar.photos import fix
+
+    codes = set(re.findall(r'FixRefused\("(\w+)"\)', Path(fix.__file__).read_text()))
+    assert len(codes) >= 6
+    for code in codes:
+        assert f"\n    {code}: " in APP_JS, code
+    # The page and the server agree on how many items go in one save.
+    assert f"const MOST = {fix.MAX_ITEMS};" in PHOTOS_JS
+
+
 def test_every_merge_problem_has_plain_words():
     # The codes a merge or split can come back with (cutoffs and agreement
     # aren't set on the page).

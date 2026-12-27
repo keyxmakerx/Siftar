@@ -77,6 +77,7 @@ from ..jobs import (
 )
 from ..leave import guard as leave_guard
 from ..ledger import Action, Change, current_targets, record
+from ..photos import marks as yours
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..tagging import layer as tag_layer
 from ..tagging import registry, safety
@@ -393,11 +394,16 @@ def run_rules_job(
             flagged[asset_id] = safety_flagged(conn, instance, asset_id)
         return flagged[asset_id] or safety.held(conn, instance, asset_id)
 
-    def siftar_tags(asset_id: str, *, with_ai: bool = False) -> set[str]:
-        """The tags rules see. ``with_ai``: with what AI apps put on or took off."""
+    def siftar_tags(asset_id: str, *, with_ai: bool = False, plain: bool = False) -> set[str]:
+        """The tags rules see: what the tag runs decided, with the operator's own
+        corrections. ``with_ai``: with what AI apps put on or took off as well.
+        ``plain``: without the corrections."""
         ids = current_targets(conn, instance, asset_id, Action.TAG_ADD, Action.TAG_REMOVE)
         if with_ai:
             on, off = marks.of(conn, instance, asset_id)
+            ids = (ids | on) - off
+        if not plain:
+            on, off = yours.of(conn, instance, asset_id)
             ids = (ids | on) - off
         out = set()
         for t in ids:
@@ -438,7 +444,10 @@ def run_rules_job(
         return any(
             whole_file.rules[i].then.trash and whole_file.rules[i].when.more and say(i) is None
             for i in tagged(
-                whole_file, siftar_tags(asset_id), asset_type, shares_of(asset_id, asset_type)
+                whole_file,
+                siftar_tags(asset_id, plain=True),
+                asset_type,
+                shares_of(asset_id, asset_type),
             )
         )
 
@@ -475,7 +484,7 @@ def run_rules_job(
             and not stopped(asset_id)
             and wants_trash(
                 rules,
-                siftar_tags(asset_id),
+                siftar_tags(asset_id, plain=True),
                 asset_type,
                 shares_of(asset_id, asset_type),
                 with_ai=siftar_tags(asset_id, with_ai=True),
@@ -511,7 +520,7 @@ def run_rules_job(
             return "assets_sorted_before"
         if wants_trash(
             whole_file,
-            siftar_tags(asset_id),
+            siftar_tags(asset_id, plain=True),
             asset_type,
             shares_of(asset_id, asset_type),
             says=whole_facts.says(asset_id),

@@ -88,6 +88,9 @@ tags. Only a fully signed-in session gets either. AI apps can't reach any of it.
   child-safety labels has scored. Such items are counted, never listed.
 - For sorting, the database keeps how sure the models are of each tag, by item
   id. Clear everything in the Danger zone deletes it.
+- What you correct is kept by item id and tag id in the record of changes, like
+  every other change, so that it can be undone and later runs keep to it. No
+  clear in the Danger zone deletes that.
 - Tags and item ids stay out of the address bar, the tab's title, the logs and
   the audit log.
 

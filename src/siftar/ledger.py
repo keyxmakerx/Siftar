@@ -26,6 +26,10 @@ class Action(enum.StrEnum):
     # tag.add/remove so the tag plan and the rules never act on it.
     AI_TAG_ADD = "ai.tag_add"
     AI_TAG_REMOVE = "ai.tag_remove"
+    # A tag the operator put on or took off themselves on the Photos page (see
+    # photos/marks.py). It comes before everything else that decides about tags.
+    YOU_TAG_ADD = "you.tag_add"
+    YOU_TAG_REMOVE = "you.tag_remove"
     ALBUM_ADD = "album.add"
     ALBUM_REMOVE = "album.remove"
     ALBUM_CREATE = "album.create"
@@ -66,6 +70,8 @@ _INVERSE: dict[Action, Action] = {
     Action.TAG_REMOVE: Action.TAG_ADD,
     Action.AI_TAG_ADD: Action.AI_TAG_REMOVE,
     Action.AI_TAG_REMOVE: Action.AI_TAG_ADD,
+    Action.YOU_TAG_ADD: Action.YOU_TAG_REMOVE,
+    Action.YOU_TAG_REMOVE: Action.YOU_TAG_ADD,
     Action.ALBUM_ADD: Action.ALBUM_REMOVE,
     Action.ALBUM_REMOVE: Action.ALBUM_ADD,
     Action.ASSET_UPDATE: Action.ASSET_UPDATE,

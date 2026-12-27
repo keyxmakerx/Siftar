@@ -15,6 +15,11 @@ notes on the GitHub releases page.
   models are of each tag. **Couldn't be read** lists what Siftar couldn't look at
   and why, with links to Immich and **Try again**. Pictures are held in memory
   only, behind your sign-in, and you can blur or hide them.
+- **Correct tags on the Photos page.** Take a wrong tag off or add a missing one,
+  for one picture, for those you select, or for every item with a tag. You see
+  what will change before it is saved to Immich. Siftar remembers your corrections:
+  later runs keep to them, and **Your corrections** can undo each one. Tags you
+  gave in Immich yourself are never touched.
 
 ### Changed
 

@@ -225,6 +225,9 @@ other actions:
   `siftar rules apply --instance main --confirm-trash main`.
 - Items go to Immich's trash, never deleted outright. Immich empties its
   trash after a while (30 days by default).
+- Tags you added or took off on the Photos page never send an item to the
+  trash: a trash rule must match without them as well. Taking a tag off can
+  keep an item out of it. Other rules go by your corrections.
 - Favourites are never trashed; they are counted instead.
 - A run pauses after `rails.destructive_cap` items, so you can look before
   it goes on.

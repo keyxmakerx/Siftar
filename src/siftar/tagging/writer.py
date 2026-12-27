@@ -8,7 +8,10 @@ against the asset's other tags:
 * a tag Siftar wrote that is no longer planned is removed,
 * tags the user added, or that other tools added, are never touched,
 * a tag an AI app put on stays, and one it took off stays off (ai/marks.py),
-  except on an item the child-safety check stops: Siftar takes off both, and
+  and so do the operator's own corrections (photos/marks.py), which also follow
+  a merge of tags: one put on moves to the merged tag, and one taken off keeps
+  the merged tag off,
+* except on an item the child-safety check stops: Siftar takes off both, and
   takes the item out of the albums an AI app put it in.
 
 Each call to Immich runs in its own transaction with the ledger rows that
@@ -27,6 +30,7 @@ from ..ai import marks
 from ..db import tx
 from ..immich.client import ImmichClient
 from ..ledger import Action, Change, current_targets, record
+from ..photos import marks as yours
 from ..rails import WriteBudget
 from ..safelog import Report
 from . import registry
@@ -47,8 +51,10 @@ class TagWriter:
         budget: WriteBudget,
         report: Report,
         group: Callable[[str], str | None] | None = None,
+        merged: Callable[[str], str] | None = None,
     ) -> None:
-        """``group`` names the count for a tag's group, by the tag's path."""
+        """``group`` names the count for a tag's group, by the tag's path.
+        ``merged`` says which path a tag is written as now, after merges."""
         if live and client is None:
             raise ValueError("a live writer needs a client")
         self.conn = conn
@@ -59,6 +65,7 @@ class TagWriter:
         self.budget = budget
         self.report = report
         self.group = group
+        self.merged = merged
         self._new_paths: set[str] | None = None  # read when first needed
 
     def written(self, asset_id: str) -> set[str]:
@@ -73,12 +80,33 @@ class TagWriter:
         return (
             bool(self.written(asset_id))
             or bool(marks.of(self.conn, self.instance, asset_id)[0])
+            or bool(yours.of(self.conn, self.instance, asset_id)[0])
             or bool(marks.albums_of(self.conn, self.instance, asset_id))
             or any(self._own(asset_id, k) for k in ("tag", "album"))
         )
 
     def _own(self, asset_id: str, kind: str) -> set[str]:
         return marks.own_added(self.conn, self.instance, asset_id, kind)
+
+    def _follow(
+        self, on: set[str], off: set[str], have: set[str], batch: int
+    ) -> tuple[dict[str, str], set[str]]:
+        """What merges do to corrections: each tag they put on that is written as
+        another tag now, with that tag, and the tags that stay off because a part
+        of them was taken off. One Siftar has on the item already stays."""
+        if self.merged is None or not on | off:
+            return {}, set()
+        names = registry.reverse(self.conn, self.instance)
+        into = {
+            t: self.merged(names[t])
+            for t in on | off
+            if t in names and self.merged(names[t]) != names[t]
+        }
+        ids = self._ids(into.values(), batch)
+        return (
+            {t: ids[p] for t, p in into.items() if t in on},
+            {ids[p] for t, p in into.items() if t in off} - have - on,
+        )
 
     def _ids(self, paths: Iterable[str], batch: int) -> dict[str, str]:
         """The tag id for each path. A dry run makes up one for a new tag."""
@@ -152,21 +180,30 @@ class TagWriter:
         self.report.add("tags_left_off_by_ai", len(add & ai_off))
         add -= ai_off
         remove -= ai_on
+        you_on, you_off = yours.of(self.conn, self.instance, asset_id)
+        moves, more_off = ({}, set()) if safety_skip else self._follow(you_on, you_off, have, batch)
+        self.report.add("tags_left_off_by_you", len(add & (you_off | more_off)))
+        add -= you_off | more_off
+        remove -= you_on - set(moves)
+        # A correction on a merged tag moves to the tag it is written as.
+        you_new = set(moves.values()) - you_on - you_off
+        you_strip = you_on if safety_skip else set(moves)
         ai_strip = ai_on if safety_skip else set()
         ai_albums = marks.albums_of(self.conn, self.instance, asset_id) if safety_skip else set()
         own_tags = self._own(asset_id, "tag") if safety_skip else set()
         own_albums = self._own(asset_id, "album") if safety_skip else set()
         if safety_skip:
-            remove |= have & ai_on
+            remove |= have & (ai_on | you_on)
         self.report.add("tags_kept", len(have & want_ids))
-        if not add and not remove and not (ai_strip or ai_albums or own_tags or own_albums):
+        strip = ai_strip | own_tags | you_strip
+        if not (add or remove or strip or you_new or ai_albums or own_albums):
             self.report.add("assets_unchanged")
             return
         self.report.add("assets_changed")
         if not self.live:
-            self.report.add("tags_added", len(add))
+            self.report.add("tags_added", len(add | you_new))
             self._count_groups(ids, add)
-            self.report.add("tags_removed", len(remove | ai_strip | own_tags))
+            self.report.add("tags_removed", len((remove | strip) - you_off))
             self.report.add("album_removes", len(ai_albums | own_albums))
             return
 
@@ -182,11 +219,39 @@ class TagWriter:
                     record(self.conn, self.job_id, batch, self._change(asset_id, True, t))
             self.report.add("tags_added", len(put))
             self._count_groups(ids, put)
-        for t in sorted(remove | ai_strip | own_tags):
-            on = t in present
+        # On the item because they put it there, and now the plan's too: noted,
+        # so that it stays when the correction is undone.
+        claim = sorted(add & present & you_on)
+        if claim:
+            with tx(self.conn):
+                for t in claim:
+                    record(
+                        self.conn,
+                        self.job_id,
+                        batch,
+                        Change(self.instance, asset_id, Action.TAG_ADD, t, before=True, after=True),
+                    )
+        for t in sorted(you_new):
+            on = t in present or t in put
+            with tx(self.conn):
+                if not on:
+                    self.client.add_tags(asset_id, [t])
+                record(
+                    self.conn,
+                    self.job_id,
+                    batch,
+                    Change(self.instance, asset_id, Action.YOU_TAG_ADD, t, before=on, after=True),
+                )
+            self.report.add("tags_already_present" if on else "tags_added")
+        for t in sorted(remove | strip):
+            # One they took off and that is there again is their own: not Siftar's
+            # to take off.
+            on = t in present and t not in you_off
             actions = [Action.TAG_REMOVE] if t in remove else []
             if t in ai_strip:
                 actions.append(Action.AI_TAG_REMOVE)
+            if t in you_strip:
+                actions.append(Action.YOU_TAG_REMOVE)
             if t in own_tags:
                 actions.append(Action.AI_OWN_TAG_REMOVE)
             with tx(self.conn):

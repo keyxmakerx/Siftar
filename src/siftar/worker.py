@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import carry_on, clear, effort, safelog, steps
 from .config import Config
@@ -72,13 +73,31 @@ def _note_claimed(conn: sqlite3.Connection, jobs: list[int]) -> None:
     kv_set(conn, CLAIMED_KV, ",".join(str(j) for j in jobs) or None)
 
 
+# Corrections from the Photos page, and undoing one: a few items, and someone is
+# waiting. They go first, also beside models that look at photos.
+_QUICK = "(kind = 'fix' OR (kind = 'undo' AND json_extract(params, '$.only') IS NOT NULL))"
+
+
+def _only(params: dict[str, Any]) -> frozenset[int] | None:
+    """The entries of a job's record that an undo is for (None: all)."""
+    only = params.get("only")
+    return None if only is None else frozenset(int(x) for x in str(only).split(","))
+
+
+def _quick(row: sqlite3.Row) -> bool:
+    return row["kind"] == JobKind.FIX.value or (
+        row["kind"] == JobKind.UNDO.value and _only(json.loads(row["params"] or "{}")) is not None
+    )
+
+
 def claim(
     conn: sqlite3.Connection, fits: Callable[[sqlite3.Row], bool] | None = None
 ) -> sqlite3.Row | None:
     """Take the oldest queued job. If it doesn't fit next to what is running,
     take none: a later job never overtakes it."""
     row = conn.execute(
-        "SELECT * FROM jobs WHERE state = ? ORDER BY id LIMIT 1", (JobState.PENDING.value,)
+        f"SELECT * FROM jobs WHERE state = ? ORDER BY {_QUICK} DESC, id LIMIT 1",  # noqa: S608
+        (JobState.PENDING.value,),
     ).fetchone()
     if row is None or (fits is not None and not fits(row)):
         return None
@@ -165,6 +184,10 @@ class Pool:
     database connection and Immich client. Everything else runs alone, in the
     order it was queued. With one model at a time, the default, there is never
     more than one job.
+
+    The exception is a correction from the Photos page. It writes, but only what
+    the operator just set on a few items, which no model that looks reads. It may
+    run beside those, and holds back everything that writes until it is done.
     """
 
     def __init__(
@@ -204,10 +227,13 @@ class Pool:
         self._room = room
 
         def fits(row: sqlite3.Row) -> bool:
+            same = any(_works_as(r) == _works_as(row) for r in self.running.values())
+            if _quick(row):
+                return not same
             if row["kind"] != JobKind.SCORE.value and not _finds_piles(row):
                 return False
-            same = any(_works_as(r) == _works_as(row) for r in self.running.values())
-            return len(self.running) < room and not same
+            looking = sum(not _quick(r) for r in self.running.values())
+            return looking < room and not same
 
         while (row := claim(conn, fits)) is not None:
             self.running[int(row["id"])] = row
@@ -239,6 +265,8 @@ def _finds_piles(row: sqlite3.Row) -> bool:
 def _works_as(row: sqlite3.Row) -> tuple[str, ...]:
     """What two jobs side by side may not both be: the same model on the same
     server, or two searches for piles (each needs a lot of memory)."""
+    if _quick(row):
+        return ("fix",)
     if _finds_piles(row):
         return ("piles",)
     return ("score", row["instance"], str(json.loads(row["params"] or "{}").get("model", "")))
@@ -389,6 +417,10 @@ def _run_claimed(
                 from .ai.changes import run_change_job
 
                 run_change_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
+            elif kind is JobKind.FIX:
+                from .photos.fix import run_fix_job
+
+                run_fix_job(conn, cfg, instance, client, live=live, job_id=job_id, **kw)
             elif kind is JobKind.OCR:
                 from .ocr.job import run_ocr_job
 
@@ -441,6 +473,7 @@ def _run_claimed(
                         live=live,
                         job_id=job_id,
                         others=others,
+                        only=_only(params),
                         **kw,
                     )
             else:

@@ -111,8 +111,8 @@ def test_items_by_tag_least_sure_first(photos):
     assert photos.shown(tag="none") == [3]
     first = p["items"][0]["tags"]
     assert first == [
-        {"tag": TAG, "score": 0.52, "sure": "low"},
-        {"tag": SKY, "score": 0.8, "sure": "fair"},
+        {"tag": TAG, "score": 0.52, "sure": "low", "yours": False},
+        {"tag": SKY, "score": 0.8, "sure": "fair", "yours": False},
     ]
     assert photos.shown(kind="video") == []
 

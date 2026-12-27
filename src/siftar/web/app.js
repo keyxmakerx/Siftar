@@ -136,6 +136,7 @@
     learn: "Learn your own tag",
     ai_change: "Change an AI app asked for",
     judge: "Second opinion on tags",
+    fix: "Correct tags",
     check: "Get pictures for the accuracy check",
     tag_map: "Count items for the tag map",
     piles: "Find untagged photos that look alike",
@@ -300,6 +301,9 @@
     tags_kept: "Tags kept",
     tags_already_present: "Tags already there",
     tags_left_off_by_ai: "Tags kept off, as an AI app was allowed to",
+    tags_left_off_by_you: "Tags kept off, as you took them off",
+    tags_left_to_you: "Tags left as you corrected them",
+    left_out_not_checked: "Left out: not checked for child safety yet",
     left_out_changed_since: "Left out: changed since the practice run",
     album_items_yours: "Left in the album: you put them there",
     album_gone: "Album not found",
@@ -407,6 +411,8 @@
     "tag.add": "tags added",
     "tag.remove": "tags removed",
     "tag.create": "tags created",
+    "you.tag_add": "tags you added",
+    "you.tag_remove": "tags you took off",
     "ai.tag_add": "tags added for an AI app",
     "ai.tag_remove": "tags removed for an AI app",
     "album.add": "added to albums",
@@ -456,6 +462,12 @@
     tag_not_asked: "This job doesn't ask about that tag any more. Reload the page.",
     invalid: "Some of the choices aren't valid.",
     model_required: "Pick a model first. It has to be switched on in Models.",
+    fix_too_many: "That's more than Siftar changes in one go (1,000 items). Save fewer at once.",
+    fix_not_now: "Siftar is still getting this page ready, or reading your Leave alone list. Try again in a minute.",
+    fix_tag_unknown: "One of these tags can't be used here. Reload the page and pick another.",
+    fix_nothing: "There is nothing to change: Immich has it that way already, or the items can't be corrected now.",
+    fix_gone: "That correction isn't there any more. Reload the page.",
+    fix_under_way: "That is being undone already.",
     nothing_to_retry: "None of these can be tried again any more.",
     steps_running: "Siftar is already working through these steps.",
     mapping_invalid: "Siftar can't read your tag mapping file. Run siftar tag check-mapping on the server to see where the mistake is.",
@@ -1914,7 +1926,7 @@
   // Kinds whose dry run can be written for real. The rest only look (check
   // the library, test a model, sort by style, learn a tag): they keep their
   // results in Siftar and change nothing in Immich.
-  const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge"]);
+  const WRITABLE = new Set(["tag", "reorganize", "transfer", "ocr", "caption", "speech", "judge", "fix"]);
   const LOOK_ONLY = {
     inventory: "Finding photos only reads the library. Siftar now knows which items are there, for the other jobs.",
     score: "What the model saw is kept in Siftar's own database. Nothing changes in Immich. The preview of the tags uses it next.",
@@ -2241,7 +2253,7 @@
     }
   }
 
-  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", dup_videos: "search", tag_map: "map", model_switch: "chip" };
+  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", fix: "pencil", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", dup_videos: "search", tag_map: "map", model_switch: "chip" };
   const cap = (s) => s.replace(/^./, (x) => x.toUpperCase());
 
   // An earlier job as one line. A real run stands for its dry run too.
@@ -3369,6 +3381,7 @@
   function writeSentence(j) {
     const c = j.counts || {};
     if (j.kind === "ai_change") return "This practice run worked out what a change an AI app asked for would do. Nothing was written. You answer it in Settings > AI access.";
+    if (j.kind === "fix") return `If you write this, Siftar takes ${num(c.tags_removed)} tags off and adds ${num(c.tags_added)} on ${j.instance}, as you picked on the Photos page.`;
     if (j.kind === "judge") {
       const held = c.pictures_held ? ` It would stop ${num(c.pictures_held)} of them because it saw, or couldn't rule out, someone under 18.` : "";
       return `This dry run asked about ${num((c.pictures_judged || 0) + (c.pictures_held || 0))} pictures as a sample.${held} If you write this, Siftar asks about every picture on ${j.instance} that a child-safety model has cleared, and keeps the answers for its own use. Tags change only with your next Tag photos run. A picture it stops loses its Siftar tags and text at once, and stays stopped.`;
@@ -3538,6 +3551,7 @@
         }, label)));
     const rows = hist.batches.filter((b) => {
       if (historyFilter === "undone") return isUndone(b);
+      if (historyFilter === "tag" && b.kind === "fix") return true;
       if (["tag", "reorganize", "transfer"].includes(historyFilter)) return b.kind === historyFilter;
       return true;
     }).filter((b) => matches(kindName(b.kind), `#${b.job}`));

@@ -409,6 +409,9 @@ the photo's other tags:
 - a planned tag Siftar has not written yet is added; if the photo already has
   it (you added it yourself), Siftar leaves it and does not claim it,
 - a tag Siftar wrote that is no longer planned is removed,
+- a tag you took off on the [Photos page](web.md#correcting-tags) is never
+  added again, and one you added there is never removed. The child-safety
+  filter still comes first: it takes both off,
 - nothing else is touched.
 
 Running the same plan twice changes nothing the second time.
@@ -446,7 +449,8 @@ server. The tags you taught Siftar always count; confirm those one by one.
 
 `siftar tag undo` reverses one live tag job, newest change first. If a later
 job changed the same tag on the same photo, that change is left alone and
-counted as a conflict. Undo is a dry run unless you pass `--live`.
+counted as a conflict. What you corrected on the Photos page since stays too.
+Undo is a dry run unless you pass `--live`.
 
 ## Tag new uploads
 

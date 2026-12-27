@@ -253,7 +253,8 @@ def status(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
         "undoable_jobs": conn.execute(
             "SELECT COUNT(DISTINCT job_id) FROM ledger l JOIN jobs j ON j.id = l.job_id"
             " WHERE l.undone_by IS NULL"
-            " AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr', 'caption', 'speech', 'judge')"
+            " AND j.kind IN ('tag', 'reorganize', 'transfer', 'ocr', 'caption', 'speech', 'judge',"
+            " 'fix')"
             " AND l.action NOT LIKE '%.create'"
         ).fetchone()[0],
     }

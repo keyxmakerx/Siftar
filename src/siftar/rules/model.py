@@ -442,8 +442,8 @@ def wants_trash(
     says: Says | None = None,
 ) -> bool:
     """Whether a trash rule matches. ``with_ai``: the tags with what AI apps
-    changed counted in. The same rule must match on those as well, so an AI
-    app's change can only keep an item out of the trash."""
+    changed, and the operator's own corrections, counted in. The same rule must
+    match on those as well, so either can only keep an item out of the trash."""
     return any(
         rules.rules[i].then.trash
         and (with_ai is None or rules.rules[i].when.matches(with_ai, asset_type, shares))
