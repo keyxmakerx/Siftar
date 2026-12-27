@@ -109,6 +109,7 @@ RESULTS = COUNTS | {
     "plans",
     "teach_items",
     "teach_rounds",
+    "transfer_lists",
     "ai_log",
     "ai_requests",
 }

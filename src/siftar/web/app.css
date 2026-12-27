@@ -551,3 +551,21 @@ details.checks .check{padding:2px 0}
 .wait .dupv{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;padding:4px 0}
 .wait .t ul{list-style:none;margin:4px 0 0;padding:0}
 .wait .t .dupv>span{font-variant-numeric:tabular-nums}
+
+/* new transfer */
+dialog.wide.tr{max-width:600px}
+.tr-two{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:end}
+.tr .slot:not(:empty){margin-top:10px}
+.tr .check .stack{gap:8px;margin-top:2px}
+.albums{margin-top:8px;height:216px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:4px;position:relative}
+.albums>.note,.albums>.check{margin:0;padding:8px}
+.albums .skel{height:100%;border-radius:8px}
+.al{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:40px;padding:4px 10px;border-radius:8px;cursor:pointer}
+.al:hover{background:var(--gray)}
+.al:has(:checked){background:var(--ps);color:var(--pr)}
+.al:has(:disabled){cursor:not-allowed;opacity:.6}
+.al input{width:18px;height:18px;margin:0;accent-color:var(--pr)}
+.al b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.al .note{margin:0}
+#tr-picked:empty{display:none}
+@media (max-width:720px){.al{min-height:44px}}

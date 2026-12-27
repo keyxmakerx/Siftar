@@ -350,6 +350,10 @@ class _AlbumOwner(_Lenient):
     albumUsers: list[_AlbumUser] = []  # noqa: N815
 
 
+def _owner(a: _AlbumOwner) -> str | None:
+    return a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None)
+
+
 class _AlbumSharing(_AlbumOwner):
     shared: bool | None = None
     hasSharedLink: bool | None = None  # noqa: N815
@@ -388,6 +392,23 @@ class _UserAlbum(_AlbumOwner):
 
 class _UserAlbumList(_Lenient):
     items: list[_UserAlbum]
+
+
+class _PickAlbum(_UserAlbum):
+    assetCount: int | None = None  # noqa: N815
+
+
+class _PickAlbumList(_Lenient):
+    items: list[_PickAlbum]
+
+
+@dataclass(frozen=True)
+class AlbumChoice:
+    """One of the operator's albums, for them to pick from (transfer/albums.py)."""
+
+    id: str
+    items: int | None
+    name: str = field(repr=False)
 
 
 class TagRef(_Lenient):
@@ -903,12 +924,17 @@ class ImmichClient:
         operator opened their own albums to; those of others are dropped."""
         raw = self._request("GET", "/albums", asset_scoped=False)
         items = self._parse(_UserAlbumList, {"items": raw}, asset_scoped=False).items
-        return {
-            a.id: a.albumName
+        return {a.id: a.albumName for a in items if _owner(a) == user_id}
+
+    def album_choices(self, user_id: str) -> list[AlbumChoice]:
+        """The same with item counts, for the operator to pick one to transfer."""
+        raw = self._request("GET", "/albums", asset_scoped=False)
+        items = self._parse(_PickAlbumList, {"items": raw}, asset_scoped=False).items
+        return [
+            AlbumChoice(id=a.id, items=a.assetCount, name=a.albumName)
             for a in items
-            if (a.ownerId or next((u.user.id for u in a.albumUsers if u.role == "owner"), None))
-            == user_id
-        }
+            if _owner(a) == user_id
+        ]
 
     def upsert_tags(self, paths: list[str]) -> dict[str, str]:
         """Create tags by full path (parents too). Returns path -> id for the paths asked."""

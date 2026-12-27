@@ -19,13 +19,21 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from ..config import Config, Role, Slug
 from ..failures import ErrorCode, SiftarError
-from ..rules.model import Title
 from ..tagging.vocab import TagPath
 
 AlbumId = Annotated[
     str,
     StringConstraints(
         pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", to_lower=True
+    ),
+]
+
+# An album name as people write them in Immich, in any language: one line. The
+# names in rules are narrower; this one is mostly the source album's own.
+AlbumName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$"
     ),
 ]
 
@@ -41,7 +49,7 @@ class TransferSpec(BaseModel):
     target: Slug
     album: AlbumId | None = None
     tags: list[TagPath] = Field(default_factory=list, max_length=8)
-    into: Title | None = None  # a Siftar-owned album on the target for the copies
+    into: AlbumName | None = None  # a Siftar-owned album on the target for the copies
     # "move": after a checked copy, the original goes to the source's trash.
     mode: Literal["copy", "move"] = "copy"
 
