@@ -84,6 +84,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/teach/rounds/{id}/next`, `GET /api/teach/items/{id}/picture` | The same for yes or no about one of your own tags, and for looking at a pile (`"kind": "pile"`, with its number and counts), under the same rules |
 | `GET /api/photos/pictures?ids=1,2` | Whether pictures the Photos page asked for are there: `wait`, `ready` or `none` |
 | `GET /api/photos/pictures/{id}` | One of them, as JPEG. 404 unless it was asked for in the last 10 minutes and the child-safety check passes again |
+| `GET /api/photos/fixes?instance=main&page=0` | The tags you corrected and that still hold, newest first, with the `id` to undo each |
 | `GET /api/photos/failed?instance=main` | Items that couldn't be read, by reason; `code` and `page` for more of one reason |
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
@@ -130,6 +131,8 @@ the API itself, and always start as dry runs.
 | `POST /api/mapping/trash-ok` `{"rule": 0, "fingerprint": "..."}` | Confirm a trash rule that names a merged tag, for exactly the merges it has now |
 | `POST /api/photos/list` `{"instance": "main", "tag": "...", "kind": "image"\|"video", "sort": "unsure"\|"new", "page": 0}` | What the Photos page shows: items with Siftar's tags and how sure the models are, and items per tag. `"tag": "none"` for items without one. It changes nothing; it is a POST so that no tag's name is in the address |
 | `POST /api/photos/pictures` `{"instance": "main", "items": ["..."], "size": "tile"\|"large"}` | Ask the worker for up to 60 pictures; returns a number for each that may be shown |
+| `POST /api/photos/fixes` `{"instance": "main", "changes": [{"items": ["..."], "add": ["..."], "remove": ["..."]}]}` | A dry run of tag corrections, finished at once: `job`, `counts`, and `later`, the items over the limit of 1,000. `"every": "<tag>"` (with `kind`) instead of `items` takes every item with that tag. Write it with `POST /api/jobs/{id}/write`. 409 with `fix_nothing`, `fix_too_many`, `fix_tag_unknown` or `fix_not_now` |
+| `POST /api/photos/fixes/undo` `{"instance": "main", "id": 7, "live": false}` | What undoing one correction does: the tag comes `back`, comes `off` or `stays`. With `live` it is queued. 409 `fix_gone` or `fix_under_way` |
 | `POST /api/photos/failed/retry` `{"instance": "main"}` | Try items that couldn't be read again: all, or those in `items` or with one `code`. `looks` counts those a model looks at again now; the next run takes the rest along. 409 `nothing_to_retry` |
 | `POST /api/check` `{"instance": "main", "kind": "quick"\|"tag", "tag": "..."}` | Start an accuracy check: a worker job draws the sample and gets the pictures. 409 `check_open`, `tag_unknown`, `mapping_missing`, `pictures_no_folder` or `pictures_not_ram` |
 | `POST /api/check/items/{id}/answer` `{"answer": "yes"\|"no"\|"unsure"}` | Answer, and get the next question |

@@ -1,5 +1,6 @@
 /* The Photos page: which picture or video has which of Siftar's tags, and what
- * couldn't be read.
+ * couldn't be read. Tags are corrected here too: what you pick is kept on this
+ * page until you save it.
  *
  * Besides the marking screen (accuracy.js), this is the only place where Siftar
  * shows pictures. They are small copies from api/photos/pictures/<number>, held
@@ -8,7 +9,7 @@
 "use strict";
 
 (window.siftarPages = window.siftarPages || []).push((app) => {
-  const { h, icon, btn, head, num, api, act, errorLine, checkLine, instanceId, immichUrl, SCREENS } = app;
+  const { h, icon, btn, head, num, when, api, act, confirmDialog, errorLine, checkLine, instanceId, immichUrl, SCREENS, S } = app;
   const BLUR = "siftar.check.blur"; // localStorage: "1" when pictures start blurred, on Accuracy too
   const HIDE = "siftar.photos.hide"; // localStorage: "1" when no picture is shown or fetched
   const LOOK_MS = 400; // between two looks for pictures that aren't there yet
@@ -18,6 +19,11 @@
 
   // What the page shows now. Kept while you visit another page.
   const P = { inst: "", tag: "", kind: "", sort: "unsure", page: 0, find: "", open: "" };
+  // Corrections not saved yet: "item tag" -> { item, tag, on }. On this page only.
+  const Q = new Map();
+  const picked = new Map(); // selected items: id -> item
+  const MOST = 1000; // items in one save, as the server has it (photos/fix.py)
+  const SUGGEST = 14; // tags offered before you search for one to add
 
   // Why an item couldn't be read: what happened, and what to do.
   const WHY = {
@@ -49,14 +55,108 @@
   const what = (n) => (P.kind === "image" ? (n === 1 ? "photo" : "photos")
     : P.kind === "video" ? (n === 1 ? "video" : "videos") : n === 1 ? "photo or video" : "photos and videos");
 
-  function tabs(cur, failed) {
+  function tabs(cur, failed, corrected) {
     const one = (key, label, href) => h("a", { href, class: key === cur ? "cur" : null, "aria-current": key === cur ? "page" : null }, label);
     return h("nav.tabs", { "aria-label": "Photos" },
       one("tags", "By tag", "#/photos"),
-      one("failed", failed ? `Couldn't be read (${num(failed)})` : "Couldn't be read", "#/photos/failed"));
+      one("failed", failed ? `Couldn't be read (${num(failed)})` : "Couldn't be read", "#/photos/failed"),
+      one("fixes", corrected ? `Your corrections (${num(corrected)})` : "Your corrections", "#/photos/corrections"));
   }
 
   const inImmich = (id, url = immichUrl(P.inst)) => h("a.btn.g", { href: `${url}/photos/${id}`, target: "_blank", rel: "noreferrer" }, "Open in Immich", icon("out"));
+
+  const tagsOf = (n) => `${num(n)} ${n === 1 ? "tag" : "tags"}`;
+  const itemsOf = (n) => `${num(n)} ${n === 1 ? "item" : "items"}`;
+  const cap = (s) => s.replace(/^./, (c) => c.toUpperCase());
+
+  // Which items a correction left out, and why.
+  function leftOut(c) {
+    const isnt = (n) => `${num(n)} ${n === 1 ? "is" : "are"}`;
+    return [
+      c.assets_safety_skipped ? `${isnt(c.assets_safety_skipped)} kept back by the child-safety check.` : "",
+      c.left_out_not_checked ? `${isnt(c.left_out_not_checked)} not checked for child safety yet.` : "",
+      c.assets_left_alone ? `${isnt(c.assets_left_alone)} on your Leave alone list.` : "",
+      c.left_out_changed_since ? `${num(c.left_out_changed_since)} changed in the meantime.` : "",
+      c.tags_dropped_by_limit ? `${tagsOf(c.tags_dropped_by_limit)} would be more than Siftar puts on one item.` : "",
+      c.tags_already_present ? `${tagsOf(c.tags_already_present)} you had given in Immich yourself already, so they stay yours.` : "",
+    ].filter(Boolean);
+  }
+
+  // Works out what the changes would do, asks, and has them written. ``begun``
+  // gets the job.
+  function save(b, slot, changes, begun) {
+    act(b, slot, async () => {
+      const r = await api("photos/fixes", { instance: P.inst, changes });
+      const c = r.counts;
+      const off = c.tags_removed || 0;
+      const add = c.tags_added || 0;
+      const out = leftOut(c);
+      const rate = S.status?.write_cap_per_minute;
+      const yes = await confirmDialog({
+        title: `${cap([off ? `take ${tagsOf(off)} off` : "", add ? `add ${tagsOf(add)}` : ""].filter(Boolean).join(" and "))}?`,
+        body: [
+          `This changes ${itemsOf(c.assets_changed)} in Immich.${rate && c.assets_changed > 2 * rate ? ` Siftar writes to ${num(rate)} a minute, so it takes about ${num(Math.ceil(c.assets_changed / rate))} minutes.` : ""}${r.later ? ` Siftar does ${num(MOST)} at a time: ${num(r.later)} more are left for another go.` : ""}`,
+          out.length ? `Left out: ${out.join(" ")}` : null,
+          "Siftar remembers each correction. Later runs won't put a tag back that you took off, or take off one you added. You can undo it under Your corrections.",
+        ].filter(Boolean),
+        ok: "Save to Immich",
+      });
+      if (!yes) { await api(`jobs/${r.job}/dismiss`, { dismissed: true }); return; }
+      begun((await api(`jobs/${r.job}/write`, {})).job);
+    });
+  }
+
+  // Waits for a job that writes corrections, then says how it went.
+  function follow(job, root, slot, then) {
+    const say = (...parts) => slot.replaceChildren(h("p.say", { role: "status" }, ...parts));
+    let looks = 0;
+    say("Saving to Immich…");
+    async function look() {
+      if (!root.isConnected) return;
+      let j = null;
+      try { j = await api(`jobs/${job}`); } catch { /* the next look tries again */ }
+      const { done, total } = j?.progress || {};
+      if (j?.state === "paused") say("Saving is paused. ", h("a", { href: `#/plan/${job}` }, "See why"));
+      else if (j?.state === "pending" && looks > 5) say("Your corrections wait for another job to end. ", h("a", { href: "#/jobs" }, "See Jobs"));
+      else if (total > 1) say(`Saving to Immich: ${num(done || 0)} of ${num(total)}. You can leave this page meanwhile.`);
+      if (j && !["pending", "running", "paused"].includes(j.state)) {
+        const c = j.counts || {};
+        const did = [c.tags_removed ? `${tagsOf(c.tags_removed)} taken off` : "", c.tags_added ? `${tagsOf(c.tags_added)} added` : ""].filter(Boolean);
+        if (j.state !== "done") say("Not everything was saved. ", h("a", { href: `#/plan/${job}` }, "See why"));
+        else say(j.kind === "undo" ? "Undone." : did.length ? `Saved: ${did.join(", ")}.` : "Saved. Immich had it that way already.", " ", (j.kind === "undo" ? [] : leftOut(c)).join(" "));
+        then();
+        return;
+      }
+      looks += 1;
+      setTimeout(look, looks < 15 ? LOOK_MS : WAIT_MS);
+    }
+    setTimeout(look, LOOK_MS); // the page may not be up yet
+  }
+
+  // A search box over tags, and the ones it finds as buttons.
+  function chooser(tags, label, pick, sign = "plus") {
+    const list = h("div.chips");
+    const fill = (words) => {
+      const got = tags.filter((t) => t.toLowerCase().includes(words)).slice(0, words ? FOUND : SUGGEST);
+      list.replaceChildren(...got.map((t) => h("button.chip", { type: "button", title: t, onclick: () => pick(t) }, icon(sign), t.split("/").pop())),
+        ...(got.length ? [] : [h("span.note", tags.length ? "No tag has that in its name." : "There is no other tag to pick.")]));
+    };
+    fill("");
+    return [tags.length > SUGGEST ? h("label.search", icon("search"), h("input", { type: "search", placeholder: `Search ${num(tags.length)} tags`, "aria-label": label,
+      oninput: (e) => fill(e.target.value.trim().toLowerCase()) })) : null, list];
+  }
+
+  function pickTag(title, note, tags, sign) {
+    return new Promise((resolve) => {
+      const d = h("dialog.wide.ph-dlg", { "aria-labelledby": "ph-d" });
+      const done = (t) => { d.close(); d.remove(); resolve(t); };
+      d.append(h("h2", { id: "ph-d" }, title), h("p.say", note), ...chooser(tags, title, done, sign).filter(Boolean),
+        h("div.end", btn("Cancel", { kind: "g", onclick: () => done("") })));
+      d.addEventListener("cancel", (e) => { e.preventDefault(); done(""); });
+      document.body.append(d);
+      d.showModal();
+    });
+  }
 
   // ---------------------------------------------------------------- pictures
 
@@ -95,17 +195,17 @@
       if (boxes.size && !timer) timer = setTimeout(look, LOOK_MS);
     }
 
-    // want: id -> its box, or null to have it ready for later.
+    // want: id -> its box, several of them, or null to have it ready for later.
     async function ask(want, size) {
       if (on(HIDE) || !want.size) return;
       let r;
       try {
         r = await api("photos/pictures", { instance: P.inst, items: [...want.keys()], size });
       } catch {
-        for (const box of want.values()) if (box) gone(box);
+        for (const box of [...want.values()].flat()) if (box) gone(box);
         return;
       }
-      for (const [id, box] of want) {
+      for (const [id, box] of [...want].flatMap(([k, b]) => [].concat(b).map((x) => [k, x]))) {
         if (!box) continue;
         box.dataset.size = size;
         const n = r.pictures[id];
@@ -123,9 +223,11 @@
     const root = h("div.ph");
     const pics = shelf(root);
     const slot = h("div.slot");
+    const dock = h("div.ph-dock");
     let v = null;
     let turn = 0;
     let timer = 0;
+    let saving = 0; // the job that writes corrections now
 
     const query = (page) => ({ instance: P.inst, tag: P.tag || null, kind: P.kind || null, sort: P.sort, page });
 
@@ -157,11 +259,11 @@
       timer = setTimeout(() => {
         if (!root.isConnected) return;
         // Not while you type or look at one: the page would change under you.
-        if (document.hidden || P.open || document.activeElement?.matches("input")) again(); else load();
+        if (document.hidden || P.open || document.querySelector("dialog[open]") || document.activeElement?.matches("input")) again(); else load();
       }, WAIT_MS);
     }
 
-    const pick = (change) => { Object.assign(P, { page: 0, open: "" }, change); load(); };
+    const pick = (change) => { if (!saving) slot.replaceChildren(); Object.assign(P, { page: 0, open: "" }, change); load(); };
 
     // A tag's last part is enough, unless two tags share it.
     function names() {
@@ -196,10 +298,176 @@
       return [h("div.ph-bar", h("div.chips", { role: "group", "aria-label": "Show" }, kind("", "Everything"), kind("image", "Photos"), kind("video", "Videos")), find), chips];
     }
 
+    // ---- corrections, not saved yet
+
+    const key = (id, tag) => `${id} ${tag}`;
+    const has = (item, tag) => item.tags.some((t) => t.tag === tag);
+    const changes = (item) => [...Q.values()].filter((c) => c.item.id === item.id);
+
+    function mark(item, tag, to) {
+      if (!item.checked) return;
+      if (has(item, tag) === to) Q.delete(key(item.id, tag));
+      else Q.set(key(item.id, tag), { item, tag, on: to });
+    }
+    // Saved, or gone by itself since: nothing left to correct.
+    function prune() {
+      for (const item of v.items) {
+        if (picked.has(item.id)) picked.set(item.id, item);
+        for (const c of changes(item)) if (has(item, c.tag) === c.on || !item.checked) Q.delete(key(item.id, c.tag));
+      }
+    }
+    // Shows what changed on the items, without touching the pictures.
+    function touch(ids) {
+      const name = names();
+      const was = document.activeElement;
+      const from = was?.closest(".ph-t, .ph-edit");
+      const tag = was?.dataset.tag;
+      for (const el of root.querySelectorAll(".ph-t")) {
+        if (!ids.has(el.dataset.id)) continue;
+        const item = v.items.find((i) => i.id === el.dataset.id);
+        el.querySelector(".tags").replaceWith(tagRow(item, name));
+        tick(el);
+      }
+      if (ids.has(P.open)) {
+        const old = root.querySelector(".ph-edit");
+        const item = v.items[at()];
+        if (old && item) old.replaceWith(edit(item, name));
+      }
+      if (from && !was.isConnected) {
+        const here = from.isConnected ? from : root.querySelector(".ph-edit");
+        ([...here.querySelectorAll("[data-tag]")].find((b) => b.dataset.tag === tag) || here.querySelector("input, button"))?.focus({ preventScroll: true });
+      }
+      docked();
+    }
+    const flipTag = (item, tag, to) => { mark(item, tag, to); touch(new Set([item.id])); };
+
+    function tagRow(item, name) {
+      const mine = changes(item);
+      const one = (tag, change) => {
+        const cls = `tag${change ? (change.on ? " new" : " off") : tag === P.tag ? " on" : ""}`;
+        if (!item.checked) return h("span", { class: cls, title: tag }, name(tag));
+        const to = change ? !change.on : false;
+        return h("span", { class: `${cls} x`, title: tag }, name(tag),
+          h("button", { type: "button", "data-tag": tag, "aria-label": change ? (change.on ? `Don't add ${name(tag)}` : `Keep ${name(tag)}`) : `Take ${name(tag)} off`,
+            onclick: () => flipTag(item, tag, to) }, icon(change && !change.on ? "undo" : "x")));
+      };
+      return h("div.tags", ...item.tags.map((t) => one(t.tag, mine.find((c) => c.tag === t.tag))),
+        ...mine.filter((c) => c.on).map((c) => one(c.tag, c)),
+        item.tags.length || mine.length ? null : h("span.note", "No tags"));
+    }
+
+    // The tags of the opened item, each with its button, and a way to add one.
+    function edit(item, name) {
+      const mine = changes(item);
+      const row = (tag, text, label, to) => h("div.wait", h("div.t", h("b", { title: tag }, name(tag)), h("span", text)),
+        item.checked ? h("button.btn.o", { type: "button", "data-tag": tag, onclick: () => flipTag(item, tag, to) }, label) : null);
+      const list = item.tags.map((t) => {
+        const c = mine.find((x) => x.tag === t.tag);
+        const text = t.yours ? "Added by you" : t.score === null ? "No figure for this one" : how(t);
+        return c ? row(t.tag, "Comes off when you save", "Keep it", true) : row(t.tag, text, "Take off", false);
+      });
+      const added = mine.filter((c) => c.on).map((c) => row(c.tag, "Goes on when you save", "Don't add", false));
+      const free = addable().filter((t) => !has(item, t) && !mine.some((c) => c.tag === t));
+      return h("div.ph-edit", h("div.ph-tags", ...list, ...added, list.length || added.length ? null : h("p.note", "Siftar has no tag on this one.")),
+        item.checked ? h("div.ph-add", h("h3", "Add a missing tag"), ...chooser(free, "Search for a tag to add", (t) => flipTag(item, t, true)))
+          : h("p.note", "Its tags can be corrected once a child-safety model has looked at it."));
+    }
+    // The tags used most come first.
+    function addable() {
+      const n = Object.fromEntries(v.tags.map((t) => [t.tag, t.items]));
+      return [...v.can_add].sort((a, b) => (n[b] || 0) - (n[a] || 0) || a.localeCompare(b));
+    }
+
+    // ---- several at once
+
+    let lastPick = -1;
+    function pickItem(i, range) {
+      const item = v.items[i];
+      const to = !picked.has(item.id);
+      const [a, b] = range && lastPick >= 0 ? [Math.min(i, lastPick), Math.max(i, lastPick)] : [i, i];
+      for (const x of v.items.slice(a, b + 1)) if (x.checked) if (to && picked.size < MOST) picked.set(x.id, x); else if (!to) picked.delete(x.id);
+      lastPick = i;
+      ticks();
+    }
+    function tick(el) {
+      const yes = picked.has(el.dataset.id);
+      el.classList.toggle("picked", yes);
+      el.querySelector(".pick")?.setAttribute("aria-checked", String(yes));
+    }
+    function ticks() { root.querySelectorAll(".ph-t").forEach(tick); docked(); }
+    function markAll(tag, to) {
+      for (const item of picked.values()) mark(item, tag, to);
+      const ids = new Set(picked.keys());
+      picked.clear();
+      touch(ids);
+      ticks();
+    }
+
+    function docked() {
+      const name = names();
+      const rows = [];
+      const n = picked.size;
+      const real = P.tag && P.tag !== "none";
+      if (n) {
+        const items = [...picked.values()];
+        const onThem = [...new Set(items.flatMap((i) => i.tags.map((t) => t.tag)))].sort();
+        const free = addable().filter((t) => !items.every((i) => has(i, t)));
+        const page = v.items.filter((i) => i.checked);
+        const whole = real && v.total > page.length && page.every((i) => picked.has(i.id));
+        const all = `all ${num(v.total)}`;
+        rows.push(h("div.row.sel", h("b", `${num(n)} selected`),
+          real && items.some((i) => has(i, P.tag)) ? btn(`Take ${name(P.tag)} off`, { kind: "o", onclick: () => markAll(P.tag, false) }) : null,
+          btn("Take a tag off…", { kind: "o", disabled: !onThem.length, onclick: async () => { const t = await pickTag("Take which tag off?", `It comes off the ${itemsOf(n)} you selected, where they have it.`, onThem, "x"); if (t) markAll(t, false); } }),
+          btn("Add a tag…", { kind: "o", onclick: async () => { const t = await pickTag("Add which tag?", `It goes on the ${itemsOf(n)} you selected.`, free); if (t) markAll(t, true); } }),
+          btn("Clear selection", { kind: "g", onclick: () => { picked.clear(); ticks(); } })));
+        if (whole) {
+          const every = (b, change) => save(b, slot, [{ every: P.tag, kind: P.kind || null, ...change }], begun);
+          const off = btn(`Take ${name(P.tag)} off ${all}…`, { kind: "o", disabled: !!saving });
+          off.addEventListener("click", () => every(off, { remove: [P.tag] }));
+          const add = btn(`Add a tag to ${all}…`, { kind: "o", disabled: !!saving });
+          add.addEventListener("click", async () => {
+            const t = await pickTag("Add which tag?", `It goes on ${all} ${what(v.total)} tagged ${name(P.tag)}.`, addable().filter((x) => x !== P.tag));
+            if (t) every(add, { add: [t] });
+          });
+          rows.push(h("div.row", h("span", `Or every one tagged ${name(P.tag)}, on all pages:`), off, add));
+        }
+      }
+      if (Q.size) {
+        const b = btn("Save to Immich…", { disabled: !!saving });
+        b.addEventListener("click", () => {
+          // Items with the same change go together.
+          const same = new Map();
+          for (const id of new Set([...Q.values()].map((c) => c.item.id))) {
+            const mine = [...Q.values()].filter((c) => c.item.id === id);
+            const add = mine.filter((c) => c.on).map((c) => c.tag).sort();
+            const remove = mine.filter((c) => !c.on).map((c) => c.tag).sort();
+            const k = JSON.stringify([add, remove]);
+            if (!same.has(k)) same.set(k, { items: [], add, remove });
+            same.get(k).items.push(id);
+          }
+          save(b, slot, [...same.values()], (job) => { Q.clear(); begun(job); });
+        });
+        rows.push(h("div.row.ready", h("span.say", h("b", `${num(Q.size)} ${Q.size === 1 ? "correction" : "corrections"} ready.`), " Nothing has changed in Immich yet."),
+          btn("Clear", { kind: "g", onclick: () => { const ids = new Set([...Q.values()].map((c) => c.item.id)); Q.clear(); touch(ids); } }), b));
+      }
+      dock.replaceChildren(...rows);
+      root.classList.toggle("docked", rows.length > 0);
+    }
+
+    function begun(job) {
+      saving = job;
+      picked.clear();
+      ticks();
+      touch(new Set(v.items.map((i) => i.id)));
+      follow(job, root, slot, () => { saving = 0; load(); });
+      slot.scrollIntoView({ block: "nearest" });
+    }
+
     // How sure the models are, in words, of the tag you look at or of the
     // item's weakest one.
     function sure(item, name) {
       const t = P.tag && P.tag !== "none" ? item.tags.find((x) => x.tag === P.tag) : item.tags.find((x) => x.sure === "low");
+      if (t?.yours) return "Added by you";
       if (!t || t.score === null) return "";
       return P.tag ? how(t) : `Not very sure about ${name(t.tag)}, ${Math.round(t.score * 100)}%`;
     }
@@ -220,16 +488,17 @@
       const text = sure(item, name);
       const el = h("div.ph-t", { "data-id": item.id, class: item.id === P.open ? "ph-t cur" : "ph-t" },
         h("button.open", { type: "button", "aria-label": `Open ${kindOf(item)} ${num(v.page * v.size + i + 1)}`, onclick: () => show(item.id) }, pic),
-        h("div.tags", ...item.tags.map((t) => h("span", { class: t.tag === P.tag ? "tag on" : "tag", title: t.tag }, name(t.tag))),
-          item.tags.length ? null : h("span.note", "No tags")),
+        item.checked ? h("button.pick", { type: "button", role: "checkbox", "aria-checked": "false", "aria-label": `Select ${kindOf(item)} ${num(v.page * v.size + i + 1)}`, onclick: (e) => pickItem(i, e.shiftKey) }, icon("check")) : null,
+        tagRow(item, name),
         text ? h("p.note", text) : null,
         item.checked ? null : h("p.note", "Not checked for child safety yet, so no picture."));
+      tick(el);
       return [el, pic];
     }
 
     function pager() {
       if (v.pages < 2) return null;
-      const go = (d) => { P.page += d; P.open = ""; load(() => root.querySelector(".ph-say").scrollIntoView({ block: "start" })); };
+      const go = (d) => { P.page += d; P.open = ""; lastPick = -1; load(() => root.querySelector(".ph-say").scrollIntoView({ block: "start" })); };
       return h("div.ph-pager",
         btn("Previous page", { kind: "o", disabled: v.page === 0, onclick: () => go(-1) }),
         h("span.n", `Page ${num(v.page + 1)} of ${num(v.pages)}`),
@@ -283,9 +552,7 @@
         h("div.head", h("h2", `${item.type === "video" ? "Video" : "Photo"} ${num(v.page * v.size + i + 1)} of ${num(v.total)}`),
           h("div.end", h("button.icon-btn", { type: "button", "aria-label": "Close", onclick: close }, icon("x")))),
         pic,
-        h("div.ph-tags", ...item.tags.map((t) => h("div.wait", h("div.t", h("b", { title: t.tag }, name(t.tag)),
-          h("span", t.score === null ? "No figure for this one" : how(t))))),
-        item.tags.length ? null : h("p.note", "Siftar has no tag on this one.")),
+        edit(item, name),
         h("div.gate", btn("Previous", { kind: "o", disabled: first, onclick: () => step(-1) }),
           btn("Next", { kind: "o", disabled: last, onclick: () => step(1) }), inImmich(item.id)),
         h("p.note.keys", "The arrow keys go to the previous and next one, Esc closes."));
@@ -299,7 +566,9 @@
         h("select.in", { id: "ph-sort", onchange: (e) => pick({ sort: e.target.value }) },
           h("option", { value: "unsure", selected: P.sort === "unsure" }, "Least sure first"),
           h("option", { value: "new", selected: P.sort === "new" }, "Newest first")));
-      return h("div.ph-say", h("p.say", n, P.tag === "none" || P.sort !== "unsure" ? "" : " The ones most likely to be wrong come first."), order);
+      return h("div.ph-say", h("p.say", n, P.tag === "none" || P.sort !== "unsure" ? "" : " The ones most likely to be wrong come first.",
+        " Press the cross on a tag that is wrong. Open a picture to add a missing one."),
+      v.items.some((i) => i.checked) ? btn("Select this page", { kind: "o", onclick: () => { for (const i of v.items) if (i.checked && picked.size < MOST) picked.set(i.id, i); ticks(); } }) : null, order);
     }
 
     function footnotes() {
@@ -321,7 +590,8 @@
     }
 
     function paint() {
-      const out = [top(), tabs("tags", v.failed), slot];
+      const out = [top(), tabs("tags", v.failed, v.corrected), slot];
+      let shown = false;
       if (v.state === "sorting") {
         out.push(h("section.card", h("p.say", "Siftar is getting this page ready. With thousands of photos, the first time can take a few minutes. It shows up by itself.")));
       } else if (v.state === "leave_unread") {
@@ -330,6 +600,8 @@
         out.push(h("section.card.stack", h("p.say", v.behind ? "Siftar is sorting your photos in. They show up by themselves." : "Siftar hasn't looked at any photo here yet, so there is nothing to show."),
           v.behind ? null : h("div", h("a.btn", { href: "#/overview" }, "Tag your library"))));
       } else {
+        shown = true;
+        prune();
         const name = names();
         const want = new Map();
         const tiles = v.items.map((item, i) => {
@@ -342,7 +614,9 @@
           h("div.ph-g", h("div.ph-tiles", ...tiles)), pager(), ...footnotes());
         pics.ask(want, "tile").then(ahead);
       }
-      root.replaceChildren(...out.filter(Boolean));
+      root.replaceChildren(...out.filter(Boolean), dock);
+      if (shown) docked(); else dock.replaceChildren();
+      if (v.busy && !saving) { saving = v.busy.job; follow(saving, root, slot, () => { saving = 0; load(); }); if (shown) docked(); }
       if (P.open) show(at() >= 0 ? P.open : "");
     }
 
@@ -430,7 +704,7 @@
       const all = btn("Try them all again", { disabled: !v.total });
       all.addEventListener("click", () => again(all, {}));
       const kept = v.hidden ? h("p.note", `${num(v.hidden)} more ${v.hidden === 1 ? "isn't" : "aren't"} listed: the child-safety check or your Leave alone list keeps ${v.hidden === 1 ? "it" : "them"} out, and trying again doesn't change that.`) : null;
-      root.replaceChildren(...[head("Photos", v.total > 1 ? all : null), tabs("failed", v.total),
+      root.replaceChildren(...[head("Photos", v.total > 1 ? all : null), tabs("failed", v.total, v.corrected),
         h("p.say", v.total
           ? [h("b", `${num(v.total)} ${v.total === 1 ? "item" : "items"} couldn't be read.`), v.unseen === v.total ? " A model still has to look at them, so they may miss tags."
             : v.unseen ? ` A model still has to look at ${num(v.unseen)} of them. The others failed in a later job, so they may miss tags too.`
@@ -450,10 +724,72 @@
     return [root];
   }
 
+  // --------------------------------------------------------- your corrections
+
+  async function corrections() {
+    const root = h("div.ph");
+    const pics = shelf(root);
+    const slot = h("div.slot");
+    let page = 0;
+    let saving = 0;
+
+    async function load() { paint(await api(`photos/fixes?instance=${encodeURIComponent(P.inst)}&page=${page}`)); }
+    const settle = (job) => {
+      saving = job;
+      root.querySelectorAll("button.undo").forEach((b) => { b.disabled = true; });
+      follow(job, root, slot, () => { saving = 0; load().catch(() => {}); });
+    };
+
+    function undo(b, r, name, one) {
+      act(b, slot, async () => {
+        const body = { instance: P.inst, id: r.id };
+        const { says } = await api("photos/fixes/undo", body);
+        const yes = await confirmDialog({
+          title: says === "back" ? `Put ${name} back?` : says === "off" ? `Take ${name} off again?` : "Forget this correction?",
+          body: says === "stays" ? `Nothing changes on this ${one} in Immich now. Later runs decide about ${name} here again.`
+            : `This changes the ${one} in Immich. Later runs decide about ${name} here again.`,
+          ok: "Undo it",
+        });
+        if (yes) settle((await api("photos/fixes/undo", { ...body, live: true })).job);
+      });
+    }
+
+    function paint(v) {
+      page = v.page;
+      const want = new Map();
+      const rows = v.items.map((r) => {
+        const name = r.tag.split("/").pop();
+        const one = r.type === "video" ? "video" : "photo";
+        const pic = h("span.pic", { class: `pic small${on(BLUR) ? " blur" : ""}` });
+        if (on(HIDE)) pic.dataset.none = "hidden"; else want.set(r.item, [...(want.get(r.item) || []), pic]);
+        const b = btn("Undo…", { kind: "g", icon: "undo", disabled: !!saving });
+        b.classList.add("undo");
+        b.addEventListener("click", () => undo(b, r, name, one));
+        return h("div.wait.airq", pic, h("div.t", h("b", { title: r.tag }, `${name} ${r.on ? "added" : "taken off"}`), h("span", `${cap(one)}, ${when(r.at)}`)),
+          h("div.acts", inImmich(r.item), b));
+      });
+      const turn = (d) => { page += d; act(h("button"), slot, load); };
+      root.replaceChildren(...[head("Photos"), tabs("fixes", v.failed, v.total),
+        h("p.say", v.total ? "What you corrected. Siftar leaves these tags as you set them." : "Nothing corrected yet. Tags you take off or add show up here, each with an Undo."),
+        slot, rows.length ? h("section.card", ...rows) : null,
+        v.pages > 1 ? h("div.ph-pager", btn("Previous page", { kind: "o", disabled: page === 0, onclick: () => turn(-1) }),
+          h("span.n", `Page ${num(page + 1)} of ${num(v.pages)}`), btn("Next page", { kind: "o", disabled: page + 1 >= v.pages, onclick: () => turn(1) })) : null,
+        v.hidden ? h("p.note", `${num(v.hidden)} more ${v.hidden === 1 ? "isn't" : "aren't"} listed, because of the child-safety check or your Leave alone list.`) : null,
+        v.total ? h("p.note", "To undo everything you saved in one go, use ", h("a", { href: "#/history" }, "History"), ".") : null].filter(Boolean));
+      // One picture for each item, though it may stand here more than once.
+      pics.ask(want, "tile");
+      if (v.busy && !saving) settle(v.busy.job);
+    }
+
+    await load();
+    return [root];
+  }
+
   SCREENS.photos = (arg) => {
     const inst = instanceId();
     if (!inst) return [head("Photos"), h("p.say", "Add an Immich server first, in Settings.")];
-    if (P.inst !== inst) Object.assign(P, { inst, tag: "", kind: "", page: 0, find: "", open: "" });
+    if (P.inst !== inst) Object.assign(P, { inst, tag: "", kind: "", page: 0, find: "", open: "" }, Q.clear(), picked.clear());
+    if (arg === "corrections") return corrections();
     return arg === "failed" ? failed() : byTag();
   };
 });

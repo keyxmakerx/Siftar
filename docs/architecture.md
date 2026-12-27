@@ -87,7 +87,7 @@ job pauses (`unreadable_items`), and Continue goes on after them.
 | `scoring.selftest` | A model's self-test before it can be switched on |
 | `rules.model`, `rules.job` | The operator's rules, and applying them (albums, fields, holds) |
 | `check` | The accuracy check: sampling, the safety gate, pictures in a RAM disk, answers and figures |
-| `photos` | The Photos page: what it sorts by (`index`), its pictures (`pics`), its thread in the worker (`keeper`) and what it lists (`view`) |
+| `photos` | The Photos page: what it sorts by (`index`), its pictures (`pics`), its thread in the worker (`keeper`), what it lists (`view`), the jobs that correct tags (`fix`) and what those corrections hold every later run to (`marks`) |
 | `learned` | Your own tags: examples, the classifier, versions, yes or no answers (`answers`, `ask`), and piles of photos without tags (`group`, `find`, `piles`) |
 | `dupvideo` | Duplicate videos Immich misses: fingerprints of movement (`prints`), comparing them (`compare`), the search job, and what the operator said, which `rules.job` goes by (`store`) |
 | `undo` | Undo for tag and rules jobs |

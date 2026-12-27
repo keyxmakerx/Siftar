@@ -15,6 +15,11 @@ notes on the GitHub releases page.
   models are of each tag. **Couldn't be read** lists what Siftar couldn't look at
   and why, with links to Immich and **Try again**. Pictures are held in memory
   only, behind your sign-in, and you can blur or hide them.
+- **Correct tags on the Photos page.** Take a wrong tag off or add a missing one,
+  for one picture, for those you select, or for every item with a tag. You see
+  what will change before it is saved to Immich. Siftar remembers your corrections:
+  later runs keep to them, and **Your corrections** can undo each one. Tags you
+  gave in Immich yourself are never touched.
 
 ### Changed
 
@@ -24,6 +29,12 @@ notes on the GitHub releases page.
   language. If Siftar isn't allowed to copy from or to a server yet, one button
   there allows it. If an API key lacks a permission, the page names it before you
   start instead of the job stopping on it.
+
+### Fixed
+
+- Undo could put Siftar's tags back on an item, or put it back in Siftar's albums,
+  after a model had flagged it for child safety. Undo now looks at what the models
+  said once more, right before it writes, and leaves both off.
 
 ## [0.1.0-beta.12] - 2026-12-26
 

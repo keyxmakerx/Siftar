@@ -83,6 +83,7 @@ PREVIEW_KINDS = (
     JobKind.CAPTION,
     JobKind.SPEECH,
     JobKind.JUDGE,
+    JobKind.FIX,
     JobKind.UNDO,
 )
 # "Every night" goes by the newest dry run of these, so that one stays.
@@ -106,6 +107,7 @@ RESULTS = COUNTS | {
     "embeddings",
     "pile_candidates",
     "pile_searches",
+    "photo_fix_items",
     "photo_items",
     "photo_pictures",
     "photo_sure",
@@ -439,7 +441,10 @@ def _previews(conn: sqlite3.Connection) -> dict[str, int]:
             raise ClearRefused(Refused.BUSY)
         jobs = _preview_jobs(conn)
         _temp(conn, "clear_jobs", jobs)
-        conn.execute("DELETE FROM plans WHERE job_id IN (SELECT id FROM temp.clear_jobs)")
+        for t in ("plans", "photo_fix_items"):
+            conn.execute(
+                f"DELETE FROM {t} WHERE job_id IN (SELECT id FROM temp.clear_jobs)"  # noqa: S608
+            )
         _forget_jobs(conn, "clear_jobs")
         _counts(conn)
     return {"previews": len(jobs)}
@@ -529,7 +534,7 @@ def _everything(conn: sqlite3.Connection) -> dict[str, int]:
         conn.execute(
             "DELETE FROM tag_shares WHERE NOT EXISTS (SELECT 1 FROM ledger l"
             " WHERE l.instance = tag_shares.instance AND l.asset_id = tag_shares.asset_id"
-            " AND l.action IN ('tag.add', 'ai.tag_add') AND l.undone_by IS NULL)"
+            " AND l.action IN ('tag.add', 'ai.tag_add', 'you.tag_add') AND l.undone_by IS NULL)"
         )
         # A change an AI app made, or a merge it saved, can still be undone.
         conn.execute(

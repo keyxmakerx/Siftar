@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from .. import steps
-from ..ai import marks
+from ..ai.marks import effective
 from ..check import gate
 from ..config import Config
 from ..db import tx, utcnow
@@ -23,7 +24,7 @@ from ..jobs import AssetStatus, JobKind, JobMode, JobState, create_job
 from ..leave import store as leave
 from ..models import store as mstore
 from ..tagging import registry, safety
-from . import index, pics
+from . import fix, index, marks, pics
 from .index import State, over
 
 PAGE = 48
@@ -65,7 +66,7 @@ class Shelf:
         key = (str(cfg.db_path), instance)
         had = self._had.get(key)
         if had is None or had[0] != now:
-            had = (now, marks.effective(conn, instance))
+            had = (now, effective(conn, instance))
             self._had[key] = had
         return had[1]
 
@@ -130,6 +131,9 @@ def listing(
         "pictures": pics.trouble(conn, cfg, instance),
         "size": PAGE,
         "behind": 0,
+        "can_add": [],
+        "corrected": len(fix.standing(conn, instance)),
+        "busy": writing(conn, instance),
     }
     if leave.unread(conn, instance):
         # The list changed: nothing is shown until the worker has read it.
@@ -139,6 +143,7 @@ def listing(
     out["behind"] = _behind(conn, instance)
     items, out["hidden"] = _items(conn, instance)
     names = _tag_names(conn, cfg, instance)
+    out["can_add"] = sorted(fix.known(conn, cfg, instance))
     have = {
         a: {names[t] for t in ids if t in names}
         for a, ids in shelf.tags(conn, cfg, instance).items()
@@ -169,9 +174,102 @@ def listing(
     for a in picked[page * PAGE : (page + 1) * PAGE]:
         got = one(conn, instance, items[a].type, a, have.get(a, set()), need)
         if got is not None:
+            on, _ = marks.of(conn, instance, a)
+            mine = {names[t] for t in on if t in names}
+            for t in got["tags"]:
+                t["yours"] = t["tag"] in mine
             out["items"].append(got)
     out["state"] = "ok" if items or out["hidden"]["safety"] else "nothing"
     return out
+
+
+def everything(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    shelf: Shelf,
+    instance: str,
+    tag: str,
+    kind: str | None = None,
+    *,
+    add: Iterable[str] = (),
+    remove: Iterable[str] = (),
+) -> list[str]:
+    """The listed items with a tag that a correction would change. Newest first."""
+    if leave.unread(conn, instance) or index.basis(conn, instance) is None:
+        return []
+    names = _tag_names(conn, cfg, instance)
+    ids = {i for i, p in names.items() if p == tag}
+    new, off = set(add), set(remove)
+    items, _ = _items(conn, instance)
+    out = sorted(
+        a
+        for a, have in shelf.tags(conn, cfg, instance).items()
+        if a in items
+        and items[a].state is State.CLEAR
+        and have & ids
+        and (kind is None or items[a].type == kind)
+        and ((on := {names[t] for t in have if t in names}) & off or new - on)
+    )
+    return sorted(out, key=lambda a: items[a].taken_at, reverse=True)
+
+
+def corrections(
+    conn: sqlite3.Connection, cfg: Config, instance: str, page: int = 0
+) -> dict[str, Any]:
+    """What the operator corrected and still holds, newest first, and the jobs
+    under way. Items that may not be listed are only counted."""
+    rows = [] if leave.unread(conn, instance) else fix.standing(conn, instance)
+    names = _tag_names(conn, cfg, instance)
+    may: dict[str, bool] = {}
+    for r in rows:
+        if r["asset"] not in may:
+            may[r["asset"]] = _may_list(conn, instance, r["asset"])
+    shown = [r for r in rows if may[r["asset"]] and r["tag"] in names]
+    pages = -(-len(shown) // PAGE)
+    page = max(0, min(page, pages - 1))
+    out = []
+    for r in shown[page * PAGE : (page + 1) * PAGE]:
+        a = conn.execute(
+            "SELECT type FROM assets WHERE instance = ? AND asset_id = ?", (instance, r["asset"])
+        ).fetchone()
+        out.append(
+            {
+                "id": r["id"],
+                "item": r["asset"],
+                "type": a["type"] if a is not None else "image",
+                "tag": names[r["tag"]],
+                "on": r["on"],
+                "at": r["at"],
+            }
+        )
+    return {
+        "page": page,
+        "pages": pages,
+        "total": len(shown),
+        "hidden": len(rows) - len(shown),
+        "items": out,
+        "size": PAGE,
+        "failed": failed_count(conn, cfg, instance),
+        "busy": writing(conn, instance),
+    }
+
+
+def writing(conn: sqlite3.Connection, instance: str) -> dict[str, Any] | None:
+    """The correction (or the undo of one) that runs or waits, if there is one."""
+    r = conn.execute(
+        "SELECT id, state FROM jobs WHERE instance = ? AND state IN (?, ?, ?) AND mode = 'live'"
+        " AND (kind = ? OR (kind = ? AND json_extract(params, '$.only') IS NOT NULL))"
+        " ORDER BY id LIMIT 1",
+        (
+            instance,
+            JobState.PENDING.value,
+            JobState.RUNNING.value,
+            JobState.PAUSED.value,
+            JobKind.FIX.value,
+            JobKind.UNDO.value,
+        ),
+    ).fetchone()
+    return None if r is None else {"job": r["id"], "state": r["state"]}
 
 
 def _behind(conn: sqlite3.Connection, instance: str) -> int:
@@ -346,6 +444,7 @@ def failures(
         "hidden": hidden,
         "reasons": out,
         "looking": _looking(conn, instance),
+        "corrected": len(fix.standing(conn, instance)),
         "size": FAILED_PAGE,
     }
 

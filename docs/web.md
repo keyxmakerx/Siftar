@@ -114,6 +114,34 @@ go to the previous and next one.
 - After an update, a new model or a changed mapping, the worker sorts the
   library again in the background.
 
+### Correcting tags
+
+- Press the cross on a tag to take it off. Open a picture to add a missing one:
+  any tag Siftar already uses can be picked.
+- For many at once, select pictures with the round button in their corner (hold
+  Shift for all in between), or **Select this page**. Then take a tag off all of
+  them, or add one. With a tag picked and the whole page selected, the same works
+  for every item with that tag, on all pages, 1,000 at a time.
+- Nothing changes in Immich until you press **Save to Immich** and say yes to
+  what it is going to do. What you haven't saved is gone when you reload the page.
+- Only Siftar's own tags come off. If you gave an item the same tag in Immich
+  yourself, it stays, and it stays yours.
+- Siftar remembers each correction. Later tag runs, new models, merged tags and
+  clearing Siftar's data don't change it, and neither does undoing an older run.
+- An item can be corrected once every model with the child-safety labels has
+  checked it. That check runs again right before the write. An item whose tags
+  changed since you looked is left out and counted.
+- Saving doesn't wait for models that are looking at photos. It does wait for
+  another job that writes, and such jobs wait for it. It keeps to the write limit,
+  so a large one takes a while.
+
+**Your corrections** lists them, each with **Undo**, which puts back what was
+there before. To undo a whole save, use History and undo. If tags were merged
+since, that leaves out the corrections that moved to the merged tag and counts
+them: undo those here, one by one.
+
+### What couldn't be read
+
 **Couldn't be read** lists the items a model couldn't look at, by reason: how
 often Siftar tried, whether it gave up, and a link to each in Immich. **Try
 again**, for one, for a reason or for all, starts the count of tries anew and

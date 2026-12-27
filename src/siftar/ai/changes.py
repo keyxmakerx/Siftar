@@ -68,6 +68,7 @@ from ..jobs import (
 from ..learned import LEARNED_FAMILY
 from ..leave import guard as leave_guard
 from ..ledger import Action, Change, record
+from ..photos import marks as yours
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
 from ..rules import albums as album_steps
 from ..rules.job import LARGE_MIN_ASSETS
@@ -896,8 +897,10 @@ class _Run:
         cached = registry.cached(self.conn, self.instance)
         theirs = self.own_tags
         ours = {k: [t for t in self.body[k] if t not in theirs] for k in ("add", "remove")}
-        off = sorted({cached[t] for t in ours["remove"] if t in cached} & have)
-        new = [t for t in ours["add"] if cached.get(t) not in have]
+        # What the operator corrected themselves stays as they set it.
+        you_on, you_off = yours.of(self.conn, self.instance, asset_id)
+        off = sorted(({cached[t] for t in ours["remove"] if t in cached} & have) - you_on)
+        new = [t for t in ours["add"] if cached.get(t) not in have | you_off]
         now = present or set()
         own_on = sorted({theirs[t] for t in self.body["add"] if t in theirs} - now)
         own_off = sorted({theirs[t] for t in self.body["remove"] if t in theirs} & now)

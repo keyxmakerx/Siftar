@@ -545,6 +545,7 @@ def run_tag_job(
         live=live,
         budget=budget,
         report=runner.report,
+        merged=(lambda p: layer.full(p, cfg.siftar.parent_tag)) if layer.merges else None,
         group=_groups(conn, job_id, planner.mapping, cfg.siftar.parent_tag)
         if scope is None
         else None,

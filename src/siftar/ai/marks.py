@@ -24,6 +24,7 @@ from collections import defaultdict
 
 from ..inventory import seen_since
 from ..ledger import Action
+from ..photos import marks as yours
 
 _OFF_MARK = "ai_change"  # only a change an app asked for marks a tag "taken off"
 
@@ -63,8 +64,9 @@ def of(conn: sqlite3.Connection, instance: str, asset_id: str) -> tuple[set[str]
 def effective(
     conn: sqlite3.Connection, instance: str, asset_id: str | None = None
 ) -> dict[str, set[str]]:
-    """Item -> ids of the tags Siftar has on it, a model's or an AI app's, for
-    items the last library check still saw. Items with none are left out."""
+    """Item -> ids of the tags Siftar has on it, a model's, an AI app's or the
+    operator's corrections (photos/marks.py), for items the last library check
+    still saw. Items with none are left out."""
     since = seen_since(conn, instance)
     one = " AND l.asset_id = ?" if asset_id else ""
     own: dict[str, set[str]] = defaultdict(set)
@@ -73,10 +75,11 @@ def effective(
         "SELECT l.asset_id, l.action, l.target FROM ledger l JOIN assets a"  # noqa: S608
         " ON a.instance = l.instance AND a.asset_id = l.asset_id AND a.seen_at >= ?"
         " WHERE l.instance = ? AND l.undone_by IS NULL AND l.target IS NOT NULL"
-        f" AND l.action IN (?, ?, ?, ?){one} ORDER BY l.id",
+        f" AND l.action IN (?, ?, ?, ?, ?){one} ORDER BY l.id",
         (
             since,
             instance,
+            Action.YOU_TAG_ADD.value,
             Action.TAG_ADD.value,
             Action.TAG_REMOVE.value,
             Action.AI_TAG_ADD.value,
@@ -90,12 +93,15 @@ def effective(
         elif r["action"] == Action.TAG_REMOVE.value:
             own[r["asset_id"]].discard(r["target"])
     marks = _marks(conn, instance, asset_id)
+    you = yours.read(conn, instance, asset_id)
     out: dict[str, set[str]] = {}
     for a in seen:
         ai = marks.get(a, {})
         got = (own.get(a, set()) | {t for t, on in ai.items() if on}) - {
             t for t, on in ai.items() if not on
         }
+        mine = you.get(a, {})
+        got = (got | {t for t, on in mine.items() if on}) - {t for t, on in mine.items() if not on}
         if got:
             out[a] = got
     return out
