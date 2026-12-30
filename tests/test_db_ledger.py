@@ -1,4 +1,6 @@
+import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -77,3 +79,30 @@ def test_foreign_keys_on(conn):
         conn.execute(
             "INSERT INTO assets(instance, asset_id, type, seen_at) VALUES ('nope','x','image','t')"
         )
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc")
+def test_a_large_sort_needs_no_temporary_file(tmp_path, logbuf):
+    """The web service runs on a read-only file system, where SQLite can't make one."""
+
+    def temp_files() -> int:
+        n = 0
+        for fd in Path("/proc/self/fd").iterdir():
+            try:
+                n += os.readlink(fd).endswith("(deleted)")  # SQLite unlinks them at once
+            except OSError:
+                pass  # closed since
+        return n
+
+    c = connect(tmp_path / "a.db")
+    migrate(c)
+    job = create_job(c, JobKind.TAG, JobMode.LIVE, instance=None)
+    with tx(c):
+        for i in range(40_000):
+            asset = f"5f7e0000-0000-4000-8000-{i * 7919 % 40_000:012d}"
+            ledger.record(c, job, 1, Change("main", asset, Action.TAG_ADD, "t1"))
+    before = temp_files()
+    rows = c.execute("SELECT asset_id, target, at FROM ledger ORDER BY at, target, asset_id")
+    assert rows.fetchone() is not None  # sorted by now, and still open
+    assert temp_files() == before
+    assert len(rows.fetchall()) == 39_999
