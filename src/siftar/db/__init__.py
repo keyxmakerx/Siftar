@@ -29,6 +29,9 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
+    # A sort of more than a few MB would go to a temporary file, and the web
+    # service's container has no folder it could write one in.
+    conn.execute("PRAGMA temp_store = MEMORY")
     if str(path) != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")

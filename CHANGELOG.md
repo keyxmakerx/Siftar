@@ -7,6 +7,13 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Photos and History pages failed with an error 500 once Siftar had recorded
+  about 20,000 changes. The database needed a temporary file to sort them, and
+  the web page's container has no place for one. It now sorts in memory. The
+  compose file stays as it is.
+
 ## [0.1.0-beta.13] - 2026-12-27
 
 The thirteenth public beta. The new Photos page shows which picture has which

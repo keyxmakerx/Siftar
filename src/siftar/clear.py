@@ -583,7 +583,12 @@ def _wipe(conn: sqlite3.Connection, *, shrink: bool) -> None:
     clearing everything give the space back."""
     try:
         if shrink:
-            conn.execute("VACUUM")
+            # It copies the whole database, which may not fit in memory (db.connect).
+            conn.execute("PRAGMA temp_store = FILE")
+            try:
+                conn.execute("VACUUM")
+            finally:
+                conn.execute("PRAGMA temp_store = MEMORY")
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     except sqlite3.Error as exc:
         # No room, or someone is reading: it is cleared all the same.
