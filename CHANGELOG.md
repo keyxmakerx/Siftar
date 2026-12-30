@@ -7,6 +7,26 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.14] - 2026-12-30
+
+The fourteenth public beta. A fix release: the Photos and History pages no longer
+fail once Siftar has recorded many changes.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. Coming from beta 13, the database (version 36),
+the compose file and the Immich API key stay as they are. From an older version,
+the database is brought up to date on its own at the next start, and Siftar makes
+a backup of it first; read the notes of the versions in between too.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.14/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.14` (CPU),
+`0.1.0-beta.14-vulkan`, `0.1.0-beta.14-rocm`, and the model converter
+`0.1.0-beta.14-converter`.
+
 ### Fixed
 
 - The Photos and History pages failed with an error 500 once Siftar had recorded
@@ -937,7 +957,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.13...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.14...HEAD
+[0.1.0-beta.14]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.14
 [0.1.0-beta.13]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.13
 [0.1.0-beta.12]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.12
 [0.1.0-beta.11]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.11
