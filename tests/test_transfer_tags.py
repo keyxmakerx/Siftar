@@ -10,12 +10,17 @@ from starlette.testclient import TestClient
 from test_transfer import AUTH, KEY, run, spec, two  # noqa: F401 - a fixture
 
 from siftar.api.app import create_app
+from siftar.config import Config
 from siftar.db import tx
+from siftar.failures import AssetFault, ErrorCode
+from siftar.immich.client import ImmichClient
 from siftar.instances import ensure_row
 from siftar.jobs import JobKind, JobMode, JobState, create_job
 from siftar.leave import store as leave
+from siftar.ledger import Action, Change, record
 from siftar.tagging import safety
 from siftar.transfer import TransferSpec
+from siftar.transfer.tags import put_on
 from siftar.undo import run_undo
 from siftar.worker import claim
 
@@ -117,6 +122,18 @@ def test_running_again_follows_the_tags(two, clock):  # noqa: F811
     assert not dst._by_id[copies[2]]["isTrashed"]  # the copy stays
     _, r = both(two, clock, sp)
     assert not r["tags_added"] and not r["tags_removed"]
+
+
+def test_deleting_the_tag_takes_it_off_the_copies(two, clock):  # noqa: F811
+    _, conn, src, dst, _ = two
+    b = src.asset_ids()[1]
+    put(src, b, SKY, CAT)
+    sp = TransferSpec(source="main", target="backup", tags=["Scene/Sky"], carry="all")
+    both(two, clock, sp)
+    take(src, b, SKY)
+    src.tags = {k: v for k, v in src.tags.items() if v["value"] != SKY}
+    _, r = both(two, clock, sp)
+    assert r["tags_removed"] == 1 and dst.tag_values(copy_of(conn, b)) == {CAT}
 
 
 def test_what_they_did_on_the_target_wins(two, clock):  # noqa: F811
@@ -240,3 +257,171 @@ def test_the_page_starts_one_and_reads_it_back(two):  # noqa: F811
     assert http.post("/api/jobs", headers=AUTH, json=bad).status_code == 422
     params = two[1].execute("SELECT params FROM jobs ORDER BY id LIMIT 1").fetchone()[0]
     assert json.loads(params)["match"] == "any"
+
+
+def go_on(conn, job, cursor=None):
+    """Put a paused or done job back to running, as Continue does."""
+    with tx(conn):
+        conn.execute("UPDATE jobs SET state = 'running', pause_reason = NULL WHERE id = ?", (job,))
+        if cursor is not None:
+            conn.execute("UPDATE jobs SET cursor = ? WHERE id = ?", (cursor, job))
+
+
+@pytest.mark.parametrize("mode", ["copy", "move"])
+def test_a_pause_before_the_tags_loses_none(two, clock, mode):  # noqa: F811
+    c2, conn, src, dst, client = two
+    ids = src.asset_ids()[:4]
+    for i in ids:
+        put(src, i, SKY)
+    # A second file the target has already, so there is a "linked" one either way.
+    there = dict(src._by_id[ids[1]], tags=[], _data=src.original_bytes(ids[1]))
+    dst.assets.append({**there, "id": "d0000000-0000-4000-8000-000000000002"})
+    dst._by_id = {a["id"]: a for a in dst.assets}
+    raw = c2.model_dump(mode="json")
+    raw["rails"]["max_writes_per_run"] = 1
+    small = Config.model_validate(raw)
+    sp = spec(carry="all", mode=mode, into="Album")
+    run(c2, conn, client, sp, clock)
+    job, res = run(small, conn, client, sp, clock, live=True)
+    pauses = 0
+    while res.state is JobState.PAUSED and pauses < 20:
+        pauses += 1
+        go_on(conn, job)
+        _, res = run(small, conn, client, sp, clock, live=True, job_id=job)
+    assert pauses and res.state is JobState.DONE
+    assert all(dst.tag_values(copy_of(conn, i)) == {SKY} for i in ids)
+    assert all(src._by_id[i]["isTrashed"] is (mode == "move") for i in ids)
+
+
+def test_an_original_stays_until_its_copy_has_the_tags(two, clock, monkeypatch):  # noqa: F811
+    c2, conn, src, dst, client = two
+    ids = src.asset_ids()[:4]
+    for i in ids:
+        put(src, i, SKY)
+    sp = spec(carry="all", mode="move")
+    run(c2, conn, client, sp, clock)
+    real, failed = ImmichClient.add_tags, set()
+
+    def once(self, asset_id, tags):
+        if asset_id not in failed:
+            failed.add(asset_id)
+            raise AssetFault(ErrorCode.HTTP_4XX)
+        return real(self, asset_id, tags)
+
+    monkeypatch.setattr(ImmichClient, "add_tags", once)
+    run(c2, conn, client, sp, clock, live=True)
+    assert failed
+    for i in ids:
+        if src._by_id[i]["isTrashed"]:
+            assert dst.tag_values(copy_of(conn, i)) == {SKY}
+
+
+def test_tags_from_another_source_are_left_alone(two, clock):  # noqa: F811
+    """Two servers can hold the same file, each with tags of its own."""
+    _, conn, src, dst, _ = two
+    b = src.asset_ids()[1]
+    put(src, b, SKY)
+    both(two, clock, spec(carry="all"))
+    copy = copy_of(conn, b)
+    tag = dst.tag_id(SKY)
+    assert put_on(conn, "backup", copy, "main") == {tag}
+    with tx(conn):  # as if the transfer had come from another server
+        conn.execute(
+            "UPDATE jobs SET params = json_set(params, '$.source', 'other') WHERE kind = 'transfer'"
+        )
+    assert put_on(conn, "backup", copy, "main") == set()
+    take(src, b, SKY)
+    _, r = both(two, clock, spec(carry="all"))
+    assert not r["tags_removed"] and dst.tag_values(copy) == {SKY}
+
+
+@pytest.mark.parametrize("how", ["held", "scores"])
+def test_undo_puts_no_tag_back_if_the_original_is_stopped(two, clock, how, monkeypatch):  # noqa: F811
+    c2, conn, src, dst, client = two
+    b = src.asset_ids()[1]
+    put(src, b, SKY)
+    sp = TransferSpec(source="main", target="backup", tags=["Scene/Sky"], carry="all")
+    both(two, clock, sp)
+    copy = copy_of(conn, b)
+    if how == "held":
+        with tx(conn):
+            safety.hold(conn, "main", b, "test")
+    else:
+        for mod in ("siftar.transfer.tags", "siftar.undo"):
+            monkeypatch.setattr(f"{mod}.safety_flagged", lambda _, i, a: (i, a) == ("main", b))
+    run(c2, conn, client, sp, clock)
+    job, _ = run(c2, conn, client, sp, clock, live=True)
+    assert dst.tag_values(copy) == set()
+    kw = {"others": {"main": client("main")}, "sleep": clock.sleep, "clock": clock}
+    _, res = run_undo(conn, c2, "backup", client("backup"), job, live=True, **kw)
+    assert dst.tag_values(copy) == set() and res.report["tags_kept_off_for_safety"] == 1
+
+
+@pytest.mark.parametrize(
+    ("off", "on", "kind"),
+    [
+        (Action.YOU_TAG_REMOVE, Action.YOU_TAG_ADD, JobKind.FIX),
+        (Action.AI_TAG_REMOVE, Action.AI_TAG_ADD, JobKind.AI_CHANGE),
+    ],
+)
+def test_a_tag_put_back_on_the_copy_stays(two, clock, off, on, kind):  # noqa: F811
+    _, conn, src, dst, _ = two
+    b = src.asset_ids()[1]
+    put(src, b, SKY)
+    both(two, clock, spec(carry="all"))
+    copy, tag = copy_of(conn, b), dst.tag_id(SKY)
+    job = create_job(conn, kind, JobMode.LIVE, instance="backup")
+    with tx(conn):
+        record(conn, job, 0, Change("backup", copy, off, tag, before=True, after=False))
+        record(conn, job, 0, Change("backup", copy, on, tag, before=False, after=True))
+    take(src, b, SKY)
+    both(two, clock, spec(carry="all"))
+    assert dst.tag_values(copy) == {SKY}
+    with tx(conn):  # the child-safety check comes before that
+        safety.hold(conn, "main", b, "test")
+    both(two, clock, spec(carry="all"))
+    assert dst.tag_values(copy) == set()
+
+
+@pytest.mark.parametrize("cursor", ["0:", "0.1:"])
+def test_a_tag_that_goes_away_during_a_pause(two, clock, cursor):  # noqa: F811
+    c2, conn, src, dst, client = two
+    ids = src.asset_ids()
+    for i in ids[:3]:
+        put(src, i, SKY)
+    for i in ids[3:]:
+        put(src, i, CAT)
+    sp = TransferSpec(source="main", target="backup", tags=["Scene/Sky", "Animal/Cat"], match="any")
+    run(c2, conn, client, sp, clock)
+    job, _ = run(c2, conn, client, sp, clock, live=True)
+    with tx(conn):
+        conn.execute("DELETE FROM transfers WHERE job_id = ?", (job,))
+    go_on(conn, job, cursor)
+    src.tags = {k: v for k, v in src.tags.items() if v["value"] != SKY}
+    _, res = run(c2, conn, client, sp, clock, live=True, job_id=job)
+    assert res.state is JobState.DONE
+    done = {
+        r[0] for r in conn.execute("SELECT source_asset FROM transfers WHERE job_id = ?", (job,))
+    }
+    assert done == set(ids[3:])
+
+
+def test_a_tag_that_appears_during_a_pause(two, clock):  # noqa: F811
+    """Its search was passed over, so what has it is found by its other tag."""
+    c2, conn, src, _, client = two
+    ids = src.asset_ids()
+    for i in ids[:3]:
+        put(src, i, CAT)
+    sp = TransferSpec(source="main", target="backup", tags=["Scene/Sky", "Animal/Cat"], match="any")
+    run(c2, conn, client, sp, clock)
+    job, _ = run(c2, conn, client, sp, clock, live=True)
+    with tx(conn):
+        conn.execute("DELETE FROM transfers WHERE job_id = ?", (job,))
+    for i in ids[:3]:
+        put(src, i, SKY)
+    go_on(conn, job, "1:")
+    run(c2, conn, client, sp, clock, live=True, job_id=job)
+    done = {
+        r[0] for r in conn.execute("SELECT source_asset FROM transfers WHERE job_id = ?", (job,))
+    }
+    assert done == set(ids[:3])

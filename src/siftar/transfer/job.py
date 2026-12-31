@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from ..config import Config
@@ -206,6 +207,12 @@ def run_transfer_job(
                 tag_ids.append(tid)
         if not tag_ids or (spec.match == "all" and len(tag_ids) < len(spec.tags)):
             # Nothing can match.
+            if carrier is not None:
+                # The tag may be gone because it was deleted: so it goes from the copies.
+                return job_id, runner.run(
+                    carrier.after(lambda c: ([], None), cfg.siftar.batch_size),
+                    carrier.or_old(lambda a, b: None),
+                )
             return job_id, runner.run(lambda c: ([], None), lambda a, b: None)
 
     if not live:
@@ -225,40 +232,52 @@ def run_transfer_job(
 
     # One search finds what has all of its tags. For any of them there is one
     # search per tag, one after the other, and an item counts in the first that
-    # finds it. The cursor starts with the search's number.
-    searches: list[list[str] | None] = [tag_ids or None]
-    if spec.match == "any" and tag_ids:
-        searches = [[t] for t in tag_ids]
-    names = {i: path for path, i in known.items()}
-    turn: dict[str, int] = {}
+    # finds it. A tag that isn't there is passed over. The cursor names the
+    # searches done so far, by the tag's place in the transfer, the last of them
+    # under way: which tags are there can change while the job is paused.
+    each = spec.match == "any" and bool(spec.tags)
+    places = [n for n, t in enumerate(spec.tags) if f"{parent}/{t}" in known] if each else []
+    paths = {i: path for path, i in known.items()}
+    searched: list[int] = []
 
     def found_before(asset_id: str) -> bool:
-        n = turn.get(asset_id, 0)
-        if n == 0:
+        if len(searched) < 2 or asset_id not in checks:
             return False
-        on = [names[t] for t in source.asset_tags(asset_id)[1] if t in names]
-        return any(under(tag, names[t]) for t in tag_ids[:n] for tag in on)
+        on = [paths[t] for t in source.asset_tags(asset_id)[1] if t in paths]
+        return any(under(tag, f"{parent}/{spec.tags[n]}") for n in searched[:-1] for tag in on)
 
-    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
-        n, start = 0, cursor
-        if len(searches) > 1 and cursor:
-            head, _, rest = cursor.partition(":")
-            n, start = int(head), rest or None
-        pages = source.iter_assets(
-            page_size=size, start=start, album_id=spec.album, tag_ids=searches[n]
+    def search(tags: list[str], start: str | None) -> Iterator[tuple[list, str | None]]:
+        return source.iter_assets(
+            page_size=size, start=start, album_id=spec.album, tag_ids=tags or None
         )
-        items, token = next(pages)
-        if len(searches) > 1:
-            if token is not None:
-                token = f"{n}:{token}"
-            elif n + 1 < len(searches):
-                token = f"{n + 1}:"
+
+    def take(items: list) -> list[str]:  # noqa: ANN001
         pick = wanted(items)
-        turn.clear()
-        turn.update({a.id: n for a in pick})
         checks.clear()
         checks.update(target.upload_check([(a.id, a.checksum or "") for a in pick]))
-        return [a.id for a in pick], token
+        return [a.id for a in pick]
+
+    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        if not each:
+            items, token = next(search(tag_ids, cursor))
+            return take(items), token
+        head, _, start = (cursor or "").partition(":")
+        done = [int(n) for n in head.split(".") if n]
+        if not done or done[-1] not in places:  # its tag went away: on to the next
+            start = ""
+            later = [n for n in places if n > max(done, default=-1)]
+            if not later:
+                searched.clear()
+                return [], None
+            done.append(later[0])
+        n = done[-1]
+        items, token = next(search([known[f"{parent}/{spec.tags[n]}"]], start or None))
+        searched[:] = done
+        later = [m for m in places if m > n]
+        if token is None and later:
+            done, token = [*done, later[0]], ""
+        name = ".".join(map(str, done))
+        return take(items), None if token is None else f"{name}:{token}"
 
     def snapshot() -> None:
         """Move mode: write down every picked item before trashing any of them.
@@ -271,8 +290,8 @@ def run_transfer_job(
         if have.fetchone():
             return
         picked = {}
-        for tags in searches:
-            for items, _ in source.iter_assets(page_size=size, album_id=spec.album, tag_ids=tags):
+        for tags in [[t] for t in tag_ids] if each else [tag_ids]:
+            for items, _ in search(tags, None):
                 picked.update({a.id: a for a in wanted(items)})
         with tx(conn):
             for a in picked.values():
@@ -399,10 +418,12 @@ def run_transfer_job(
                 return
             rep.add("already_there")
             if live:
-                with tx(conn):
-                    _note(conn, job_id, spec, asset_id, chk.existing, "linked", None)
                 into_album(asset_id, chk.existing, batch)
             carry(asset_id, chk.existing, batch)
+            if live:
+                # Last, so that a job that stops before this does the item again.
+                with tx(conn):
+                    _note(conn, job_id, spec, asset_id, chk.existing, "linked", None)
             retire(asset_id, chk.existing, src, batch)
             return
         if src.size is not None and src.size > tc.max_file_bytes:
@@ -439,10 +460,10 @@ def run_transfer_job(
         if duplicate:
             # Someone uploaded the same file since the check; it's theirs, not a copy.
             rep.add("already_there")
-            with tx(conn):
-                _note(conn, job_id, spec, asset_id, copy_id, "linked", None)
             into_album(asset_id, copy_id, batch)
             carry(asset_id, copy_id, batch)
+            with tx(conn):
+                _note(conn, job_id, spec, asset_id, copy_id, "linked", None)
             retire(asset_id, copy_id, src, batch)
             return
         with tx(conn):

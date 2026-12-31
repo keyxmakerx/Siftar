@@ -37,17 +37,21 @@ from .spec import TransferSpec, under
 OLD = "~old/"  # cursors of the last part: copies made by earlier transfers
 
 
-def put_on(conn: sqlite3.Connection, instance: str, asset_id: str) -> set[str]:
-    """Ids of the tags on this item that a transfer put there, by the ledger."""
+def put_on(conn: sqlite3.Connection, instance: str, asset_id: str, source: str) -> set[str]:
+    """Ids of the tags on this item that a transfer from ``source`` put there, by
+    the ledger. Another server may hold the same file, with tags of its own."""
     last: dict[str, bool] = {}
     for r in conn.execute(
-        "SELECT l.action, l.target, j.kind FROM ledger l JOIN jobs j ON j.id = l.job_id"
+        "SELECT l.action, l.target, j.kind, json_extract(j.params, '$.source') AS source"
+        " FROM ledger l JOIN jobs j ON j.id = l.job_id"
         " WHERE l.instance = ? AND l.asset_id = ? AND l.undone_by IS NULL"
         " AND l.action IN (?, ?) ORDER BY l.id",
         (instance, asset_id, Action.TAG_ADD.value, Action.TAG_REMOVE.value),
     ):
         last[r["target"]] = (
-            r["action"] == Action.TAG_ADD.value and r["kind"] == JobKind.TRANSFER.value
+            r["action"] == Action.TAG_ADD.value
+            and r["kind"] == JobKind.TRANSFER.value
+            and r["source"] == source
         )
     return {t for t, on in last.items() if on}
 
@@ -79,6 +83,8 @@ class TagCarrier:
         self._there: dict[str, str] = {}  # the target's, in a dry run
         self._old: dict[str, str] = {}  # originals in this batch of the last part -> copies
 
+        self._seen: set[str] = set()  # in a dry run: copies counted already
+
     def begin(self) -> None:
         if self.live:
             registry.sync(self.conn, self.target, self.spec.target, self.parent)
@@ -103,17 +109,25 @@ class TagCarrier:
         """Tags for the copy of a picked item. ``copy_id``: None if a dry run
         would only make it."""
         has = self._of(asset_id)
+        stopped = self._stopped(self.spec.source, asset_id)
         want = {p for p in has if self.spec.carries(p.removeprefix(self.parent + "/"))}
-        self._update(copy_id, want, has, batch)
+        self._update(copy_id, want, has, batch, stopped)
 
-    def _update(self, copy_id: str | None, want: set[str], has: set[str], batch: int) -> None:
+    def _update(
+        self, copy_id: str | None, want: set[str], has: set[str], batch: int, stopped: bool
+    ) -> None:
+        """``has``: the original's tags. ``stopped``: by the child-safety check."""
         if copy_id is None:
             self.report.add("tags_added", len(want))
             return
+        if not self.live:  # for real, doing it twice changes nothing, and a retry needs it
+            if copy_id in self._seen:
+                return
+            self._seen.add(copy_id)
         to = self.spec.target
-        if self._stopped(to, copy_id):
-            want, has = set(), set()
-        given = put_on(self.conn, to, copy_id)
+        if stopped or self._stopped(to, copy_id):
+            stopped, want, has = True, set(), set()
+        given = put_on(self.conn, to, copy_id, self.spec.source)
         if not want and not given:
             return
         present = self.target.asset_tags(copy_id)[1]
@@ -126,14 +140,18 @@ class TagCarrier:
         else:
             ids = {p: self._there.get(p, "new:" + p) for p in want}
             paths = {i: p for p, i in self._there.items()}
+        ai_on, ai_off = marks.of(self.conn, to, copy_id)
+        you_on, you_off = yours.of(self.conn, to, copy_id)
         off = (
             current_targets(self.conn, to, copy_id, Action.TAG_ADD, Action.TAG_REMOVE)
-            | marks.of(self.conn, to, copy_id)[1]
-            | yours.of(self.conn, to, copy_id)[1]
+            | ai_off
+            | you_off
         )
         add = sorted(set(ids.values()) - present - off)
         # Not one whose name is unknown: it was deleted there, or is another's now.
-        gone = sorted(t for t in given & present if t in paths and paths[t] not in has)
+        gone = {t for t in given & present if t in paths and paths[t] not in has}
+        if not stopped:
+            gone -= ai_on | you_on  # put on there by a correction or an AI app since
         self.report.add("tags_added", len(add))
         self.report.add("tags_removed", len(gone))
         if not self.live or not (add or gone):
@@ -144,10 +162,14 @@ class TagCarrier:
                 self.target.add_tags(copy_id, add)
                 for t in add:
                     self._record(batch, copy_id, Action.TAG_ADD, t)
-        for t in gone:
+        for t in sorted(gone):
             with tx(self.conn):
                 self.target.remove_tag(copy_id, t)
                 self._record(batch, copy_id, Action.TAG_REMOVE, t)
+                if t in ai_on:
+                    self._record(batch, copy_id, Action.AI_TAG_REMOVE, t)
+                if t in you_on:
+                    self._record(batch, copy_id, Action.YOU_TAG_REMOVE, t)
 
     def _record(self, batch: int, copy_id: str, action: Action, tag: str) -> None:
         on = action is Action.TAG_ADD
@@ -198,7 +220,8 @@ class TagCarrier:
     def _look_again(self, asset_id: str, copy_id: str, batch: int) -> None:
         try:
             has = self._of(asset_id)
-            if not self._stopped(self.spec.source, asset_id):
+            stopped = self._stopped(self.spec.source, asset_id)
+            if not stopped:
                 if self._picked(asset_id, has):
                     return  # done with the rest
                 self.source.may_change(asset_id)  # left alone: nothing about it is passed on
@@ -208,7 +231,7 @@ class TagCarrier:
             if fault.code not in (ErrorCode.HTTP_404, ErrorCode.HTTP_4XX):
                 raise
             return  # the original or the copy is gone for good: nothing to keep in step
-        self._update(copy_id, set(), has, batch)
+        self._update(copy_id, set(), has, batch, stopped)
 
     def _picked(self, asset_id: str, has: set[str]) -> bool:
         if self.spec.album and self.spec.album not in self.source.album_ids(asset_id):

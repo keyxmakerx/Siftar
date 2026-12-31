@@ -1015,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("--to", dest="target", required=True, help="target instance")
         x.add_argument("--album", default=None, help="the source album's id (from its link)")
         x.add_argument(
-            "--tag", action="append", help="a Siftar tag path; items need all given tags"
+            "--tag", action="append", help="a Siftar tag path; items need all of them, or see --any"
         )
         x.add_argument("--any", action="store_true", help="items need only one of the --tag tags")
         x.add_argument("--with-tags", action="store_true", help="put Siftar's tags on the copies")

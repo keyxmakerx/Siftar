@@ -129,6 +129,22 @@ def _later_touch(conn: sqlite3.Connection, e: Entry) -> bool:
     return row is not None
 
 
+def _stopped(conn: sqlite3.Connection, instance: str, asset_id: str) -> bool:
+    return safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id)
+
+
+def _originals(conn: sqlite3.Connection, instance: str) -> dict[str, list[tuple[str, str]]]:
+    """Copy -> what it is a copy of. An original that is stopped stops its copies too."""
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for r in conn.execute(
+        "SELECT DISTINCT target_asset, source_instance, source_asset FROM transfers"
+        " WHERE target_instance = ? AND target_asset IS NOT NULL",
+        (instance,),
+    ):
+        out[r["target_asset"]].append((r["source_instance"], r["source_asset"]))
+    return out
+
+
 def _field_value(st: AssetState, field: str) -> object:
     return {"favorite": st.favorite, "visibility": st.visibility, "rating": st.rating}[field]
 
@@ -267,6 +283,7 @@ def run_undo(
 
         with tx(conn):
             unsettle(conn, instance)
+    originals = _originals(conn, instance) if row["kind"] == JobKind.TRANSFER.value else {}
     rep = runner.report
     size = cfg.siftar.batch_size
 
@@ -414,7 +431,9 @@ def run_undo(
         settled: list[Entry] = []
         # Stopped by the child-safety check, as of now: held, or flagged by what
         # any model has said since. Nothing Siftar or an AI app put on comes back.
-        kept_off = safety.held(conn, instance, asset_id) or safety_flagged(conn, instance, asset_id)
+        kept_off = _stopped(conn, instance, asset_id) or any(
+            _stopped(conn, *o) for o in originals.get(asset_id, ())
+        )
         gone_ids = [e.id for e, _ in pending]
         you = set().union(*yours.of(conn, instance, asset_id, without=gone_ids))
         back = yours.tags_without(conn, instance, asset_id, gone_ids)

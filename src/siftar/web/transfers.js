@@ -83,7 +83,7 @@
       const move = how("move", "Move", false);
       const byAlbum = how("album", "An album", true, "tr-by");
       const byTags = how("tags", "By tag", false, "tr-by");
-            const tagged = () => byTags.input.checked;
+      const tagged = () => byTags.input.checked;
       const every = h("input", { type: "checkbox", id: "tr-every" });
       const everyRow = h("label.cb", every, h("span", h("b", "Only photos that have all of these tags")));
       const carry = h("select.in", { id: "tr-carry", "aria-describedby": "tr-carry-n" },
