@@ -42,7 +42,8 @@ POLL_S = 1.0
 # What each part needs, as in docs/install.md (test_transfer_albums.py compares).
 SOURCE = ("asset.read", "asset.download", "album.read")
 MOVE = ("asset.delete",)
-TAGS = ("tag.read",)  # only to pick by tag
+TAGS = ("tag.read",)  # only to pick by tag, or to bring tags along
+TARGET_TAGS = ("tag.read", "tag.create", "tag.asset")  # only to bring tags along
 TARGET = (
     "asset.read",
     "asset.upload",
@@ -54,7 +55,7 @@ TARGET = (
     "albumAsset.delete",
     "server.storage",
 )
-PARTS = {"source": SOURCE, "move": MOVE, "tags": TAGS, "target": TARGET}
+PARTS = {"source": SOURCE, "move": MOVE, "tags": TAGS, "target": TARGET, "target_tags": TARGET_TAGS}
 
 _TAG = TypeAdapter(TagPath)
 

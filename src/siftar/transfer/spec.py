@@ -5,8 +5,11 @@ source's trash once its copy on the target has been checked; Immich keeps it
 there for a while, and undo brings it back.
 
 Items are picked on the source by one album (its id, from the album's link
-in Immich) and/or by Siftar tags (items that have all of them). Copies can
+in Immich) and/or by Siftar tags (items that have all or any of them). Copies can
 go into a Siftar-owned album on the target, named by the operator.
+
+Siftar's tags can go along (``carry``): all of them, or only some. Tags the
+operator made themselves never do.
 """
 
 from __future__ import annotations
@@ -38,6 +41,14 @@ AlbumName = Annotated[
 ]
 
 
+ALL = "all"
+
+
+def under(tag: str, top: str) -> bool:
+    """Whether ``tag`` is ``top`` or below it, as Immich's own search counts it."""
+    return tag == top or tag.startswith(top + "/")
+
+
 class RolesMismatch(SiftarError):
     code = ErrorCode.INVARIANT
 
@@ -49,6 +60,11 @@ class TransferSpec(BaseModel):
     target: Slug
     album: AlbumId | None = None
     tags: list[TagPath] = Field(default_factory=list, max_length=8)
+    match: Literal["all", "any"] = "all"  # which of the tags an item needs
+    # Siftar's tags to put on the copies: all, these and those below them, or none.
+    carry: Literal["all"] | Annotated[list[TagPath], Field(min_length=1, max_length=64)] | None = (
+        None
+    )
     into: AlbumName | None = None  # a Siftar-owned album on the target for the copies
     # "move": after a checked copy, the original goes to the source's trash.
     mode: Literal["copy", "move"] = "copy"
@@ -62,8 +78,20 @@ class TransferSpec(BaseModel):
         return self
 
     def version(self) -> str:
-        raw = json.dumps(self.model_dump(), sort_keys=True).encode()
+        doc = self.model_dump()
+        # Left out while not used, so a transfer from before they existed keeps its version.
+        if self.match == "all":
+            del doc["match"]
+        if self.carry is None:
+            del doc["carry"]
+        raw = json.dumps(doc, sort_keys=True).encode()
         return "xfer-" + hashlib.sha256(raw).hexdigest()[:16]
+
+    def carries(self, tag: str) -> bool:
+        """Whether this Siftar tag (without the parent) goes on the copies."""
+        if self.carry is None:
+            return False
+        return self.carry == ALL or any(under(tag, t) for t in self.carry)
 
     def params(self) -> dict[str, str | int]:
         out: dict[str, str | int] = {"source": self.source}
@@ -71,6 +99,10 @@ class TransferSpec(BaseModel):
             out["album"] = self.album
         if self.tags:
             out["tags"] = ",".join(self.tags)  # tag paths can't hold a comma
+        if self.match == "any":
+            out["match"] = "any"
+        if self.carry:
+            out["carry"] = self.carry if self.carry == ALL else ",".join(self.carry)
         if self.into:
             out["into"] = self.into
         if self.mode == "move":
@@ -80,11 +112,14 @@ class TransferSpec(BaseModel):
     @classmethod
     def from_job(cls, target: str, params: dict) -> TransferSpec:
         tags = params.get("tags") or ""
+        carry = params.get("carry")
         return cls(
             source=params["source"],
             target=target,
             album=params.get("album"),
             tags=[t for t in str(tags).split(",") if t],
+            match=params.get("match") or "all",
+            carry=carry if carry in (None, ALL) else str(carry).split(","),
             into=params.get("into"),
             mode=params.get("mode") or "copy",
         )

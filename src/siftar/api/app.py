@@ -99,6 +99,8 @@ class NewJob(_Body):
     source: str | None = None
     album: str | None = None
     tags: list[str] | None = None
+    match: Literal["all", "any"] | None = None
+    carry: Literal["all"] | list[str] | None = None
     into: str | None = None
     mode: Literal["copy", "move"] | None = None
 
@@ -375,6 +377,8 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 target=nj.instance,
                 album=nj.album,
                 tags=nj.tags or [],
+                match=nj.match or "all",
+                carry=nj.carry or None,
                 into=nj.into,
                 mode=nj.mode or "copy",
             )
@@ -387,7 +391,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
             version = spec.version()
             with tx(conn):
                 ensure_row(conn, spec.source)
-        elif nj.source or nj.album or nj.tags or nj.into or nj.mode:
+        elif nj.source or nj.album or nj.tags or nj.match or nj.carry or nj.into or nj.mode:
             return _err("invalid", 422)
         if kind is JobKind.ROUTE:
             from ..routing.job import available

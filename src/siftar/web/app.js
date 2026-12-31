@@ -860,6 +860,9 @@
     if (j.turn && W.state !== "stopped") return h("p.note", `${reasonName("judge_turn")}.`);
     if (W.state === "stopped") return h("p.note.warn", `Queued, but Siftar's worker hasn't checked in for ${span(secsSince(W.seen_at) || 0)}. The job starts when the worker runs again.`);
     if (W.state === "unknown") return h("p.note", "Queued. It starts when Siftar's worker picks it up.");
+    const tagging = j.kind === "transfer" && (j.picked_tags?.length || j.carried_tags)
+      && (S.jobs || []).some((x) => ["pending", "running"].includes(x.state) && x.instance === j.source && ["inventory", "score", "tag"].includes(x.kind));
+    if (tagging) return h("p.note", `Queued: starts once tagging on ${j.source} is done.`);
     const ahead = (S.jobs || []).filter((x) => x.state === "pending" && x.id < j.id).length;
     if ((W.jobs || []).length > 1) return h("p.note", ahead ? `Queued: starts after the running jobs and ${num(ahead)} more ${ahead === 1 ? "job" : "jobs"} ahead of it.` : "Queued: starts when a running job is done.");
     if (W.job && W.job !== j.id) {
@@ -1945,7 +1948,7 @@
   function nothingToWrite(j) {
     const c = j.counts || {};
     if (j.kind === "reorganize") return !(c.assets_changed || c.stacks_to_make || c.items_to_merge || c.albums_to_adopt || c.albums_to_rename);
-    if (j.kind === "transfer") return !(c.to_copy || c.to_move || (c.already_there && j.into));
+    if (j.kind === "transfer") return !(c.to_copy || c.to_move || (c.already_there && j.into) || c.tags_added || c.tags_removed);
     if (["ocr", "caption", "speech"].includes(j.kind)) return !(c.blocks_added || c.blocks_replaced || c.blocks_removed || c.assets_safety_skipped);
     if (j.kind === "judge") return !(c.pictures_judged || c.pictures_held);
     return !(c.tags_added || c.tags_removed);
@@ -3388,8 +3391,11 @@
     }
     if (j.kind === "transfer") {
       const there = c.already_there ? ` ${items(c.already_there)} already there, so not copied again.` : "";
-      const by = j.picked_tags?.length ? ` tagged ${j.picked_tags.join(" and ")}` : "";
-      const into = j.into ? ` The copies go in the album "${j.into}".` : "";
+      const by = j.picked_tags?.length ? ` tagged ${j.picked_tags.join(j.picked_any ? " or " : " and ")}` : "";
+      const which = Array.isArray(j.carried_tags) ? ` (only ${j.carried_tags.join(", ")})` : "";
+      const along = !j.carried_tags ? " Their tags stay behind."
+        : ` It puts ${num(c.tags_added || 0)} of Siftar's tags on the copies${which}${c.tags_removed ? `, and takes ${num(c.tags_removed)} off copies whose original lost them` : ""}.`;
+      const into = (j.into ? ` The copies go in the album "${j.into}".` : "") + along;
       if (j.move) {
         const kept = c.kept_on_source_motion ? ` ${items(c.kept_on_source_motion)} that are part of a live photo stay on ${j.source}.` : "";
         return `If you write this, Siftar copies ${items(c.to_copy)}${by} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}, checks each copy, then moves ${items(c.to_move)} to the trash on ${j.source}.${there}${into}${kept}`;

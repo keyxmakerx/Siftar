@@ -489,6 +489,8 @@ def cmd_transfer(cfg: Config, args: argparse.Namespace) -> int:
         target=args.target,
         album=args.album,
         tags=args.tag or [],
+        match="any" if args.any else "all",
+        carry=args.with_tag or ("all" if args.with_tags else None),
         into=args.into,
         mode="move" if args.move else "copy",
     )
@@ -1014,6 +1016,11 @@ def build_parser() -> argparse.ArgumentParser:
         x.add_argument("--album", default=None, help="the source album's id (from its link)")
         x.add_argument(
             "--tag", action="append", help="a Siftar tag path; items need all given tags"
+        )
+        x.add_argument("--any", action="store_true", help="items need only one of the --tag tags")
+        x.add_argument("--with-tags", action="store_true", help="put Siftar's tags on the copies")
+        x.add_argument(
+            "--with-tag", action="append", help="put only this Siftar tag (and those below) on them"
         )
         x.add_argument("--into", default=None, help="put the copies in this album on the target")
         x.add_argument(

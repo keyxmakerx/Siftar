@@ -49,6 +49,10 @@ ABOUT_RULES = ("rule_facts", "rule_drop", "rule_jump")
 AUTO_KINDS = (JobKind.TAG.value, JobKind.REORGANIZE.value)
 
 
+def _carried(carry: str | None) -> str | list[str] | None:
+    return carry if carry in (None, "all") else str(carry).split(",")
+
+
 def _job(r: sqlite3.Row) -> dict[str, Any]:
     params = json.loads(r["params"] or "{}")
     counts = json.loads(r["counters"] or "{}")
@@ -64,6 +68,11 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         "picked_tags": [t for t in str(params.get("tags") or "").split(",") if t]
         if r["kind"] == JobKind.TRANSFER.value
         else [],
+        "picked_any": r["kind"] == JobKind.TRANSFER.value and params.get("match") == "any",
+        # Siftar's tags for the copies: "all", the ones picked, or null for none
+        "carried_tags": _carried(params.get("carry"))
+        if r["kind"] == JobKind.TRANSFER.value
+        else None,
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
         # rules that send items to the trash: writing needs the server's name typed
         "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),

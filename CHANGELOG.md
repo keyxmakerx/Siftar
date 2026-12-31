@@ -11,8 +11,22 @@ notes on the GitHub releases page.
 
 - **Pick what to copy by tag.** New transfer can copy or move the photos and videos
   that have certain Siftar tags, instead of a whole album. Tick the tags in a list
-  you can search. With several tags, it takes the items that have all of them. The
-  dry run names the tags it went by. The source's API key needs `tag.read` for this.
+  you can search. It takes what has any of them, or only what has all of them if you
+  say so. The dry run names the tags it went by. The source's API key needs
+  `tag.read` for this.
+- **Copies bring their tags along.** Siftar's tags go on the copies, all of them or
+  only the ones you tick, so whoever has the other account can search by them. Tags
+  you made yourself in Immich stay behind. Running a transfer again adds new tags,
+  and takes off those a transfer put on whose original lost them; the copies
+  themselves stay. Undo takes the tags off too. The target's API key needs
+  `tag.read`, `tag.create` and `tag.asset` for this.
+
+### Changed
+
+- **New transfer is simpler.** It says in one sentence what it is about to do, warns
+  if tagging isn't finished, and keeps the album name and Copy or Move folded away.
+- A transfer that picks by tag or brings tags along waits in the queue until tagging
+  that is queued or running on its source is done.
 
 ## [0.1.0-beta.14] - 2026-12-30
 

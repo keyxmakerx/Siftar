@@ -89,7 +89,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
-| `GET /api/transfers/albums?instance=main` | What it read in the last five minutes: `none`, `wanted`, `ok` or `failed` (with a code), your albums (id, name, item count, whether one is on the Leave alone list or was made by a transfer), Siftar's tags there (without the parent tag; null if they couldn't be read), and which permissions the key lacks as a `source`, as a `target`, for a `move` and to pick by `tags` |
+| `GET /api/transfers/albums?instance=main` | What it read in the last five minutes: `none`, `wanted`, `ok` or `failed` (with a code), your albums (id, name, item count, whether one is on the Leave alone list or was made by a transfer), Siftar's tags there (without the parent tag; null if they couldn't be read), and which permissions the key lacks as a `source`, as a `target`, for a `move`, to use `tags`, and to put tags on the copies (`target_tags`) |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
 
 ## Actions

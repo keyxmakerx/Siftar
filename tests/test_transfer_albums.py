@@ -75,6 +75,7 @@ def test_says_what_the_key_lacks(two, http):  # noqa: F811
         "move": [],
         "tags": [],
         "target": [],
+        "target_tags": [],
     }
 
 
@@ -83,8 +84,9 @@ def test_needs_match_the_install_guide():
     for row, part in (("source", albums.SOURCE), ("target", albums.TARGET)):
         line = next(x for x in text.splitlines() if x.startswith(f"| Transfers: the {row}"))
         told = set(re.findall(r"`(\w+\.\w+)`", line.split("|")[2]))
-        assert told - set(albums.TAGS) == set(part)
-        assert part is albums.TARGET or set(albums.TAGS) <= told
+        # Tags only matter when picking by tag or bringing tags along.
+        more = albums.TARGET_TAGS if part is albums.TARGET else albums.TAGS
+        assert told == {*part, *more}
 
 
 @pytest.mark.parametrize(

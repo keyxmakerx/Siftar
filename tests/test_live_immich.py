@@ -432,10 +432,15 @@ def test_transfer_and_undo(live, mode, colour):
     ids = main.ids[colour]
     title = f"Picked to {mode}"
     album = main.call("POST", "/albums", json={"albumName": title, "assetIds": ids})["id"]
+    # One of Siftar's tags and one of the user's own: only the first goes along.
+    carried = main.call("PUT", "/tags", json={"tags": ["Siftar/Made/Carried"]})[0]["id"]
+    own = main.call("PUT", "/tags", json={"tags": [USER_TAG]})[0]["id"]
+    main.call("PUT", "/tags/assets", json={"tagIds": [carried, own], "assetIds": ids})
+    time.sleep(5)  # sidecar jobs
     picked = main.snapshot()
     sums = {main.call("GET", f"/assets/{i}")["checksum"] for i in ids}
 
-    args = ["--from", "main", "--to", "backup", "--album", album, "--into", colour]
+    args = ["--from", "main", "--to", "backup", "--album", album, "--into", colour, "--with-tags"]
     confirm = []
     if mode == "move":
         args.append("--move")
@@ -448,6 +453,12 @@ def test_transfer_and_undo(live, mode, colour):
     copies = backup.all_assets()
     assert {backup.call("GET", f"/assets/{i}")["checksum"] for i in copies} == sums
     assert len(copies) == len(ids)
+    # Still there once Immich has read each new file's own details.
+    for _ in range(2):
+        for i in copies:
+            on = {t["value"] for t in backup.call("GET", f"/assets/{i}")["tags"]}
+            assert on == {"Siftar/Made/Carried"}
+        time.sleep(5)
     want = {i: dict(v) for i, v in picked.items()}
     if mode == "move":
         for i in ids:
@@ -462,7 +473,9 @@ def test_transfer_and_undo(live, mode, colour):
     assert backup.all_assets() == []
     assert all(backup.call("GET", f"/assets/{i}")["isTrashed"] for i in copies)
     main.call("DELETE", f"/albums/{album}")
-    assert main.snapshot() == before
+    main.call("DELETE", f"/tags/{own}/assets", json={"ids": ids})
+    main.call("DELETE", f"/tags/{carried}")
+    settles_at(main, before)
 
 
 def test_the_leave_alone_list_and_birthdays(live):
