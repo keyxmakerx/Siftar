@@ -560,6 +560,10 @@ dialog.wide.tr{max-width:600px}
 .albums{margin-top:8px;height:216px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:4px;position:relative}
 .albums>.note,.albums>.check{margin:0;padding:8px}
 .albums .skel{height:100%;border-radius:8px}
+.albums.short{height:172px}
+fieldset.roles.tr-by{flex-direction:row;flex-wrap:wrap;column-gap:24px}
+.tr-sum:empty{display:none}
+.tr [hidden]{display:none}
 .al{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:40px;padding:4px 10px;border-radius:8px;cursor:pointer}
 .al:hover{background:var(--gray)}
 .al:has(:checked){background:var(--ps);color:var(--pr)}

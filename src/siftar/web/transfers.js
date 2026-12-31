@@ -12,6 +12,7 @@
   const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const MAX_SHOWN = 100; // rows at once; searching finds the rest
   const MAX_TAGS = 8; // as in transfer/spec.py
+  const MAX_CARRY = 64;
   const POLL_MS = 700;
   const PATIENCE_MS = 25000;
   const PART = {
@@ -55,6 +56,8 @@
       let open = true;
       let album = null; // { id, name, items }; name is null for a link not in the list
       const tags = new Set(); // Siftar tags, when picking by tag
+      const along = new Set(); // Siftar tags to put on the copies, if only some
+      const steps = {}; // server -> how far tagging is there
       let named = false; // the album name on the target was typed by hand
 
       const pick = (id) => h("select.in", { id }, ...servers().map((i) => h("option", { value: i.id }, i.id)));
@@ -79,10 +82,18 @@
       const copy = how("copy", "Copy", true);
       const move = how("move", "Move", false);
       const byAlbum = how("album", "An album", true, "tr-by");
-      const byTags = how("tags", "Photos and videos with certain tags", false, "tr-by");
-      byAlbum.text.textContent = "Everything in one of your albums.";
-      byTags.text.textContent = "Only what Siftar has given the tags you tick.";
+      const byTags = how("tags", "By tag", false, "tr-by");
       const tagged = () => byTags.input.checked;
+      const every = h("input", { type: "checkbox", id: "tr-every" });
+      const everyRow = h("label.cb", every, h("span", h("b", "Only photos that have all of these tags")));
+      const carry = h("select.in", { id: "tr-carry", "aria-describedby": "tr-carry-n" },
+        h("option", { value: "all" }, "All of Siftar's tags"), h("option", { value: "some" }, "Only the tags I tick"), h("option", { value: "none" }, "No tags"));
+      const carryNote = h("p.note", { id: "tr-carry-n" });
+      const carryFind = h("input.in", { type: "text", autocomplete: "off", spellcheck: "false", maxlength: 200, placeholder: "Search", "aria-label": "Search the tags to copy" });
+      const carryBox = h("div.albums.short", { role: "group", "aria-label": "Tags to copy" });
+      const carrySome = h("div.slot", carryFind, carryBox);
+      const hold = h("div.slot");
+      const sum = h("p.say.tr-sum", { role: "status" });
       const slot = h("div.slot");
       const go = btn("Start dry run", { icon: "flask" });
 
@@ -100,7 +111,7 @@
             if (!server(id).roles.includes(role)) out.push(needRole(role, id, lead, ask));
             else {
               const m = lists[id]?.missing;
-              const gone = m ? [...m[role], ...(role === "source" && move.input.checked ? m.move : []), ...(role === "source" && tagged() ? m.tags || [] : [])] : [];
+              const gone = m ? [...m[role], ...(role === "source" && move.input.checked ? m.move : []), ...(role === "source" && (tagged() || carry.value !== "none") ? m.tags || [] : []), ...(role === "target" && carry.value !== "none" ? m.target_tags || [] : [])] : [];
               if (gone.length) out.push(needKey(id, gone));
             }
           }
@@ -170,16 +181,16 @@
         return h("label.al", r, h("b", title(a)), h("span.note", a.left_alone ? "On your Leave alone list" : count));
       }
 
-      function tagRow(t) {
-        const r = h("input", { type: "checkbox", value: t, checked: tags.has(t) });
+      function tagRow(t, set, most) {
+        const r = h("input", { type: "checkbox", value: t, checked: set.has(t) });
         r.addEventListener("change", () => {
-          if (r.checked && tags.size >= MAX_TAGS) {
+          if (r.checked && set.size >= most) {
             r.checked = false;
-            slot.replaceChildren(problem(`Tick ${MAX_TAGS} tags at most.`));
+            slot.replaceChildren(problem(`Tick ${most} tags at most.`));
             return;
           }
-          if (r.checked) tags.add(t);
-          else tags.delete(t);
+          if (r.checked) set.add(t);
+          else set.delete(t);
           fillName();
           paintPicked();
           slot.replaceChildren();
@@ -188,7 +199,9 @@
         return h("label.al", r, h("b", t.slice(cut + 1)), h("span.note", t.slice(0, cut)));
       }
 
-      function paintTags() {
+      const paintTags = () => paintTagBox(box, find, tags, MAX_TAGS);
+
+      function paintTagBox(box, find, set, most) {
         const v = lists[from.value] || {};
         if (!v.state || v.state === "wanted") {
           box.replaceChildren(h("div.skel", { "aria-hidden": "true" }), h("p.vh", "Reading Siftar's tags"));
@@ -205,7 +218,7 @@
         }
         const q = find.value.trim().toLowerCase();
         const hits = v.tags.filter((t) => t.toLowerCase().includes(q));
-        box.replaceChildren(...hits.slice(0, MAX_SHOWN).map(tagRow),
+        box.replaceChildren(...hits.slice(0, MAX_SHOWN).map((t) => tagRow(t, set, most)),
           hits.length > MAX_SHOWN ? note(`${num(hits.length - MAX_SHOWN)} more. Type part of the name to find one.`)
             : hits.length ? "" : note(v.tags.length ? "No tag has that in its name." : `Siftar has made no tags on ${from.value} yet.`));
       }
@@ -268,8 +281,7 @@
         const dst = to.value;
         const some = tagged() ? tags.size : album;
         picked.textContent = tagged()
-          ? tags.size > 1 ? `Picked: what has all of these tags: ${[...tags].join(", ")}.`
-            : tags.size ? `Picked: what has the tag ${[...tags][0]}.` : ""
+          ? tags.size ? `Picked: ${[...tags].join(", ")}.` : ""
           : !album ? "" : album.name === null ? "Picked: the album at this link." : `Picked: ${title(album)}.`;
         intoLabel.textContent = `Album on ${dst} for the copies`;
         const name = into.value.trim();
@@ -279,11 +291,45 @@
           : same.some((a) => a.copies) ? `Siftar adds them to the album it made on ${dst} before.`
             : same.length ? `${dst} already has an album with this name. Siftar leaves that one alone and makes a second one.`
               : `Siftar makes this album on ${dst}.`;
+        everyRow.hidden = !tagged() || tags.size < 2;
+        carrySome.hidden = carry.value !== "some";
+        carryNote.textContent = carry.value === "none" ? `The copies arrive on ${dst} without tags.`
+          : "Tags you made yourself in Immich aren't copied.";
+        paintSum(src, dst, name);
         copy.text.textContent = `Everything on ${src} stays as it is.`;
         move.text.textContent = `Each original goes to the trash on ${src} once its copy checks out. You type the name ${dst} before it runs.`;
       }
 
+      // One plain sentence of what the button is about to preview.
+      function paintSum(src, dst, name) {
+        const list = [...tags].map((t) => t.split("/").pop());
+        const what = tagged() ? list.length ? `what is tagged ${list.join(every.checked ? " and " : " or ")}` : ""
+          : album ? album.name === null ? "the album at this link" : `the album "${title(album)}"` : "";
+        const with_ = carry.value === "all" ? "with Siftar's tags" : carry.value === "some" && along.size ? `with ${num(along.size)} of Siftar's tags` : "without tags";
+        sum.textContent = !what || src === dst ? "" : `${move.input.checked ? "Moves" : "Copies"} ${what} from ${src} to ${dst}, ${with_}${name ? `, into "${name}"` : ""}.`;
+      }
+
+      // Tagging that isn't finished on the source: a transfer only knows the tags written by now.
+      function paintWait() {
+        const v = steps[from.value];
+        const uses = tagged() || carry.value !== "none";
+        const go_ = h("a", { href: "#/overview", onclick: () => close(null) }, "See Overview");
+        const text = !v || !uses ? null
+          : ["running", "writing"].includes(v.next) ? "The transfer waits in the queue until that is done."
+            : v.next === "review" ? "New tags are ready but not written to Immich yet. Write them first, or this transfer won't see them."
+              : ["paused", "stopped"].includes(v.next) || (v.next === "start" && v.found?.at) ? "Some photos may not have their tags yet. Finish tagging first, or run the transfer again later: it adds what is missing."
+                : null;
+        hold.replaceChildren(...(text ? [checkLine("warn", `Tagging on ${from.value} ${v.next === "running" || v.next === "writing" ? "is running" : "isn't finished"}`, h("span", `${text} `, go_))] : []));
+      }
+
+      async function loadSteps(id) {
+        try { steps[id] = await api(`steps?instance=${encodeURIComponent(id)}`); } catch { return; }
+        if (open) paintWait();
+      }
+
       function paint() {
+        paintWait();
+        if (carry.value === "some") paintTagBox(carryBox, carryFind, along, MAX_CARRY);
         paintNeeds();
         paintBy();
         paintList();
@@ -293,10 +339,12 @@
       function serversChanged() {
         slot.replaceChildren();
         paint();
+        loadSteps(from.value);
         if (from.value !== to.value) for (const id of [from.value, to.value]) load(id);
       }
       function sourceChanged() {
         tags.clear();
+        along.clear();
         choose(null);
         find.value = "";
         serversChanged();
@@ -310,7 +358,14 @@
       });
       find.addEventListener("input", paintList);
       into.addEventListener("input", () => { named = into.value.trim() !== ""; paintPicked(); });
-      for (const x of [copy, move]) x.input.addEventListener("change", paintNeeds);
+      for (const x of [copy, move]) x.input.addEventListener("change", () => { paintNeeds(); paintPicked(); });
+      every.addEventListener("change", paintPicked);
+      carryFind.addEventListener("input", () => paintTagBox(carryBox, carryFind, along, MAX_CARRY));
+      carry.addEventListener("change", () => {
+        if (carry.value === "some" && !along.size) for (const t of tags) along.add(t);
+        slot.replaceChildren();
+        paint();
+      });
 
       for (const x of [byAlbum, byTags]) {
         x.input.addEventListener("change", () => {
@@ -327,8 +382,11 @@
         if (!server(from.value).roles.includes("source") || !server(to.value).roles.includes("target")) return stop("Allow the copying first, at the top.", needs.querySelector("button"));
         if (tagged() && !tags.size) return stop("Tick at least one tag.", find);
         if (!tagged() && !album) return stop("Pick an album, or paste its link.", find);
+        if (carry.value === "some" && !along.size) return stop("Tick the tags to copy, or pick No tags.", carry);
         return act(go, slot, async () => {
           const body = { kind: "transfer", source: from.value, instance: to.value, ...(tagged() ? { tags: [...tags] } : { album: album.id }) };
+          if (tagged() && tags.size > 1 && !every.checked) body.match = "any";
+          if (carry.value !== "none") body.carry = carry.value === "all" ? "all" : [...along];
           if (move.input.checked) body.mode = "move";
           if (into.value.trim()) body.into = into.value.trim();
           const r = await api("jobs", body);
@@ -340,13 +398,16 @@
         h("h2", { id: "tr-t" }, "Copy or move photos"),
         h("div.tr-two", h("label.f", { for: "tr-from" }, "From", from), turn, h("label.f", { for: "tr-to" }, "To", to)),
         needs,
-        h("fieldset.roles", h("legend", "What to copy or move"), byAlbum.el, byTags.el),
+        h("fieldset.roles.tr-by", h("legend", "Which photos and videos"), byAlbum.el, byTags.el),
         h("label.f", { for: "tr-find" }, findLabel, find),
-        box, picked,
-        h("label.f", { for: "tr-into" }, intoLabel, into),
-        intoNote,
-        h("fieldset.roles", h("legend", "Copy or move"), copy.el, move.el),
-        slot,
+        box, picked, everyRow, hold,
+        h("label.f", { for: "tr-carry" }, "Tags on the copies", carry),
+        carryNote, carrySome,
+        h("details.fold", h("summary", "Album name, copy or move"),
+          h("label.f", { for: "tr-into" }, intoLabel, into),
+          intoNote,
+          h("fieldset.roles", h("legend", "Copy or move"), copy.el, move.el)),
+        slot, sum,
         h("p.note", "First comes a dry run: it counts what would happen and changes nothing."),
         h("div.end", btn("Cancel", { kind: "g", onclick: () => close(null) }), go));
       d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
@@ -377,7 +438,7 @@
         h("div.head", linkBtn("Add a server", "#/settings/servers", "g"))));
     }
     out.push(h("h2.vh", "Your transfers"), ...jobList(list, "No transfers yet."));
-    out.push(h("p.note", "Not copied: locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
+    out.push(h("p.note", "Not copied: tags you made yourself in Immich, locked-folder items, the moving part of live photos, face names, stacks and sharing. Undo moves Siftar's copies to the target's trash and, for a move, takes the originals back out of the source's trash."));
     return out;
   };
 });

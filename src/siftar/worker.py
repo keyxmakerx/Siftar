@@ -90,13 +90,25 @@ def _quick(row: sqlite3.Row) -> bool:
     )
 
 
+# Whether a job in the queue is such a transfer, with tagging queued or running.
+# A paused job doesn't count: it may wait for the operator for days.
+WAITS_FOR_TAGS = (
+    "(jobs.kind = 'transfer' AND (json_extract(jobs.params, '$.tags') IS NOT NULL"
+    " OR json_extract(jobs.params, '$.carry') IS NOT NULL)"
+    " AND EXISTS (SELECT 1 FROM jobs t WHERE t.state IN ('pending', 'running')"
+    " AND t.kind IN ('inventory', 'score', 'tag')"
+    " AND t.instance = json_extract(jobs.params, '$.source')))"
+)
+
+
 def claim(
     conn: sqlite3.Connection, fits: Callable[[sqlite3.Row], bool] | None = None
 ) -> sqlite3.Row | None:
-    """Take the oldest queued job. If it doesn't fit next to what is running,
-    take none: a later job never overtakes it."""
+    """Take the oldest queued job, except that a transfer that goes by Siftar's
+    tags or brings them along lets tagging on its source finish first. If the job
+    doesn't fit next to what is running, take none: a later job never overtakes it."""
     row = conn.execute(
-        f"SELECT * FROM jobs WHERE state = ? ORDER BY {_QUICK} DESC, id LIMIT 1",  # noqa: S608
+        f"SELECT * FROM jobs WHERE state = ? ORDER BY {_QUICK} DESC, {WAITS_FOR_TAGS}, id LIMIT 1",  # noqa: S608
         (JobState.PENDING.value,),
     ).fetchone()
     if row is None or (fits is not None and not fits(row)):

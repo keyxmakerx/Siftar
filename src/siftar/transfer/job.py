@@ -14,6 +14,8 @@ for live photos, whose moving part isn't copied), at most
    trash and the item fails.
 4. Carry archive and star rating, and add the copy to the chosen
    Siftar-owned album on the target.
+5. If asked to, put the original's Siftar tags on the copy (transfer/tags.py).
+   Running the transfer again brings those tags up to date.
 
 Locked-folder items, hidden items and files over the size limit are left
 out and counted. Undo brings moved originals back from the source's trash,
@@ -29,6 +31,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from ..config import Config
@@ -49,7 +52,8 @@ from ..jobs import (
 from ..leave import guard as leave_guard
 from ..ledger import Action, Change, record
 from ..rails import KillSwitch, PauseReason, RailTripped, WriteBudget, WriteLimits
-from .spec import TransferSpec, check_roles
+from .spec import TransferSpec, check_roles, under
+from .tags import OLD, TagCarrier
 
 MB = 1024 * 1024
 ALBUM_KEY = "~transfer/"  # album_ids keys; "~" can never start a rule album title
@@ -181,20 +185,34 @@ def run_transfer_job(
             return job_id, runner.pause(reason)
 
     tag_ids: list[str] = []
-    if spec.tags:
-        parent = cfg.siftar.parent_tag
+    parent = cfg.siftar.parent_tag
+    known: dict[str, str] = {}
+    carrier: TagCarrier | None = None
+    if spec.tags or spec.carry:
         try:
             known = runner.guard(lambda: source.tags_under(parent))
+            if spec.carry:
+                carrier = TagCarrier(
+                    conn, spec, source, target, parent, known, job_id, live, rep, budget
+                )
+                runner.guard(carrier.begin)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
+    if spec.tags:
         for t in spec.tags:
             tid = known.get(f"{parent}/{t}")
             if tid is None:
                 rep.add("tags_not_on_source")
             else:
                 tag_ids.append(tid)
-        if len(tag_ids) < len(spec.tags):
-            # Items need all the tags; one is missing, so nothing can match.
+        if not tag_ids or (spec.match == "all" and len(tag_ids) < len(spec.tags)):
+            # Nothing can match.
+            if carrier is not None:
+                # The tag may be gone because it was deleted: so it goes from the copies.
+                return job_id, runner.run(
+                    carrier.after(lambda c: ([], None), cfg.siftar.batch_size),
+                    carrier.or_old(lambda a, b: None),
+                )
             return job_id, runner.run(lambda c: ([], None), lambda a, b: None)
 
     if not live:
@@ -212,15 +230,54 @@ def run_transfer_job(
         rep.add("other_types_skipped", len(items) - len(pick))
         return pick
 
-    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
-        pages = source.iter_assets(
-            page_size=size, start=cursor, album_id=spec.album, tag_ids=tag_ids or None
+    # One search finds what has all of its tags. For any of them there is one
+    # search per tag, one after the other, and an item counts in the first that
+    # finds it. A tag that isn't there is passed over. The cursor names the
+    # searches done so far, by the tag's place in the transfer, the last of them
+    # under way: which tags are there can change while the job is paused.
+    each = spec.match == "any" and bool(spec.tags)
+    places = [n for n, t in enumerate(spec.tags) if f"{parent}/{t}" in known] if each else []
+    paths = {i: path for path, i in known.items()}
+    searched: list[int] = []
+
+    def found_before(asset_id: str) -> bool:
+        if len(searched) < 2 or asset_id not in checks:
+            return False
+        on = [paths[t] for t in source.asset_tags(asset_id)[1] if t in paths]
+        return any(under(tag, f"{parent}/{spec.tags[n]}") for n in searched[:-1] for tag in on)
+
+    def search(tags: list[str], start: str | None) -> Iterator[tuple[list, str | None]]:
+        return source.iter_assets(
+            page_size=size, start=start, album_id=spec.album, tag_ids=tags or None
         )
-        items, token = next(pages)
+
+    def take(items: list) -> list[str]:  # noqa: ANN001
         pick = wanted(items)
         checks.clear()
         checks.update(target.upload_check([(a.id, a.checksum or "") for a in pick]))
-        return [a.id for a in pick], token
+        return [a.id for a in pick]
+
+    def fetch(cursor: str | None) -> tuple[list[str], str | None]:
+        if not each:
+            items, token = next(search(tag_ids, cursor))
+            return take(items), token
+        head, _, start = (cursor or "").partition(":")
+        done = [int(n) for n in head.split(".") if n]
+        if not done or done[-1] not in places:  # its tag went away: on to the next
+            start = ""
+            later = [n for n in places if n > max(done, default=-1)]
+            if not later:
+                searched.clear()
+                return [], None
+            done.append(later[0])
+        n = done[-1]
+        items, token = next(search([known[f"{parent}/{spec.tags[n]}"]], start or None))
+        searched[:] = done
+        later = [m for m in places if m > n]
+        if token is None and later:
+            done, token = [*done, later[0]], ""
+        name = ".".join(map(str, done))
+        return take(items), None if token is None else f"{name}:{token}"
 
     def snapshot() -> None:
         """Move mode: write down every picked item before trashing any of them.
@@ -232,13 +289,12 @@ def run_transfer_job(
         have = conn.execute("SELECT 1 FROM transfers WHERE job_id = ? LIMIT 1", (job_id,))
         if have.fetchone():
             return
-        picked = []
-        for items, _ in source.iter_assets(
-            page_size=size, album_id=spec.album, tag_ids=tag_ids or None
-        ):
-            picked.extend(wanted(items))
+        picked = {}
+        for tags in [[t] for t in tag_ids] if each else [tag_ids]:
+            for items, _ in search(tags, None):
+                picked.update({a.id: a for a in wanted(items)})
         with tx(conn):
-            for a in picked:
+            for a in picked.values():
                 _note(conn, job_id, spec, a.id, None, "picked", a.checksum)
 
     def fetch_listed(cursor: str | None) -> tuple[list[str], str | None]:
@@ -329,7 +385,13 @@ def run_transfer_job(
         retired["n"] += 1
         rep.add("moved")
 
+    def carry(asset_id: str, copy_id: str | None, batch: int) -> None:
+        if carrier is not None:
+            carrier.bring(asset_id, copy_id, batch)
+
     def work(asset_id: str, batch: int) -> None:
+        if found_before(asset_id):
+            return
         rep.add("picked")
         if live and moving and retired["n"] >= cfg.rails.destructive_cap:
             raise RailTripped(PauseReason.DESTRUCTIVE_CAP)
@@ -356,9 +418,12 @@ def run_transfer_job(
                 return
             rep.add("already_there")
             if live:
+                into_album(asset_id, chk.existing, batch)
+            carry(asset_id, chk.existing, batch)
+            if live:
+                # Last, so that a job that stops before this does the item again.
                 with tx(conn):
                     _note(conn, job_id, spec, asset_id, chk.existing, "linked", None)
-                into_album(asset_id, chk.existing, batch)
             retire(asset_id, chk.existing, src, batch)
             return
         if src.size is not None and src.size > tc.max_file_bytes:
@@ -370,6 +435,7 @@ def run_transfer_job(
         rep.add("to_copy")
         rep.add("megabytes_to_copy", -(-need // MB))
         if not live:
+            carry(asset_id, None, batch)
             retire(asset_id, "", src, batch)
             return
 
@@ -394,9 +460,10 @@ def run_transfer_job(
         if duplicate:
             # Someone uploaded the same file since the check; it's theirs, not a copy.
             rep.add("already_there")
+            into_album(asset_id, copy_id, batch)
+            carry(asset_id, copy_id, batch)
             with tx(conn):
                 _note(conn, job_id, spec, asset_id, copy_id, "linked", None)
-            into_album(asset_id, copy_id, batch)
             retire(asset_id, copy_id, src, batch)
             return
         with tx(conn):
@@ -433,6 +500,7 @@ def run_transfer_job(
             target.update_asset(copy_id, rating=src.rating)
             carried += 1
         into_album(asset_id, copy_id, batch)
+        carry(asset_id, copy_id, batch)
         with tx(conn):
             _note(conn, job_id, spec, asset_id, copy_id, "copied", src.checksum)
         rep.add("copied")
@@ -445,14 +513,21 @@ def run_transfer_job(
             runner.guard(snapshot)
         except RailTripped as trip:
             return job_id, runner.pause(trip.reason)
-        return job_id, runner.run(
-            fetch_listed,
-            work,
-            remaining=lambda c: int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM transfers WHERE job_id = ? AND source_asset > ?",
-                    (job_id, c or ""),
-                ).fetchone()[0]
-            ),
-        )
+
+        def left(c: str | None) -> int:
+            if (c or "").startswith(OLD):
+                return 0
+            row = conn.execute(
+                "SELECT COUNT(*) FROM transfers WHERE job_id = ? AND source_asset > ?",
+                (job_id, c or ""),
+            ).fetchone()
+            return int(row[0])
+
+        if carrier is not None:
+            return job_id, runner.run(
+                carrier.after(fetch_listed, size), carrier.or_old(work), remaining=left
+            )
+        return job_id, runner.run(fetch_listed, work, remaining=left)
+    if carrier is not None:
+        return job_id, runner.run(carrier.after(fetch, size), carrier.or_old(work))
     return job_id, runner.run(fetch, work)
