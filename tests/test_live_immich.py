@@ -473,7 +473,15 @@ def test_transfer_and_undo(live, mode, colour):
     assert backup.all_assets() == []
     assert all(backup.call("GET", f"/assets/{i}")["isTrashed"] for i in copies)
     main.call("DELETE", f"/albums/{album}")
+    # Off the items one tag at a time, and off for good, before the tag itself goes:
+    # deleting a tag leaves it in the sidecar files, and Immich can read it back.
     main.call("DELETE", f"/tags/{own}/assets", json={"ids": ids})
+    tagged = {i: dict(v) for i, v in before.items()}
+    for i in ids:
+        tagged[i]["tags"] = sorted([*before[i]["tags"], "Siftar/Made/Carried"])
+    settles_at(main, tagged)
+    main.call("DELETE", f"/tags/{carried}/assets", json={"ids": ids})
+    settles_at(main, before)
     main.call("DELETE", f"/tags/{carried}")
     settles_at(main, before)
 
