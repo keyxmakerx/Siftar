@@ -7,6 +7,13 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Pick what to copy by tag.** New transfer can copy or move the photos and videos
+  that have certain Siftar tags, instead of a whole album. Tick the tags in a list
+  you can search. With several tags, it takes the items that have all of them. The
+  dry run names the tags it went by. The source's API key needs `tag.read` for this.
+
 ## [0.1.0-beta.14] - 2026-12-30
 
 The fourteenth public beta. A fix release: the Photos and History pages no longer

@@ -3388,12 +3388,13 @@
     }
     if (j.kind === "transfer") {
       const there = c.already_there ? ` ${items(c.already_there)} already there, so not copied again.` : "";
+      const by = j.picked_tags?.length ? ` tagged ${j.picked_tags.join(" and ")}` : "";
       const into = j.into ? ` The copies go in the album "${j.into}".` : "";
       if (j.move) {
         const kept = c.kept_on_source_motion ? ` ${items(c.kept_on_source_motion)} that are part of a live photo stay on ${j.source}.` : "";
-        return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}, checks each copy, then moves ${items(c.to_move)} to the trash on ${j.source}.${there}${into}${kept}`;
+        return `If you write this, Siftar copies ${items(c.to_copy)}${by} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}, checks each copy, then moves ${items(c.to_move)} to the trash on ${j.source}.${there}${into}${kept}`;
       }
-      return `If you write this, Siftar copies ${items(c.to_copy)} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
+      return `If you write this, Siftar copies ${items(c.to_copy)}${by} (${gb(c.megabytes_to_copy)}) from ${j.source} to ${j.instance}.${there}${into} Nothing on ${j.source} changes.`;
     }
     if (j.kind === "speech") {
       const n = (c.blocks_added || 0) + (c.blocks_replaced || 0);

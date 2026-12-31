@@ -1,4 +1,4 @@
-"""The albums to pick from in New transfer, and whether each key can do its part.
+"""The albums and Siftar tags to pick from in New transfer, and whether each key can do its part.
 
 The web service has no Immich key, so the worker reads both, only when the page
 asks. It does so on a thread of its own, because a long job would otherwise keep
@@ -6,7 +6,7 @@ the operator waiting. It only reads.
 
 Album names are the operator's, shown to nobody but them. They stay in
 ``transfer_lists`` for five minutes, and are never logged or audited. Only
-albums of the key's own user are listed.
+albums of the key's own user are listed. Of the tags, only Siftar's own are kept.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from .. import safelog
 from ..config import Config
 from ..db import connect, tx, utcnow
@@ -28,6 +30,7 @@ from ..immich.client import ImmichClient
 from ..instances import ensure_row, matches, pinned
 from ..leave import store as leave
 from ..safelog import Event, Level, Ref
+from ..tagging.vocab import TagPath
 from .job import ALBUM_KEY
 
 READ = Event("transfer.albums_read")
@@ -39,6 +42,7 @@ POLL_S = 1.0
 # What each part needs, as in docs/install.md (test_transfer_albums.py compares).
 SOURCE = ("asset.read", "asset.download", "album.read")
 MOVE = ("asset.delete",)
+TAGS = ("tag.read",)  # only to pick by tag
 TARGET = (
     "asset.read",
     "asset.upload",
@@ -50,7 +54,9 @@ TARGET = (
     "albumAsset.delete",
     "server.storage",
 )
-PARTS = {"source": SOURCE, "move": MOVE, "target": TARGET}
+PARTS = {"source": SOURCE, "move": MOVE, "tags": TAGS, "target": TARGET}
+
+_TAG = TypeAdapter(TagPath)
 
 ClientFactory = Callable[[Config, str], ImmichClient]
 
@@ -69,7 +75,8 @@ def ask(conn: sqlite3.Connection, instance: str) -> None:
         conn.execute(
             "INSERT INTO transfer_lists(instance, state, at) VALUES (?, 'wanted', ?)"
             " ON CONFLICT(instance) DO UPDATE SET state = excluded.state, at = excluded.at,"
-            " code = NULL, missing = NULL, albums = NULL",
+            " code = NULL, missing = NULL, albums = NULL,"
+            " tags = NULL",
             (instance, utcnow()),
         )
 
@@ -95,6 +102,7 @@ def view(conn: sqlite3.Connection, instance: str) -> dict[str, Any]:
         "code": r["code"],
         # null: Immich didn't tell what the key may do
         "missing": json.loads(r["missing"]) if r["missing"] else None,
+        "tags": json.loads(r["tags"]) if r["tags"] else None,  # null: they couldn't be read
         "albums": albums
         and [{**a, "left_alone": a["id"] in alone, "copies": a["id"] in made} for a in albums],
     }
@@ -119,20 +127,46 @@ def _missing(client: ImmichClient) -> dict[str, list[str]] | None:
     return {k: [] if "all" in have else [p for p in v if p not in have] for k, v in PARTS.items()}
 
 
-def _read(conn: sqlite3.Connection, name: str, client: ImmichClient) -> tuple[str | None, ...]:
-    """(code, missing, albums), the last two as JSON."""
+def _pickable(tag: str) -> bool:
+    try:
+        _TAG.validate_python(tag)
+    except ValidationError:
+        return False  # a family alone, for one: a transfer takes no such tag
+    return True
+
+
+def _tags(client: ImmichClient, parent: str) -> str | None:
+    """Siftar's tags on this server as JSON, without the parent tag."""
+    try:
+        found = client.tags_under(parent)
+    except SiftarError:
+        return None  # the albums can still be picked from
+    tags = (path.removeprefix(parent + "/") for path in found)
+    return json.dumps(sorted((t for t in tags if _pickable(t)), key=str.casefold))
+
+
+def _read(
+    conn: sqlite3.Connection, name: str, client: ImmichClient, parent: str
+) -> tuple[str | None, ...]:
+    """(code, missing, albums, tags), the last three as JSON."""
     got = client.identity()
     if pinned(conn, name) is not None and not matches(conn, name, got):
-        return ErrorCode.IDENTITY_CHANGED.value, None, None
+        return ErrorCode.IDENTITY_CHANGED.value, None, None, None
     missing = _missing(client)
     told = json.dumps(missing) if missing is not None else None
+    tags = _tags(client, parent)
     try:
         found = client.album_choices(got.key_owner)
     except SiftarError as exc:
         # The key may not read albums: "missing" says so.
-        return exc.code.value, told, None
+        return exc.code.value, told, None, tags
     rows = sorted(found, key=lambda a: (a.name.casefold(), a.id))
-    return None, told, json.dumps([{"id": a.id, "name": a.name, "items": a.items} for a in rows])
+    return (
+        None,
+        told,
+        json.dumps([{"id": a.id, "name": a.name, "items": a.items} for a in rows]),
+        tags,
+    )
 
 
 def tend(conn: sqlite3.Connection, cfg: Config, client_factory: ClientFactory) -> int:
@@ -142,10 +176,10 @@ def tend(conn: sqlite3.Connection, cfg: Config, client_factory: ClientFactory) -
     rows = wanted.fetchall()
     for r in rows:
         name = r["instance"]
-        missing = albums = None
+        missing = albums = tags = None
         try:
             with client_factory(cfg, name) as client:
-                code, missing, albums = _read(conn, name, client)
+                code, missing, albums, tags = _read(conn, name, client, cfg.siftar.parent_tag)
         except SiftarError as exc:
             code = exc.code.value
         except KeyError:  # removed meanwhile
@@ -155,9 +189,10 @@ def tend(conn: sqlite3.Connection, cfg: Config, client_factory: ClientFactory) -
             code = ErrorCode.UNKNOWN.value
         with tx(conn):
             conn.execute(
-                "UPDATE transfer_lists SET state = ?, at = ?, code = ?, missing = ?, albums = ?"
+                "UPDATE transfer_lists SET state = ?, at = ?, code = ?, missing = ?, albums = ?,"
+                " tags = ?"
                 " WHERE instance = ? AND state = 'wanted'",
-                ("failed" if code else "ok", utcnow(), code, missing, albums, name),
+                ("failed" if code else "ok", utcnow(), code, missing, albums, tags, name),
             )
         if code:
             safelog.emit(READ_FAILED, instance=Ref(name))

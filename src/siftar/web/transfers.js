@@ -1,6 +1,7 @@
-// Siftar's web page, Transfers: copy or move an album to another Immich server.
+// Siftar's web page, Transfers: copy or move an album, or
+// what has certain Siftar tags, to another Immich server.
 //
-// The worker reads the albums to pick from, when New transfer opens. Their names
+// The worker reads the albums and tags to pick from, when New transfer opens. Their names
 // are shown here only, to the person signed in. If the worker or Immich doesn't
 // answer, the album's link still works.
 "use strict";
@@ -10,6 +11,7 @@
 
   const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   const MAX_SHOWN = 100; // rows at once; searching finds the rest
+  const MAX_TAGS = 8; // as in transfer/spec.py
   const POLL_MS = 700;
   const PATIENCE_MS = 25000;
   const PART = {
@@ -52,6 +54,7 @@
       const lists = {}; // server -> what the worker read
       let open = true;
       let album = null; // { id, name, items }; name is null for a link not in the list
+      const tags = new Set(); // Siftar tags, when picking by tag
       let named = false; // the album name on the target was typed by hand
 
       const pick = (id) => h("select.in", { id }, ...servers().map((i) => h("option", { value: i.id }, i.id)));
@@ -61,19 +64,25 @@
       const turn = h("button.icon-btn", { type: "button", title: "Swap the two servers", "aria-label": "Swap the two servers" }, icon("swap"));
       const needs = h("div.slot");
       const find = h("input.in", { id: "tr-find", type: "text", autocomplete: "off", spellcheck: "false",
-        maxlength: 2000, placeholder: "Search, or paste the album's link", "aria-describedby": "tr-picked" });
-      const box = h("div.albums", { role: "radiogroup", "aria-label": "Albums" });
+        maxlength: 2000, "aria-describedby": "tr-picked" });
+      const findLabel = h("span");
+      const box = h("div.albums");
       const picked = h("p.note", { id: "tr-picked", role: "status" });
       const into = h("input.in", { id: "tr-into", type: "text", maxlength: 200, autocomplete: "off", "aria-describedby": "tr-into-n" });
       const intoLabel = h("span");
       const intoNote = h("p.note", { id: "tr-into-n" });
-      const how = (value, title, checked) => {
+      const how = (value, title, checked, name = "tr-how") => {
         const text = h("span.note");
-        const el = h("label.cb", h("input", { type: "radio", name: "tr-how", value, checked }), h("span", h("b", title), text));
+        const el = h("label.cb", h("input", { type: "radio", name, value, checked }), h("span", h("b", title), text));
         return { el, text, input: el.querySelector("input") };
       };
       const copy = how("copy", "Copy", true);
       const move = how("move", "Move", false);
+      const byAlbum = how("album", "An album", true, "tr-by");
+      const byTags = how("tags", "Photos and videos with certain tags", false, "tr-by");
+      byAlbum.text.textContent = "Everything in one of your albums.";
+      byTags.text.textContent = "Only what Siftar has given the tags you tick.";
+      const tagged = () => byTags.input.checked;
       const slot = h("div.slot");
       const go = btn("Start dry run", { icon: "flask" });
 
@@ -91,7 +100,7 @@
             if (!server(id).roles.includes(role)) out.push(needRole(role, id, lead, ask));
             else {
               const m = lists[id]?.missing;
-              const gone = m ? [...m[role], ...(role === "source" && move.input.checked ? m.move : [])] : [];
+              const gone = m ? [...m[role], ...(role === "source" && move.input.checked ? m.move : []), ...(role === "source" && tagged() ? m.tags || [] : [])] : [];
               if (gone.length) out.push(needKey(id, gone));
             }
           }
@@ -149,7 +158,7 @@
 
       function choose(a) {
         album = a;
-        if (!named) into.value = fit(a?.name);
+        fillName();
         paintPicked();
         slot.replaceChildren();
       }
@@ -159,6 +168,63 @@
         r.addEventListener("change", () => choose(a));
         const count = a.items === null ? "" : `${num(a.items)} ${a.items === 1 ? "item" : "items"}`;
         return h("label.al", r, h("b", title(a)), h("span.note", a.left_alone ? "On your Leave alone list" : count));
+      }
+
+      function tagRow(t) {
+        const r = h("input", { type: "checkbox", value: t, checked: tags.has(t) });
+        r.addEventListener("change", () => {
+          if (r.checked && tags.size >= MAX_TAGS) {
+            r.checked = false;
+            slot.replaceChildren(problem(`Tick ${MAX_TAGS} tags at most.`));
+            return;
+          }
+          if (r.checked) tags.add(t);
+          else tags.delete(t);
+          fillName();
+          paintPicked();
+          slot.replaceChildren();
+        });
+        const cut = t.lastIndexOf("/");
+        return h("label.al", r, h("b", t.slice(cut + 1)), h("span.note", t.slice(0, cut)));
+      }
+
+      function paintTags() {
+        const v = lists[from.value] || {};
+        if (!v.state || v.state === "wanted") {
+          box.replaceChildren(h("div.skel", { "aria-hidden": "true" }), h("p.vh", "Reading Siftar's tags"));
+          return;
+        }
+        if (!v.tags) {
+          const why = v.state === "late" ? "Siftar's worker hasn't answered. Check that it is running."
+            : v.code === "identity_changed" ? `${from.value} has changed since Siftar last used it. Look at it in Settings > Immich servers.`
+              : v.missing?.tags?.length ? "The API key can't read tags (tag.read)."
+                : CHECK_FAILS[v.code] || "Siftar couldn't read them.";
+          box.replaceChildren(checkLine("warn", "The tags can't be listed", h("div.stack", h("span", why),
+            btn("Try again", { kind: "g", icon: "refresh", onclick: () => load(from.value, true) }))));
+          return;
+        }
+        const q = find.value.trim().toLowerCase();
+        const hits = v.tags.filter((t) => t.toLowerCase().includes(q));
+        box.replaceChildren(...hits.slice(0, MAX_SHOWN).map(tagRow),
+          hits.length > MAX_SHOWN ? note(`${num(hits.length - MAX_SHOWN)} more. Type part of the name to find one.`)
+            : hits.length ? "" : note(v.tags.length ? "No tag has that in its name." : `Siftar has made no tags on ${from.value} yet.`));
+      }
+
+      // The album for the copies is named after what was picked, until it is typed by hand.
+      function fillName() {
+        if (!named) into.value = fit(tagged() ? [...tags].map((t) => t.split("/").pop()).join(" + ") : album?.name);
+      }
+
+      function paintBy() {
+        findLabel.textContent = tagged() ? "Tags" : "Album";
+        find.placeholder = tagged() ? "Search" : "Search, or paste the album's link";
+        box.setAttribute("role", tagged() ? "group" : "radiogroup");
+        box.setAttribute("aria-label", tagged() ? "Tags" : "Albums");
+      }
+
+      function paintList() {
+        if (tagged()) paintTags();
+        else paintAlbums();
       }
 
       function paintAlbums() {
@@ -200,11 +266,15 @@
       function paintPicked() {
         const src = from.value;
         const dst = to.value;
-        picked.textContent = !album ? "" : album.name === null ? "Picked: the album at this link." : `Picked: ${title(album)}.`;
+        const some = tagged() ? tags.size : album;
+        picked.textContent = tagged()
+          ? tags.size > 1 ? `Picked: what has all of these tags: ${[...tags].join(", ")}.`
+            : tags.size ? `Picked: what has the tag ${[...tags][0]}.` : ""
+          : !album ? "" : album.name === null ? "Picked: the album at this link." : `Picked: ${title(album)}.`;
         intoLabel.textContent = `Album on ${dst} for the copies`;
         const name = into.value.trim();
         const same = name ? (lists[dst]?.albums || []).filter((a) => fit(a.name) === name) : [];
-        intoNote.textContent = !name && !album ? "Filled in with the album's own name once you pick one."
+        intoNote.textContent = !name && !some ? `Filled in with the ${tagged() ? "tag's" : "album's own"} name once you pick one.`
           : !name ? `Left empty, the photos go to ${dst} without an album.`
           : same.some((a) => a.copies) ? `Siftar adds them to the album it made on ${dst} before.`
             : same.length ? `${dst} already has an album with this name. Siftar leaves that one alone and makes a second one.`
@@ -215,7 +285,8 @@
 
       function paint() {
         paintNeeds();
-        paintAlbums();
+        paintBy();
+        paintList();
         paintPicked();
       }
 
@@ -225,6 +296,7 @@
         if (from.value !== to.value) for (const id of [from.value, to.value]) load(id);
       }
       function sourceChanged() {
+        tags.clear();
         choose(null);
         find.value = "";
         serversChanged();
@@ -236,17 +308,27 @@
         [from.value, to.value] = [to.value, from.value];
         sourceChanged();
       });
-      find.addEventListener("input", paintAlbums);
+      find.addEventListener("input", paintList);
       into.addEventListener("input", () => { named = into.value.trim() !== ""; paintPicked(); });
       for (const x of [copy, move]) x.input.addEventListener("change", paintNeeds);
+
+      for (const x of [byAlbum, byTags]) {
+        x.input.addEventListener("change", () => {
+          find.value = "";
+          fillName();
+          slot.replaceChildren();
+          paint();
+        });
+      }
 
       go.addEventListener("click", () => {
         const stop = (text, el) => { slot.replaceChildren(problem(text)); el?.focus(); };
         if (from.value === to.value) return stop("Pick two different servers.", to);
         if (!server(from.value).roles.includes("source") || !server(to.value).roles.includes("target")) return stop("Allow the copying first, at the top.", needs.querySelector("button"));
-        if (!album) return stop("Pick an album, or paste its link.", find);
+        if (tagged() && !tags.size) return stop("Tick at least one tag.", find);
+        if (!tagged() && !album) return stop("Pick an album, or paste its link.", find);
         return act(go, slot, async () => {
-          const body = { kind: "transfer", source: from.value, instance: to.value, album: album.id };
+          const body = { kind: "transfer", source: from.value, instance: to.value, ...(tagged() ? { tags: [...tags] } : { album: album.id }) };
           if (move.input.checked) body.mode = "move";
           if (into.value.trim()) body.into = into.value.trim();
           const r = await api("jobs", body);
@@ -255,10 +337,11 @@
       });
 
       d.append(
-        h("h2", { id: "tr-t" }, "Copy or move an album"),
+        h("h2", { id: "tr-t" }, "Copy or move photos"),
         h("div.tr-two", h("label.f", { for: "tr-from" }, "From", from), turn, h("label.f", { for: "tr-to" }, "To", to)),
         needs,
-        h("label.f", { for: "tr-find" }, "Album", find),
+        h("fieldset.roles", h("legend", "What to copy or move"), byAlbum.el, byTags.el),
+        h("label.f", { for: "tr-find" }, findLabel, find),
         box, picked,
         h("label.f", { for: "tr-into" }, intoLabel, into),
         intoNote,
@@ -286,7 +369,7 @@
           else render(false);
         },
       })),
-      h("p.say", "Copy or move an album from one Immich server to another. Each copy is checked against the original. A copy leaves the source alone. A move sends each original to the source's trash once its copy checks out."),
+      h("p.say", "Copy or move an album, or everything with certain Siftar tags, from one Immich server to another. Each copy is checked against the original. A copy leaves the source alone. A move sends each original to the source's trash once its copy checks out."),
     ];
     if (!two) {
       out.push(card("Add a second server first",

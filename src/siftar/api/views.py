@@ -61,6 +61,9 @@ def _job(r: sqlite3.Row) -> dict[str, Any]:
         else None,
         # the operator's own album title for the copies, as they typed it
         "into": params.get("into") if r["kind"] == JobKind.TRANSFER.value else None,
+        "picked_tags": [t for t in str(params.get("tags") or "").split(",") if t]
+        if r["kind"] == JobKind.TRANSFER.value
+        else [],
         "move": r["kind"] == JobKind.TRANSFER.value and params.get("mode") == "move",
         # rules that send items to the trash: writing needs the server's name typed
         "trash": r["kind"] == JobKind.REORGANIZE.value and bool(params.get("trash")),
