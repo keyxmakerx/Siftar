@@ -1085,4 +1085,9 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (job_id, asset_id)
     ) WITHOUT ROWID
     """,
+    # 37: Siftar's tags to pick from in New transfer. JSON with tag paths, without
+    # the parent tag, for five minutes like the albums.
+    """
+    ALTER TABLE transfer_lists ADD COLUMN tags TEXT
+    """,
 ]

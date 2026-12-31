@@ -13,8 +13,11 @@ trash once its copy checks out (see [Moving](#moving)).
    to one yet, a button allows it: it tests the connection, then saves. Settings >
    Immich servers lists that change, with **Undo**. A server from `siftar.toml`
    gets its role there (see below).
-2. **Album**: pick one of your own albums from the list, or paste an album's link.
-3. **Album for the copies**: filled in with the same name. Change it, or empty it
+2. **What to copy or move**: an album (pick one of your own from the list, or paste
+   an album's link), or photos and videos with certain Siftar tags (tick up to eight).
+   With several tags, an item needs all of them. To copy what has any of them, make
+   one transfer per tag: files the target already holds aren't copied twice.
+3. **Album for the copies**: filled in with the name of the album or tags. Change it, or empty it
    to copy without an album. If the target has an album of that name that a
    transfer didn't make, Siftar leaves it alone and makes a second one.
 4. **Copy or move**, then **Start dry run**.
@@ -22,7 +25,7 @@ trash once its copy checks out (see [Moving](#moving)).
 If an API key lacks a permission this needs, the page names it. Tick it in Immich
 and press **Check again**.
 
-Siftar's worker reads the album names when you open New transfer, also while a job
+Siftar's worker reads the names of your albums and Siftar's tags when you open New transfer, also while a job
 runs. They are deleted from Siftar's database after five minutes. The name you give
 the album for the copies stays with the job.
 
@@ -57,8 +60,8 @@ and, for undo, taking them back out.
 
 - **An album**: pick it from the list on the web page, or open it in Immich on
   the source and copy its address. The command line takes the album's id.
-- **Siftar tags**: items that have all the given Siftar tags
-  (command line and API).
+- **Siftar tags**: items that have all the given Siftar tags. A tag counts the
+  tags below it too. Tags you made yourself can't be picked by.
 - Optionally, name an album on the target for the copies (`--into`). Siftar
   makes it and owns it.
 

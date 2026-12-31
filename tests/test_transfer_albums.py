@@ -70,7 +70,12 @@ def test_says_what_the_key_lacks(two, http):  # noqa: F811
     v = read(two, http)
     assert v["missing"]["source"] == ["asset.download"] and v["missing"]["move"] == ["asset.delete"]
     dst.permissions = ["all"]
-    assert read(two, http, "backup")["missing"] == {"source": [], "move": [], "target": []}
+    assert read(two, http, "backup")["missing"] == {
+        "source": [],
+        "move": [],
+        "tags": [],
+        "target": [],
+    }
 
 
 def test_needs_match_the_install_guide():
@@ -78,7 +83,8 @@ def test_needs_match_the_install_guide():
     for row, part in (("source", albums.SOURCE), ("target", albums.TARGET)):
         line = next(x for x in text.splitlines() if x.startswith(f"| Transfers: the {row}"))
         told = set(re.findall(r"`(\w+\.\w+)`", line.split("|")[2]))
-        assert told - {"tag.read"} == set(part)  # tags only matter when picking by tag
+        assert told - set(albums.TAGS) == set(part)
+        assert part is albums.TARGET or set(albums.TAGS) <= told
 
 
 @pytest.mark.parametrize(
@@ -204,3 +210,42 @@ def test_the_copies_keep_the_albums_name(two, http, clock):  # noqa: F811
 def test_an_album_without_a_count():
     got = _PickAlbumList.model_validate({"items": [{"id": "a", "albumName": "b"}]})
     assert got.items[0].assetCount is None
+
+
+def test_lists_siftars_tags_only(two, http, logbuf):  # noqa: F811
+    _, conn, src, _, _ = two
+    src._upsert([f"Siftar/Scene/{CANARY}", "Siftar/Scene/beach", "Mine/Own", "Siftarish/A/B"])
+    v = read(two, http)
+    # Not the family alone, which a transfer can't pick by.
+    assert v["tags"] == ["Scene/beach", f"Scene/{CANARY}"]
+    assert all(TransferSpec(source="main", target="backup", tags=[t]) for t in v["tags"])
+    assert src.writes == 0 and CANARY not in logbuf.getvalue()
+    assert not any(CANARY in str(tuple(r)) for r in conn.execute("SELECT * FROM audit"))
+    http.post(URL, headers=AUTH, json={"instance": "main"})
+    assert conn.execute("SELECT tags FROM transfer_lists").fetchone()[0] is None  # asked again
+
+
+def test_albums_are_listed_when_tags_cannot_be_read(two, http, monkeypatch):  # noqa: F811
+    from siftar.failures import SiftarError
+    from siftar.immich.client import ImmichClient
+
+    def refuse(*_):
+        raise SiftarError()
+
+    two[2].permissions = [*albums.SOURCE]
+    monkeypatch.setattr(ImmichClient, "tags_under", refuse)
+    v = read(two, http)
+    assert v["state"] == "ok" and v["albums"] and v["tags"] is None
+    assert v["missing"]["tags"] == ["tag.read"] and v["missing"]["source"] == []
+
+
+def test_a_job_picked_by_tag_says_so(two, http):  # noqa: F811
+    body = {
+        "kind": "transfer",
+        "source": "main",
+        "instance": "backup",
+        "tags": ["Scene/Sky", "A/B"],
+    }
+    job = http.post("/api/jobs", headers=AUTH, json=body).json()["job"]
+    listed = http.get("/api/jobs", headers=AUTH).json()["jobs"]
+    assert next(j for j in listed if j["id"] == job)["picked_tags"] == ["Scene/Sky", "A/B"]

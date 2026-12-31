@@ -89,7 +89,7 @@ passes or `siftar auth unlock` is run on the server.
 | `GET /api/tag-map?instance=main` | What the Tag map page shows: tags, the model labels behind them with their thresholds, merges, and items per tag from the last count on that server. Labels and merges point into the `tags` and `models` lists by place |
 | `GET /api/rules` | Your rules, as written, the file's version, tag paths from your mapping, and recent saves |
 | `GET /api/servers` | Immich servers (name, address, roles, from the page or the file, key `saved`/`needs_new`/`file`, pinned Immich version, health from the last few minutes), whether the worker's keyring is ready, and recent changes. Never a key |
-| `GET /api/transfers/albums?instance=main` | What it read in the last five minutes: `none`, `wanted`, `ok` or `failed` (with a code), your albums (id, name, item count, whether one is on the Leave alone list or was made by a transfer), and which permissions the key lacks as a `source`, as a `target` and for a `move` |
+| `GET /api/transfers/albums?instance=main` | What it read in the last five minutes: `none`, `wanted`, `ok` or `failed` (with a code), your albums (id, name, item count, whether one is on the Leave alone list or was made by a transfer), Siftar's tags there (without the parent tag; null if they couldn't be read), and which permissions the key lacks as a `source`, as a `target`, for a `move` and to pick by `tags` |
 | `GET /api/servers/checks/{id}` | A connection test: `pending`, `running`, `ok` (with the Immich version, and whether account and version match the pinned ones) or `failed` (with a code) |
 
 ## Actions
@@ -162,7 +162,7 @@ the API itself, and always start as dry runs.
 | `POST /api/servers` `{"name": "archive", "check": 12, "roles": ["target"], "confirm_name": null, "ml_url": "..."}` | Save a server from a passed test of the last 15 minutes (each test is used once). A key for a different Immich account needs `confirm_name`. `ml_url` (optional) is the machine-learning address: left out keeps it, `""` removes it. `open_url` (optional) is as in the next line; left out keeps it |
 | `POST /api/servers/{name}/link` `{"open_url": "https://photos.example.com"}` | Where links to this server open in a browser. `""` goes back to the server's own address. Only the part before the path is kept, and Siftar never calls it. `GET /api/servers` has it as `open_url` |
 | `POST /api/servers/{name}/remove` `{"confirm_name": "archive"}` | Stop using a server added on the page; refused while jobs use it |
-| `POST /api/transfers/albums` `{"instance": "main"}` | Ask the worker to read your albums on this server, to pick one for a transfer |
+| `POST /api/transfers/albums` `{"instance": "main"}` | Ask the worker to read your albums and Siftar's tags on this server, to pick from for a transfer |
 | `POST /api/servers/changes/{id}/undo` | Put a server back as it was before a change, while it is still as that change left it |
 
 If the mapping or rules file changed between a dry run and its live run, the
