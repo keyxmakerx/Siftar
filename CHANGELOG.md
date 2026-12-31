@@ -7,6 +7,30 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.15] - 2026-12-31
+
+The fifteenth public beta. Transfers can pick photos and videos by Siftar's tags, and
+the copies can bring those tags along.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database is brought up to date on its own at
+the next start (version 37), and Siftar makes a backup of it first. Coming from
+beta 14, the compose file stays as it is. From an older version, read the notes of
+the versions in between too.
+
+Transfers that use tags need more from the Immich API keys: `tag.read` on the
+source, and `tag.read`, `tag.create` and `tag.asset` on the target. New transfer
+names what is missing. Everything else works with the keys you have.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.15/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.15` (CPU),
+`0.1.0-beta.15-vulkan`, `0.1.0-beta.15-rocm`, and the model converter
+`0.1.0-beta.15-converter`.
+
 ### Added
 
 - **Pick what to copy by tag.** New transfer can copy or move the photos and videos
@@ -978,7 +1002,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.14...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.15...HEAD
+[0.1.0-beta.15]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.15
 [0.1.0-beta.14]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.14
 [0.1.0-beta.13]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.13
 [0.1.0-beta.12]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.12
