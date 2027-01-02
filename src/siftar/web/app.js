@@ -130,6 +130,7 @@
     score: "Look at photos",
     route: "Sort by style",
     model_switch: "Switch model version",
+    model_delete: "Delete a model",
     ocr: "Read text in pictures",
     caption: "Describe pictures",
     speech: "Write down speech in videos",
@@ -437,6 +438,7 @@
     "stack.delete": "stacks taken apart",
     "asset.restore": "taken out of the trash",
     "model.switch": "model version switched",
+    "model.delete": "model deleted",
     "learned.switch": "your own tag switched",
   };
 
@@ -513,9 +515,11 @@
     network: "Couldn't reach Siftar. Check that it is running.",
     not_ready: "That version isn't ready to switch on. It may have been tested again since.",
     same_version: "That version is already in use.",
-    paused: "Siftar is paused. Resume it first, then switch.",
-    busy: "A scoring or tagging job is running. Switch when it has finished.",
-    dry_run_first: "Look at what would change first, then switch.",
+    paused: "Siftar is paused. Resume it first, then try again.",
+    busy: "A running job is using the models. Wait until it has finished, or stop it on the Jobs page, then try again.",
+    dry_run_first: "Look at what would change first, then try again.",
+    model_deleted: "That version has been deleted, so there is nothing to go back to. You can add the model again under Add models.",
+    model_deleting: "Siftar is still deleting that model. Try again in a minute.",
     not_active: "That model isn't switched on.",
     changed_since: "The model was switched since then, so this can't be put back.",
     nothing_to_undo: "There is nothing to switch back.",
@@ -1942,6 +1946,7 @@
     dup_videos: "Looking for duplicate videos is kept in Siftar and changes nothing in Immich. See what it found on the Rules page.",
     check: "This job only gets pictures ready for you to look at. Go to Accuracy to answer.",
     model_switch: "Switching a model's version changes Siftar only.",
+    model_delete: "Deleting a model removes its files from your server and changes nothing in Immich.",
   };
   const lookOnly = (j) => (j.asks ? "This job only gets pictures ready. Look at them in Your own tags." : LOOK_ONLY[j.kind]);
   const looksOnly = (j) => !["undo", "ai_change"].includes(j.kind) && !WRITABLE.has(j.kind);
@@ -2281,7 +2286,7 @@
     }
   }
 
-  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", fix: "pencil", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", dup_videos: "search", tag_map: "map", model_switch: "chip" };
+  const KIND_ICON = { inventory: "search", score: "chip", tag: "spark", fix: "pencil", reorganize: "sliders", transfer: "swap", undo: "undo", check: "target", learn: "spark", piles: "search", dup_videos: "search", tag_map: "map", model_switch: "chip", model_delete: "trash" };
   const cap = (s) => s.replace(/^./, (x) => x.toUpperCase());
 
   // An earlier job as one line. A real run stands for its dry run too.
@@ -3617,7 +3622,7 @@
           continue;
         }
         if (isUndone(b)) cell = pill("Undone", "ok");
-        else if (b.kind === "undo" || b.mode !== "live") cell = null;
+        else if (["undo", "model_delete"].includes(b.kind) || b.mode !== "live") cell = null;
         else {
           const u = btn(["model_switch", "learn"].includes(b.kind) ? "Switch back" : "Undo job", { kind: "g", icon: "undo" });
           u.addEventListener("click", () => act(u, slot, async () => {
@@ -3642,7 +3647,7 @@
         }
         add(tbody, [h("tr",
           h("td", when(b.at)),
-          h("td", h("a", { href: `#/plan/${b.job}` }, jobTitle(j)), ` on ${b.instance}`, b.batches > 1 ? `, ${num(b.batches)} batches` : ""),
+          h("td", h("a", { href: `#/plan/${b.job}` }, jobTitle(j)), ["model_switch", "model_delete"].includes(b.kind) ? "" : ` on ${b.instance}`, b.batches > 1 ? `, ${num(b.batches)} batches` : ""),
           h("td.n", changes),
           h("td.r", b.undone && !isUndone(b) ? pill(`${num(b.undone)} undone`) : null, " ", cell))]);
       }
@@ -4626,7 +4631,7 @@
 
   const STATUS_PILL = {
     active: ["Active", "ok"], tested: ["Tested", "p"], verified: ["Downloaded", null],
-    staged: ["Downloading", null], held: ["Held", "warn"], retired: ["Retired", null],
+    staged: ["Downloading", null], held: ["Held", "warn"], retired: ["Earlier version", null], deleting: ["Deleting", "p"],
   };
 
   const pct = (pm) => `${(Number(pm || 0) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
@@ -4677,6 +4682,34 @@
     render(true);
   }
 
+  const diskSize = (b) => (b >= 1e9 ? gbytes(b) : mb(b));
+
+  // Dry run, confirm, then delete a version's files. There is no undo.
+  async function deleteModel(m, others) {
+    const p = await api("models/delete", { name: m.name, version: m.version, live: false });
+    const yes = await confirmDialog({
+      title: `Delete ${p.name} ${p.version}?`,
+      body: [
+        p.on ? "It is in use now, so this also switches it off." : null,
+        lastSafety(p),
+        `Its files are removed from your server, which frees ${diskSize(p.bytes)}.${others ? " Other versions of this model stay." : ""} ${p.can_add_again
+          ? "This can't be undone, but you can download the model again under Add models."
+          : "This can't be undone. It isn't one of the ready-to-use models, so to get it back you need its manifest file."}`,
+        p.assets_scored
+          ? `Siftar keeps what it saw in ${num(p.assets_scored)} items, so anything it stopped for child safety stays stopped.`
+          : null,
+        p.assets_scored
+          ? "Tags already in Immich stay for now. The next tag run takes off those that came only from this model, on items another model in use has looked at."
+          : null,
+      ].filter(Boolean),
+      ok: "Delete",
+      danger: true,
+    });
+    if (!yes) return;
+    await api("models/delete", { name: m.name, version: m.version, live: true });
+    render(true);
+  }
+
   // Preview, confirm, then put a learned tag's earlier version back.
   async function learnedBack(jobId) {
     const p = await api(`jobs/${jobId}/undo`, { live: false });
@@ -4691,8 +4724,9 @@
     return true;
   }
 
-  function updateCard(u, slot) {
-    const sw = btn(u.from ? "Switch…" : "Switch on…", { icon: "play" });
+  // The button that switches a tested version on: dry run, confirm, switch.
+  function switchOnButton(u, slot, look) {
+    const sw = btn(u.from ? "Switch…" : "Switch on…", look);
     sw.addEventListener("click", () => act(sw, slot, async () => {
       const r = await api("models/switch", { name: u.name, version: u.to });
       const p = r.preview;
@@ -4701,7 +4735,7 @@
         body: [
           p.from
             ? `It agreed with version ${p.from} on ${pct(p.agreement_pm)} of tags on ${num(p.compare_pictures)} test pictures (needs ${pct(p.agreement_needed_pm)}).`
-            : "This is the first version of this model. It passed its self-test.",
+            : "It passed its self-test.",
           p.assets_to_rescore
             ? `${num(p.assets_to_rescore)} photos were scored by the old version. They are scored again with the new one the next time scoring runs. Nothing changes in Immich until you tag.`
             : "Nothing changes in Immich until you tag.",
@@ -4716,6 +4750,11 @@
       await api("models/switch", { name: u.name, version: u.to, live: true });
       render(true);
     }));
+    return sw;
+  }
+
+  function updateCard(u, slot) {
+    const sw = switchOnButton(u, slot, { icon: "play" });
     const keep = btn("Keep current", { kind: "g" });
     keep.addEventListener("click", () => act(keep, slot, async () => {
       await api("models/keep", { name: u.name, version: u.to });
@@ -5204,7 +5243,7 @@
     }
     const ls = up.last_switch;
     const recent = [];
-    if (ls && !ls.undone) {
+    if (ls && !ls.undone && ls.can_switch_back) {
       const back = btn("Switch back…", { kind: "g", icon: "undo" });
       const bslot = h("div.slot");
       back.addEventListener("click", () => act(back, bslot, async () => {
@@ -5225,7 +5264,8 @@
       h("p.note", POLICY[up.policy] || POLICY.notify),
       up.test_pictures_set ? null : how("updates", "Tip: point test_images in Siftar's settings at a folder of public, safe-for-work pictures to test new versions on real scenes as well as generated ones."));
     out.push(...recent);
-    for (const u of up.ready) out.push(updateCard(u, h("div")));
+    // One you switched off yourself isn't news: its row below has the button.
+    for (const u of up.ready) if (!u.switched_off) out.push(updateCard(u, h("div")));
     if (up.held.length) {
       const hs = h("div");
       out.push(card("Not switched on", ...up.held.map((x) => heldLine(x, hs)), hs));
@@ -5238,15 +5278,29 @@
       out.push(h("section.card", tslot, h("div.mods", ...ms.map((m) => {
         const [label, kind] = STATUS_PILL[m.status] || [words(m.status), null];
         const x = flow && m.status === "active" ? flow.models.find((y) => y.name === m.name) : null;
-        const off = m.status === "active" ? btn("Switch off…", { kind: "g" }) : null;
-        if (off) off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
+        const same = ms.filter((y) => y.name === m.name);
+        const isOff = m.status === "tested" && !same.some((y) => y.status === "active");
+        const acts = [];
+        if (m.status === "active") {
+          const off = btn("Switch off…", { kind: "g" });
+          off.addEventListener("click", () => act(off, tslot, () => switchOff(m.name)));
+          acts.push(off);
+        }
+        const u = up.ready.find((y) => y.name === m.name && y.to === m.version);
+        if (u) acts.push(switchOnButton(u, tslot, { kind: "o" }));
+        if (m.status !== "deleting") {
+          const del = btn("Delete…", { kind: "g", icon: "trash", title: `Delete ${m.name} ${m.version}` });
+          del.addEventListener("click", () => act(del, tslot, () => deleteModel(m, same.length > 1)));
+          acts.push(del);
+        }
         const forWhat = m.every_style ? (m.styles && m.styles.length ? "Every style (it knows child-safety labels)" : "Every style") : styleList(m.styles);
-        const facts = [`Version ${m.version}`, forWhat, m.backend ? `runs on ${backendName(m.backend)}` : null, m.test ? (m.test.passed ? "self-test passed" : "self-test failed") : null].filter(Boolean).join(", ");
+        const facts = [`Version ${m.version}`, forWhat, m.backend ? `runs on ${backendName(m.backend)}` : null, m.test ? (m.test.passed ? "self-test passed" : "self-test failed") : null, m.bytes ? `${diskSize(m.bytes)} on disk` : null].filter(Boolean).join(", ");
         return h("div.mod",
           h("span.ic", icon("chip")),
-          h("div.t", h("b", m.name, " ", pill(m.status === "active" ? "On" : label, kind)), h("span", facts)),
-          h("div.seen", h("span.n", x && x.total && LOOKED(x) ? `Looked at all ${num(x.total)}` : `Looked at ${looks(m)}`), x && x.total && !LOOKED(x) ? bar(x.seen, x.total, `${m.name} has looked at`) : null),
-          off);
+          h("div.t", h("b", m.name, " ", pill(m.status === "active" ? "On" : isOff ? "Off" : label, isOff ? null : kind)), h("span", facts),
+            m.status === "deleting" ? h("span", "Siftar's downloader is removing its files. If this stays for more than a few minutes, check that the fetcher is running.") : null),
+          h("div.seen", x ? h("span.n", x.total && LOOKED(x) ? `Looked at all ${num(x.total)}` : `Looked at ${looks(m)}`) : looks(m) !== "–" ? h("span", looks(m)) : null, x && x.total && !LOOKED(x) ? bar(x.seen, x.total, `${m.name} has looked at`) : null),
+          h("div.acts", ...acts));
       }))));
     }
     out.push(updates);

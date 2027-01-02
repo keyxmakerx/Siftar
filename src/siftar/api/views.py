@@ -546,7 +546,8 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
         g["changes"][row["action"]] = g["changes"].get(row["action"], 0) + row["n"]
         g["undone"] += row["undone"]
         g["total"] += row["n"]
-        if not row["action"].endswith(".create"):  # made tags and albums are kept on undo
+        # Made tags and albums are kept on undo; a deleted model can't come back.
+        if not row["action"].endswith(".create") and row["action"] != "model.delete":
             g["undoable"] += row["n"]
     for key, g in groups.items():
         g["batches"] = len(seen[key])
@@ -562,11 +563,16 @@ def history(conn: sqlite3.Connection, *, page: int = 0, undone: bool | None = No
 
 def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
     rows = conn.execute(
-        "SELECT name, version, status, test_result, styles, updated_at FROM models"
+        "SELECT name, version, status, files, test_result, styles, updated_at FROM models"
         " ORDER BY name, version"
     )
+    from ..models.delete import gone as gone_versions
+
+    gone = gone_versions(conn, cfg.models.dir)
     out = []
     for r in rows:
+        if (r["name"], r["version"]) in gone:
+            continue  # its files are deleted; the worker drops the row when it is idle
         test = json.loads(r["test_result"]) if r["test_result"] else None
         styles = [x for x in (r["styles"] or "").split(",") if x]
         out.append(
@@ -574,6 +580,7 @@ def models(conn: sqlite3.Connection, cfg: Config) -> dict[str, Any]:
                 "name": r["name"],
                 "version": r["version"],
                 "status": r["status"],
+                "bytes": sum(int(f.get("bytes") or 0) for f in json.loads(r["files"])),
                 "test": test,
                 "backend": kv_get(conn, f"accel.pick.{r['name']}"),
                 "styles": styles,

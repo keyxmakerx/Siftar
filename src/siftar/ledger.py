@@ -59,6 +59,7 @@ class Action(enum.StrEnum):
     STACK_CREATE = "stack.create"
     STACK_DELETE = "stack.delete"
     MODEL_SWITCH = "model.switch"  # which version of a model is on (no Immich write)
+    MODEL_DELETE = "model.delete"  # a model version's files deleted (no Immich write, no undo)
     # A Siftar block in the description (target: its kind). before/after are
     # fingerprints of the block, never its text; None: no block.
     DESCRIBE = "asset.describe"

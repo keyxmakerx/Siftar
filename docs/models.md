@@ -151,9 +151,25 @@ Switching works like every other change Siftar makes:
 **Switch off** under **Models > Your models** turns a model off, with the same dry run,
 rails and undo. The version stays downloaded and tested. Its scores make no
 more tags, but the child-safety filter still reads them: an item the model had
-stopped stays stopped. If it is the last model with the child-safety labels,
+stopped stays stopped. While no version of a model is in use, or the one in use
+hasn't looked at an item yet, a flag from any of its versions counts; once the
+version in use has looked, its own answer does. If it is the last model with the child-safety labels,
 the page says so first: new pictures won't be checked by it, and your own tags
 and detector tags wait until one is on again.
+
+**Delete** in the same list removes a version's files. The dry run says how much
+disk space that frees and whether the model can be added again from the page;
+then, unless Siftar is paused or a running job may be using the model, it is
+switched off if it was on, and the web page leaves a note for the fetcher, the only
+service that may write the models folder. The fetcher removes the files, the
+manifest and the receipt. A deletion is in History but can't be undone.
+
+The scores stay in the database on purpose: an item the model had stopped for
+child safety stays stopped, and a model you add again doesn't look at everything
+twice. Tags already in Immich are not touched until the next tag run, which treats
+the model as switched off. Siftar doesn't download a deleted version of a followed
+model again by itself (`removed.json` in the models folder holds which); a newer
+one it does, as long as another version of that model is still there.
 
 From the command line:
 

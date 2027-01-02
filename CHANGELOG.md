@@ -9,9 +9,27 @@ notes on the GitHub releases page.
 
 ### Added
 
+- **Delete models.** Every model under **Models > Your models** has a **Delete…**
+  button, and shows how much disk space it takes. Siftar says first what would
+  happen, switches the model off if it was on, and removes its files. What it stopped
+  for child safety stays stopped. There is no undo, but a ready-to-use model can be
+  added again and carries on where it was.
 - **Delete a transfer's dry run.** A dry run you don't want, also one that stopped or
   failed, has **Delete…** on Transfers and on its own page. It leaves the list for
   good, and no photo is touched. One with a real run stays, because Undo needs it.
+
+### Changed
+
+- A model you switched off stays in the list, marked **Off**, with its own **Switch
+  on…** button, instead of coming back as a "ready to switch on" card.
+
+### Fixed
+
+- **Keep current** now holds. Siftar forgot it within a minute or so and offered the
+  new version again.
+- Child safety: switching a model off could let go of an item it had stopped, if
+  another version of the model had looked at it later and seen nothing. Now a flag
+  from any version counts until a version in use has looked at the item itself.
 
 ## [0.1.0-beta.15] - 2026-12-31
 
