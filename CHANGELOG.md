@@ -7,6 +7,25 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+## [0.1.0-beta.16] - 2027-01-02
+
+The sixteenth public beta. You can delete models you no longer want, and transfers
+that only had a dry run. It also closes a gap in the child-safety check.
+
+Before you update, copy the `data`, `keyring`, `config`, `rules` and `secrets`
+folders while Siftar is stopped. The database stays at version 37. Coming from
+beta 15, the compose file and the Immich API keys stay as they are. From an older
+version, read the notes of the versions in between too.
+
+You can update during a job: when Siftar starts again, the job carries on from
+its last finished batch.
+
+Install it with the
+[install guide](https://github.com/keyxmakerx/Siftar/blob/v0.1.0-beta.16/docs/install.md).
+Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.16` (CPU),
+`0.1.0-beta.16-vulkan`, `0.1.0-beta.16-rocm`, and the model converter
+`0.1.0-beta.16-converter`.
+
 ### Added
 
 - **Delete models.** Every model under **Models > Your models** has a **Delete…**
@@ -1026,7 +1045,8 @@ Images: `ghcr.io/keyxmakerx/siftar:0.1.0-beta.1` (CPU),
   Container Registry on each release, an example `compose.yaml`, and an
   install guide.
 
-[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.15...HEAD
+[Unreleased]: https://github.com/keyxmakerx/Siftar/compare/v0.1.0-beta.16...HEAD
+[0.1.0-beta.16]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.16
 [0.1.0-beta.15]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.15
 [0.1.0-beta.14]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.14
 [0.1.0-beta.13]: https://github.com/keyxmakerx/Siftar/releases/tag/v0.1.0-beta.13
