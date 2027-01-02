@@ -66,6 +66,7 @@ class Refusal(enum.StrEnum):
     CHANGED = "changed_since"
     NOTHING = "nothing_to_undo"
     NOT_ACTIVE = "not_active"
+    DELETED = "model_deleted"
 
 
 class SwitchRefused(SiftarError):
@@ -79,18 +80,18 @@ class SwitchRefused(SiftarError):
 ScorerFactory = Callable[[Manifest], Any]
 
 
-def _kv_compared(name: str, version: str) -> str:
+def compared_key(name: str, version: str) -> str:
     return f"models.compared.{name}@{version}"
 
 
-def _audit(conn: sqlite3.Connection, actor: str, action: str, job_id: int | None) -> None:
+def audit(conn: sqlite3.Connection, actor: str, action: str, job_id: int | None) -> None:
     conn.execute(
         "INSERT INTO audit(at, actor, action, job_id) VALUES (?, ?, ?, ?)",
         (utcnow(), actor, action, job_id),
     )
 
 
-def _job(
+def done_job(
     conn: sqlite3.Connection,
     kind: JobKind,
     mode: JobMode,
@@ -190,7 +191,7 @@ def _needs_test(conn: sqlite3.Connection) -> list[tuple[str, str]]:
         if r["status"] == ModelStatus.VERIFIED.value:
             out.append((r["name"], r["version"]))
             continue
-        against = kv_get(conn, _kv_compared(r["name"], r["version"]))
+        against = kv_get(conn, compared_key(r["name"], r["version"]))
         if against is not None and json.loads(against) != mstore.active_version(conn, r["name"]):
             out.append((r["name"], r["version"]))
     return out
@@ -236,7 +237,7 @@ def test_new_versions(
             continue
         if active is None or active == version:
             with tx(conn):
-                kv_set(conn, _kv_compared(name, version), json.dumps(active))
+                kv_set(conn, compared_key(name, version), json.dumps(active))
             counts["ready"] += 1
             continue
         if m.task is Task.SOUND:
@@ -262,7 +263,7 @@ def test_new_versions(
         with tx(conn):
             conn.execute(
                 "UPDATE models SET status = ?, test_result = ?, updated_at = ?"
-                " WHERE name = ? AND version = ?",
+                " WHERE name = ? AND version = ? AND status != 'deleting'",
                 (
                     (ModelStatus.TESTED if ok else ModelStatus.HELD).value,
                     json.dumps({"passed": ok, **result}),
@@ -271,7 +272,7 @@ def test_new_versions(
                     version,
                 ),
             )
-            kv_set(conn, _kv_compared(name, version), json.dumps(active))
+            kv_set(conn, compared_key(name, version), json.dumps(active))
         safelog.emit(
             MODEL_COMPARED,
             model=Ref(name),
@@ -314,7 +315,7 @@ def _test_ocr(conn: sqlite3.Connection, cfg: Config, store: ModelStore, m: Manif
     with tx(conn):
         conn.execute(
             "UPDATE models SET status = ?, test_result = ?, updated_at = ?"
-            " WHERE name = ? AND version = ?",
+            " WHERE name = ? AND version = ? AND status != 'deleting'",
             (
                 (ModelStatus.TESTED if ok else ModelStatus.HELD).value,
                 json.dumps({"passed": ok, **result}),
@@ -323,7 +324,7 @@ def _test_ocr(conn: sqlite3.Connection, cfg: Config, store: ModelStore, m: Manif
                 m.version,
             ),
         )
-        kv_set(conn, _kv_compared(m.name, m.version), json.dumps(active))
+        kv_set(conn, compared_key(m.name, m.version), json.dumps(active))
     return ok
 
 
@@ -339,7 +340,7 @@ def _test_caption(conn: sqlite3.Connection, store: ModelStore, m: Manifest) -> b
     with tx(conn):
         conn.execute(
             "UPDATE models SET status = ?, test_result = ?, updated_at = ?"
-            " WHERE name = ? AND version = ?",
+            " WHERE name = ? AND version = ? AND status != 'deleting'",
             (
                 (ModelStatus.TESTED if ok else ModelStatus.HELD).value,
                 json.dumps({"passed": ok, **result}),
@@ -349,7 +350,7 @@ def _test_caption(conn: sqlite3.Connection, store: ModelStore, m: Manifest) -> b
             ),
         )
         kv_set(
-            conn, _kv_compared(m.name, m.version), json.dumps(mstore.active_version(conn, m.name))
+            conn, compared_key(m.name, m.version), json.dumps(mstore.active_version(conn, m.name))
         )
     return ok
 
@@ -373,6 +374,9 @@ def tend(
     if cat:
         with tx(conn):
             kv_set(conn, CATALOGUE_KV, json.dumps(cat, sort_keys=True))
+    from .delete import reap
+
+    reap(conn, store.root)
     counts = dict(mstore.sync_receipts(conn, store))
     counts.update(test_new_versions(conn, cfg, store, scorer_factory=scorer_factory))
     counts["switched"] = 0
@@ -406,7 +410,7 @@ def ready(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
     ):
         t = _test(r)
         active = mstore.active_version(conn, r["name"])
-        against = kv_get(conn, _kv_compared(r["name"], r["version"]))
+        against = kv_get(conn, compared_key(r["name"], r["version"]))
         if not t.get("passed") or against is None or json.loads(against) != active:
             continue
         if active is not None and t.get("agreement_pm", 0) < needed:
@@ -422,9 +426,20 @@ def ready(conn: sqlite3.Connection, cfg: Config) -> list[dict[str, Any]]:
                 "test_pictures": t.get("test_pictures", 0),
                 "labels_added": t.get("labels_added", 0),
                 "labels_removed": t.get("labels_removed", 0),
+                # You switched it off yourself: the page doesn't offer it as new.
+                "switched_off": active is None and _switched_off(conn, r["name"]),
             }
         )
     return out
+
+
+def _switched_off(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT after, undone_by FROM ledger WHERE action = ? AND target = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (Action.MODEL_SWITCH.value, name),
+    ).fetchone()
+    return row is not None and row["undone_by"] is None and row["after"] in (None, "null")
 
 
 def held_updates(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -439,7 +454,7 @@ def held_updates(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             {
                 "name": r["name"],
                 "version": r["version"],
-                "kept_by_you": bool(t.get("kept_by_operator")),
+                "kept_by_you": bool(t.get(mstore.KEPT)),
                 "agreement_pm": t.get("agreement_pm"),
                 "agreement_needed_pm": t.get("agreement_needed_pm"),
                 "safety_labels_lost": t.get("safety_labels_lost", 0),
@@ -481,35 +496,45 @@ def plan_switch(
     """The dry run: records what a switch would change. Changes nothing."""
     p = preview(conn, cfg, name, version)
     with tx(conn):
-        jid = _job(
+        jid = done_job(
             conn,
             JobKind.MODEL_SWITCH,
             JobMode.DRY_RUN,
             _params(name, version, p["from"]),
             _counts(p),
         )
-        _audit(conn, actor, "models.switch.dry_run", jid)
+        audit(conn, actor, "models.switch.dry_run", jid)
     return jid, p
 
 
-def _rails(conn: sqlite3.Connection, cfg: Config, *, paused_ok: bool = False) -> None:
+def rails(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    *,
+    paused_ok: bool = False,
+    kinds: tuple[str, ...] = _USES_MODELS,
+) -> None:
     if not paused_ok and KillSwitch(cfg.siftar.data_dir, conn).engaged():
         raise SwitchRefused(Refusal.PAUSED)
-    marks = ",".join("?" * len(_USES_MODELS))
+    marks = ",".join("?" * len(kinds))
     busy = conn.execute(
         f"SELECT COUNT(*) FROM jobs WHERE state = 'running' AND kind IN ({marks})",  # noqa: S608
-        _USES_MODELS,
+        kinds,
     ).fetchone()[0]
     if busy:
         raise SwitchRefused(Refusal.BUSY)
 
 
-def _recent_dry_run(conn: sqlite3.Connection, params: dict[str, str | int]) -> bool:
+def recent_dry_run(
+    conn: sqlite3.Connection,
+    params: dict[str, str | int],
+    kind: JobKind = JobKind.MODEL_SWITCH,
+) -> bool:
     row = conn.execute(
         "SELECT updated_at FROM jobs WHERE kind = ? AND mode = ? AND state = ? AND params = ?"
         " ORDER BY id DESC LIMIT 1",
         (
-            JobKind.MODEL_SWITCH.value,
+            kind.value,
             JobMode.DRY_RUN.value,
             JobState.DONE.value,
             json.dumps(params, sort_keys=True),
@@ -524,14 +549,14 @@ def _recent_dry_run(conn: sqlite3.Connection, params: dict[str, str | int]) -> b
 def switch(conn: sqlite3.Connection, cfg: Config, name: str, version: str, *, actor: str) -> int:
     """Switch a model to a ready version. Needs a dry run of the same switch."""
     p = preview(conn, cfg, name, version)
-    _rails(conn, cfg)
+    rails(conn, cfg)
     params = _params(name, version, p["from"])
-    if not _recent_dry_run(conn, params):
+    if not recent_dry_run(conn, params):
         raise SwitchRefused(Refusal.NO_DRY_RUN)
     with tx(conn):
         if mstore.active_version(conn, name) != p["from"]:
             raise SwitchRefused(Refusal.CHANGED)
-        jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.LIVE, params, _counts(p))
+        jid = done_job(conn, JobKind.MODEL_SWITCH, JobMode.LIVE, params, _counts(p))
         mstore.activate_in_tx(conn, name, version)
         record(
             conn,
@@ -546,12 +571,12 @@ def switch(conn: sqlite3.Connection, cfg: Config, name: str, version: str, *, ac
                 after=version,
             ),
         )
-        _audit(conn, actor, "models.switch", jid)
+        audit(conn, actor, "models.switch", jid)
     safelog.emit(MODEL_SWITCHED, model=Ref(name), job=Ref(f"job-{jid}"))
     return jid
 
 
-def _last_safety(conn: sqlite3.Connection, cfg: Config, name: str, version: str) -> bool:
+def last_safety(conn: sqlite3.Connection, cfg: Config, name: str, version: str) -> bool:
     """True if ``name`` is the last model in use with child-safety labels that
     checks pictures. Without one, new pictures aren't checked by such a model,
     and learned and detector tags wait (tagging/job.py)."""
@@ -590,19 +615,19 @@ def switch_off(
     ).fetchone()[0]
     counts = {"assets_scored": int(scored)}
     out: dict[str, Any] = {"name": name, "from": active, "to": None, **counts}
-    out["last_safety"] = _last_safety(conn, cfg, name, active)
+    out["last_safety"] = last_safety(conn, cfg, name, active)
     if not live:
         with tx(conn):
-            jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.DRY_RUN, params, counts)
-            _audit(conn, actor, "models.switch_off.dry_run", jid)
+            jid = done_job(conn, JobKind.MODEL_SWITCH, JobMode.DRY_RUN, params, counts)
+            audit(conn, actor, "models.switch_off.dry_run", jid)
         return {**out, "job": jid, "mode": "dry_run"}
-    _rails(conn, cfg)
-    if not _recent_dry_run(conn, params):
+    rails(conn, cfg)
+    if not recent_dry_run(conn, params):
         raise SwitchRefused(Refusal.NO_DRY_RUN)
     with tx(conn):
         if mstore.active_version(conn, name) != active:
             raise SwitchRefused(Refusal.CHANGED)
-        jid = _job(conn, JobKind.MODEL_SWITCH, JobMode.LIVE, params, counts)
+        jid = done_job(conn, JobKind.MODEL_SWITCH, JobMode.LIVE, params, counts)
         conn.execute(
             "UPDATE models SET status = 'tested', updated_at = ? WHERE name = ? AND"
             " status = 'active'",
@@ -610,7 +635,7 @@ def switch_off(
         )
         # With nothing on, it stands as a first version: ready to switch on
         # again by hand (the auto policy never switches a first version on).
-        kv_set(conn, _kv_compared(name, active), json.dumps(None))
+        kv_set(conn, compared_key(name, active), json.dumps(None))
         record(
             conn,
             jid,
@@ -624,7 +649,7 @@ def switch_off(
                 after=None,
             ),
         )
-        _audit(conn, actor, "models.switch_off", jid)
+        audit(conn, actor, "models.switch_off", jid)
     safelog.emit(MODEL_SWITCHED, model=Ref(name), job=Ref(f"job-{jid}"))
     return {**out, "job": jid, "mode": "live"}
 
@@ -653,18 +678,22 @@ def undo_switch(
     # After a switch, the old version is retired; after a switch off, it is
     # back to tested.
     was = ModelStatus.TESTED if e.after is None else ModelStatus.RETIRED
-    if back is not None and mstore.status(conn, name, back) is not was:
-        raise SwitchRefused(Refusal.CHANGED)
+    if back is not None:
+        st = mstore.status(conn, name, back)
+        if st is None or st is ModelStatus.DELETING:
+            raise SwitchRefused(Refusal.DELETED)
+        if st is not was:
+            raise SwitchRefused(Refusal.CHANGED)
     out: dict[str, Any] = {"name": name, "from": now, "to": back, "live": live}
     if back is None and now is not None:  # this switches the model off
-        out["last_safety"] = _last_safety(conn, cfg, name, now)
+        out["last_safety"] = last_safety(conn, cfg, name, now)
     if not live:
         return out
-    _rails(conn, cfg, paused_ok=True)
+    rails(conn, cfg, paused_ok=True)
     with tx(conn):
         if mstore.active_version(conn, name) != now:
             raise SwitchRefused(Refusal.CHANGED)
-        ujid = _job(conn, JobKind.UNDO, JobMode.LIVE, {"target": job_id})
+        ujid = done_job(conn, JobKind.UNDO, JobMode.LIVE, {"target": job_id})
         if back is not None:
             mstore.activate_in_tx(conn, name, back)
         else:
@@ -674,7 +703,7 @@ def undo_switch(
                 (utcnow(), name),
             )
         mark_undone(conn, e.id, ujid)
-        _audit(conn, actor, "models.switch.undo", ujid)
+        audit(conn, actor, "models.switch.undo", ujid)
     safelog.emit(SWITCH_UNDONE, model=Ref(name), job=Ref(f"job-{ujid}"))
     return {**out, "job": ujid}
 
@@ -694,14 +723,14 @@ def keep_current(
             "SELECT test_result FROM models WHERE name = ? AND version = ?", (name, version)
         ).fetchone()
         t = _test(row)
-        t["kept_by_operator"] = 1
+        t[mstore.KEPT] = 1
         with tx(conn):
             conn.execute(
                 "UPDATE models SET status = 'held', test_result = ?, updated_at = ?"
                 " WHERE name = ? AND version = ?",
                 (json.dumps(t), utcnow(), name, version),
             )
-            _audit(conn, actor, "models.keep_current", None)
+            audit(conn, actor, "models.keep_current", None)
         return {"name": name, "version": version, "status": "held"}
     if st is not ModelStatus.HELD:
         raise SwitchRefused(Refusal.NOTHING)
@@ -711,7 +740,7 @@ def keep_current(
             " WHERE name = ? AND version = ?",
             (utcnow(), name, version),
         )
-        _audit(conn, actor, "models.keep_current.undo", None)
+        audit(conn, actor, "models.keep_current.undo", None)
     return {"name": name, "version": version, "status": "verified"}
 
 
@@ -726,11 +755,20 @@ def last_switch(conn: sqlite3.Connection) -> dict[str, Any] | None:
     ).fetchone()
     if row is None:
         return None
+    before = json.loads(row["before"]) if row["before"] else None
+    after = json.loads(row["after"]) if row["after"] else None
     return {
         "job": row["job_id"],
         "name": row["target"],
-        "from": json.loads(row["before"]) if row["before"] else None,
-        "to": json.loads(row["after"]) if row["after"] else None,
+        "from": before,
+        "to": after,
+        # False once the model was switched again, or a version of it deleted.
+        "can_switch_back": mstore.active_version(conn, row["target"]) == after
+        and (
+            before is None
+            or mstore.status(conn, row["target"], before)
+            in (ModelStatus.TESTED, ModelStatus.RETIRED)
+        ),
         "at": row["at"],
         "undone": row["undone_by"] is not None,
     }
@@ -758,11 +796,11 @@ def ask_for_check(conn: sqlite3.Connection, cfg: Config, *, actor: str) -> str:
     at = utcnow()
     with tx(conn):
         kv_set(conn, REQUESTED_KV, at)
-        _audit(conn, actor, "models.check", None)
+        audit(conn, actor, "models.check", None)
     return at
 
 
 def audit_add(conn: sqlite3.Connection, actor: str, *, cancel: bool = False) -> None:
     """Note an "Add models" request or its cancel (audit holds codes only)."""
     with tx(conn):
-        _audit(conn, actor, "models.catalogue.cancel" if cancel else "models.catalogue.add", None)
+        audit(conn, actor, "models.catalogue.cancel" if cancel else "models.catalogue.add", None)

@@ -82,6 +82,18 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
             return refused(exc)
         return JSONResponse(out, status_code=201)
 
+    def post_delete(conn, request, body):  # noqa: ANN001, ANN202
+        from ..models.delete import delete
+
+        sb = SwitchBody.model_validate(body)
+        try:
+            out = delete(conn, cfg, sb.name, sb.version, live=sb.live, actor="api")
+        except msw.SwitchRefused as exc:
+            return refused(exc)
+        except OSError:
+            return JSONResponse({"error": "fetcher_unreachable"}, status_code=503)
+        return JSONResponse(out, status_code=201)
+
     def post_keep(conn, request, body):  # noqa: ANN001, ANN202
         kb = KeepBody.model_validate(body)
         if kb.live:
@@ -96,7 +108,10 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
     def post_catalogue(conn, request, body):  # noqa: ANN001, ANN202
         cb = CatalogueBody.model_validate(body)
         from ..models import catalogue
+        from ..models.delete import waiting
 
+        if any(name == cb.name for name, _ in waiting(cfg.models.dir)):
+            return JSONResponse({"error": "model_deleting"}, status_code=409)
         try:
             catalogue.request_add(cfg.models.dir, cb.name)
         except catalogue.NotInCatalogue:
@@ -125,5 +140,6 @@ def routes(cfg: Config, endpoint: Callable[[Callable[..., Any]], Any]) -> list[R
         Route("/api/models/check", endpoint(post_check), methods=["POST"]),
         Route("/api/models/switch", endpoint(post_switch), methods=["POST"]),
         Route("/api/models/switch-off", endpoint(post_switch_off), methods=["POST"]),
+        Route("/api/models/delete", endpoint(post_delete), methods=["POST"]),
         Route("/api/models/keep", endpoint(post_keep), methods=["POST"]),
     ]

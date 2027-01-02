@@ -39,6 +39,8 @@ UPDATE_FOUND = Event("models.update_found")
 CHECK_FILE = "check.json"
 REQUEST_DIR = "requests"
 REQUEST_FILE = "check-now"
+# Versions deleted on the page, with their commit: not to be fetched again.
+REMOVED_FILE = "removed.json"
 # Keep this much disk free after a download.
 DISK_MARGIN = 1024**3
 
@@ -115,6 +117,9 @@ def check_for_updates(fetcher: Fetcher, *, now: Callable[[], str] | None = None)
                 and m.source.repo == base.source.repo
                 and m.source.revision == head
             ]
+            if not same and head in removed_commits(store.root, name):
+                rep.up_to_date += 1
+                continue
             if same:
                 cand = same[0]
             else:
@@ -191,6 +196,51 @@ def read_check(root: Path) -> dict[str, object] | None:
     return out
 
 
+def _read_removed(root: Path) -> dict[str, dict[str, str]]:
+    """Per model name: the deleted versions, each with its commit."""
+    try:
+        raw = json.loads((root / REMOVED_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(n): {str(v): str(c) for v, c in vs.items()}
+        for n, vs in raw.items()
+        if isinstance(vs, dict)
+    }
+
+
+def _write_removed(root: Path, doc: dict[str, dict[str, str]]) -> None:
+    path = root / REMOVED_FILE
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, sort_keys=True))
+    os.replace(tmp, path)
+
+
+def removed_commits(root: Path, name: str) -> set[str]:
+    return set(_read_removed(root).get(name, {}).values())
+
+
+def note_removed(root: Path, m: Manifest) -> None:
+    """A followed version was deleted: don't fetch that commit again by itself."""
+    doc = _read_removed(root)
+    doc.setdefault(m.name, {})[m.version] = m.source.revision
+    _write_removed(root, doc)
+
+
+def forget_removed(root: Path, name: str, version: str | None = None) -> None:
+    """It was added again (or, with no version, the model isn't followed any more)."""
+    doc = _read_removed(root)
+    if name not in doc or (version is not None and version not in doc[name]):
+        return
+    if version is not None:
+        doc[name].pop(version)
+    if version is None or not doc[name]:
+        doc.pop(name)
+    _write_removed(root, doc)
+
+
 def request_path(root: Path) -> Path:
     return root / REQUEST_DIR / REQUEST_FILE
 
@@ -234,8 +284,13 @@ def watch(
         n += 1
         asked = request_path(root).exists()
         due = cfg.models.update_policy is not UpdatePolicy.OFF and clock() - last >= every
-        # "Add models" on the web page: add and download those first.
         from . import catalogue
+        from .delete import take_deletes
+        from .store import ModelStore
+
+        # "Delete" on the web page comes first: it may make room for the rest.
+        take_deletes(ModelStore(root))
+        # Then "Add models": add and download those.
 
         if catalogue.requested(root):
             with make_fetcher() as f:
@@ -243,7 +298,6 @@ def watch(
         # Converted models (Hydra): hand over to the converter service, then
         # import what it made. Cheap when there is nothing to do.
         from ..convert import service as conv
-        from .store import ModelStore
 
         with contextlib.suppress(OSError):
             catalogue.note_conversions(

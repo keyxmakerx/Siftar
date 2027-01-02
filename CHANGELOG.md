@@ -7,6 +7,24 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Delete models.** Every model under **Models > Your models** has a **Delete…**
+  button, and shows how much disk space it takes. Siftar says first what would
+  happen, switches the model off if it was on, and removes its files. What it stopped
+  for child safety stays stopped. There is no undo, but a ready-to-use model can be
+  added again and carries on where it was.
+
+### Changed
+
+- A model you switched off stays in the list, marked **Off**, with its own **Switch
+  on…** button, instead of coming back as a "ready to switch on" card.
+
+### Fixed
+
+- **Keep current** now holds. Siftar forgot it within a minute or so and offered the
+  new version again.
+
 ## [0.1.0-beta.15] - 2026-12-31
 
 The fifteenth public beta. Transfers can pick photos and videos by Siftar's tags, and

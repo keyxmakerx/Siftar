@@ -187,6 +187,15 @@ def take_requests(store: ModelStore) -> list[Manifest]:
     return out
 
 
+def note_deleted(root: Path, name: str, version: str) -> None:
+    """Fetcher: a version was deleted, so its download no longer counts. Written
+    down, not taken out: the page may still hold an older word from the worker."""
+    status = read_status(root)
+    if status.get(name, {}).get("version") == version:
+        status[name] = {"version": version, "state": "deleted", "at": _utcnow()}
+        _write_status(root, status)
+
+
 def request_cancel(root: Path, name: str) -> None:
     """Stop a conversion that hasn't finished (only converted models can be cancelled)."""
     from ..convert import service as conv
@@ -301,6 +310,7 @@ _STATES = {
     # Converted models only (convert/service.py):
     "converting",
     "no_converter",
+    "deleted",  # on the Models page: the same as never added (models/delete.py)
 }
 
 
@@ -369,14 +379,17 @@ def overview(conn: sqlite3.Connection | None, root: Path) -> list[dict[str, obje
     # The fetcher's own copy in requests/ is newer than the worker's while it works.
     status = _newest(status, read_status(_requests(root), MIRROR_FILE))
     asked = requested(root)
+    from .delete import gone as gone_versions
+
+    gone = gone_versions(conn, root) if conn is not None else set()
     out = []
     for e in entries():
-        out.append(_with_state(conn, e.card(), status, e.name in asked))
+        out.append(_with_state(conn, e.card(), status, e.name in asked, gone))
     from ..convert import service as conv
 
     asked_conv = conv.requested(root)
     for card in converted_cards():
-        out.append(_with_state(conn, card, status, card["name"] in asked_conv))
+        out.append(_with_state(conn, card, status, card["name"] in asked_conv, gone))
     return out
 
 
@@ -418,6 +431,7 @@ def _with_state(
     card: dict[str, object],
     status: dict[str, dict[str, str]],
     asked: bool,
+    gone: set[tuple[str, str]],
 ) -> dict[str, object]:
     name, version = str(card["name"]), str(card["version"])
     st = None
@@ -425,7 +439,7 @@ def _with_state(
         row = conn.execute(
             "SELECT status FROM models WHERE name = ? AND version = ?", (name, version)
         ).fetchone()
-        st = row["status"] if row else None
+        st = row["status"] if row and (name, version) not in gone else None
         if (
             st is None
             and conn.execute(

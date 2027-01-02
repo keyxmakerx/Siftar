@@ -38,6 +38,7 @@ MODEL_REJECTED = Event("model.rejected", Level.WARNING)
 MODEL_ACTIVATED = Event("model.activated")
 
 CHUNK = 1024 * 1024
+KEPT = "kept_by_operator"  # in test_result: you pressed "Keep current"
 
 
 class ModelStatus(enum.StrEnum):
@@ -47,6 +48,7 @@ class ModelStatus(enum.StrEnum):
     ACTIVE = "active"
     HELD = "held"
     RETIRED = "retired"
+    DELETING = "deleting"  # the fetcher is removing its files (delete.py)
 
 
 class ModelError(SiftarError):
@@ -111,6 +113,15 @@ def sniff_ok(path: Path, role: FileRole, fmt: Format) -> bool:
     return True
 
 
+def rmtree_read_only(folder: Path) -> None:
+    """Remove a stored version. ``promote`` makes its folders read-only, and
+    nothing can be removed from a read-only folder, not even by its owner."""
+    for p in (folder, *folder.rglob("*")):
+        if p.is_dir() and not p.is_symlink():
+            p.chmod(0o755)
+    shutil.rmtree(folder)
+
+
 class ModelStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -144,6 +155,9 @@ class ModelStore:
             # A version's manifest never changes once added. Bump the version instead.
             raise ManifestError("this model version already exists with different contents")
         shutil.copyfile(source, dest)
+        from .update import forget_removed
+
+        forget_removed(self.root, m.name, m.version)
         return m
 
     def list_manifests(self) -> list[Manifest]:
@@ -198,7 +212,7 @@ class ModelStore:
         final = self.final_dir(m)
         final.parent.mkdir(parents=True, exist_ok=True)
         if final.exists():
-            shutil.rmtree(final)
+            rmtree_read_only(final)
         os.replace(staged, final)
         for p in final.rglob("*"):
             p.chmod(0o444 if p.is_file() else 0o555)
@@ -263,7 +277,8 @@ def record(conn: sqlite3.Connection, m: Manifest, status: ModelStatus) -> None:
             "INSERT INTO models(name, version, files, source, status, styles, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(name, version) DO UPDATE SET status = excluded.status,"
-            " files = excluded.files, styles = excluded.styles, updated_at = excluded.updated_at",
+            " files = excluded.files, styles = excluded.styles, updated_at = excluded.updated_at"
+            " WHERE models.status != 'deleting'",
             (m.name, m.version, files, source, status.value, styles, utcnow()),
         )
 
@@ -331,11 +346,19 @@ def activate_in_tx(conn: sqlite3.Connection, name: str, version: str) -> None:
     )
 
 
+def mark_deleting_in_tx(conn: sqlite3.Connection, name: str, version: str) -> None:
+    """Off for good: nothing tests, switches on or records it from here on."""
+    conn.execute(
+        "UPDATE models SET status = 'deleting', updated_at = ? WHERE name = ? AND version = ?",
+        (utcnow(), name, version),
+    )
+
+
 def hold(conn: sqlite3.Connection, name: str, version: str) -> None:
     with tx(conn):
         conn.execute(
             "UPDATE models SET status = 'held', updated_at = ? WHERE name = ? AND version = ?"
-            " AND status != 'active'",
+            " AND status NOT IN ('active', 'deleting')",
             (utcnow(), name, version),
         )
 
@@ -356,6 +379,14 @@ def rollback(conn: sqlite3.Connection, name: str) -> str | None:
     return str(row["version"])
 
 
+def kept_by_operator(conn: sqlite3.Connection, name: str, version: str) -> bool:
+    row = conn.execute(
+        "SELECT test_result FROM models WHERE name = ? AND version = ? AND status = 'held'",
+        (name, version),
+    ).fetchone()
+    return bool(row and row["test_result"] and json.loads(row["test_result"]).get(KEPT))
+
+
 def sync_receipts(conn: sqlite3.Connection, store: ModelStore) -> dict[str, int]:
     """Import the fetcher's receipts: re-verify each model and record its status."""
     counts = {"verified": 0, "rejected": 0, "skipped": 0}
@@ -373,8 +404,12 @@ def sync_receipts(conn: sqlite3.Connection, store: ModelStore) -> dict[str, int]
             ModelStatus.TESTED,
             ModelStatus.ACTIVE,
             ModelStatus.RETIRED,
+            ModelStatus.DELETING,
         ):
             counts["skipped"] += 1
+            continue
+        if kept_by_operator(conn, m.name, m.version):
+            counts["skipped"] += 1  # "Keep current" stands until "Test again"
             continue
         # Never trust the receipt alone: check the files in the store again.
         res = store.verify_dir(m, store.final_dir(m))
