@@ -14,6 +14,9 @@ notes on the GitHub releases page.
   happen, switches the model off if it was on, and removes its files. What it stopped
   for child safety stays stopped. There is no undo, but a ready-to-use model can be
   added again and carries on where it was.
+- **Delete a transfer's dry run.** A dry run you don't want, also one that stopped or
+  failed, has **Delete…** on Transfers and on its own page. It leaves the list for
+  good, and no photo is touched. One with a real run stays, because Undo needs it.
 
 ### Changed
 

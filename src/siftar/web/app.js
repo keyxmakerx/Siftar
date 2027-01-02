@@ -507,6 +507,8 @@
     clear_under_way: "Siftar is clearing already.",
     clear_no_worker: "Siftar's worker isn't running, and it does the clearing. Start it, then try again.",
     not_dismissable: "Only a finished dry run can be dismissed.",
+    not_deletable: "Only a transfer's dry run that isn't queued or running can be deleted.",
+    delete_in_use: "This dry run has a real run, so Siftar keeps both. Undo and History need them.",
     dismissed: "You dismissed this dry run. Put it back first to write it.",
     roles: "Those servers aren't set up for copying. In Siftar's settings, the source needs the source role and the target needs the target role.",
     confirm_target: "The server name you typed doesn't match. Nothing was moved.",
@@ -2164,6 +2166,29 @@
     return run("Dismiss", { kind: "g", icon: "x", title: "Put this dry run aside. Nothing is written." }, () => api(`jobs/${id}/dismiss`, {}));
   }
 
+  // A transfer's dry run that has no real run can be deleted for good.
+  const canDelete = (j) => j.kind === "transfer" && j.mode === "dry_run" && !j.written_as && !["pending", "running"].includes(j.state);
+
+  function deleteButton(j, slot, after) {
+    const b = btn("Delete…", { kind: "g", icon: "trash" });
+    b.addEventListener("click", () => act(b, slot, async () => {
+      const yes = await confirmDialog({
+        title: `Delete dry run #${j.id}?`,
+        body: [`It goes from Siftar for good. Nothing was ${j.move ? "moved" : "copied"}, and no photos are touched on ${j.source} or ${j.instance}.`],
+        ok: "Delete it",
+        danger: true,
+      });
+      if (!yes) return;
+      await api(`jobs/${j.id}/delete`, {});
+      // The older pages begin one job later now.
+      S.older = [];
+      S.olderPage = 0;
+      toast(`Dry run #${j.id} is deleted.`);
+      await after();
+    }));
+    return b;
+  }
+
   // The dry run and real run of one change, linked both ways.
   function pairLine(j) {
     if (j.mode === "dry_run" && j.written_as) {
@@ -2326,6 +2351,7 @@
     }
     if (readyToWrite(j)) add(acts, [linkBtn("Review", `#/plan/${j.id}`), dismissButton(j.id, run)]);
     else acts.appendChild(linkBtn(j.state === "done" ? "Details" : "Open", `#/plan/${j.id}`, "o"));
+    if (canDelete(j)) acts.appendChild(deleteButton(j, slot, onChange));
     if (j.mode === "live" && ["done", "failed"].includes(j.state) && Object.keys(c).length && ["tag", "reorganize", "transfer", "ocr", "caption", "speech"].includes(j.kind)) {
       acts.appendChild(linkBtn("Undo…", "#/history", "g"));
     }
@@ -3113,6 +3139,7 @@
     const dry = j.mode === "dry_run" && j.state === "done" && (isUndo || WRITABLE.has(j.kind));
     if (j.dismissed) actions.push(run("Put back", { kind: "o", icon: "undo" }, () => api(`jobs/${jid}/dismiss`, { dismissed: false })));
     else if (dry && !written && !(isUndo ? undoParts(c) === "changes nothing" : nothingToWrite(j))) actions.push(dismissButton(jid, run));
+    if (canDelete(j)) actions.push(deleteButton(j, slot, () => { location.hash = "#/transfers"; }));
     if (!isUndo && j.mode === "dry_run" && WRITABLE.has(j.kind) && !j.dismissed) {
       const trashOff = j.trash && p.checks.some((x) => x.name === "trash_gate" && x.state === "tripped");
       const nothing = nothingToWrite(j);

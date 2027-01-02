@@ -393,6 +393,34 @@ def _preview_jobs(conn: sqlite3.Connection) -> list[int]:
     return [int(r["id"]) for r in rows if int(r["id"]) not in keep]
 
 
+def can_delete(row: sqlite3.Row) -> bool:
+    """Whether this is a transfer's dry run that isn't queued or running. Other
+    kinds are left to Dismiss and the clears: more goes by their dry runs."""
+    return (
+        row["kind"] == JobKind.TRANSFER.value
+        and row["mode"] == JobMode.DRY_RUN.value
+        and row["state"] not in (JobState.PENDING.value, JobState.RUNNING.value)
+    )
+
+
+def in_use(conn: sqlite3.Connection, job_id: int) -> bool:
+    """Whether something Siftar keeps, such as a real run, came from this job."""
+    return any(
+        conn.execute(f"SELECT 1 FROM {t} WHERE {col} = ? LIMIT 1", (job_id,)).fetchone()  # noqa: S608
+        for t, col, _ in _job_links(conn)
+    )
+
+
+def delete_job(conn: sqlite3.Connection, job_id: int) -> None:
+    """Delete one job's row for good (see can_delete and in_use). Call inside a
+    transaction."""
+    conn.execute("PRAGMA secure_delete = ON")  # it may hold an album name or tags
+    try:
+        conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+    finally:
+        conn.execute("PRAGMA secure_delete = OFF")
+
+
 def _waiting_for_answer(conn: sqlite3.Connection) -> set[int]:
     """The newest tag dry run of each server, rules and models, if it still asks
     about a tag on nearly everything. Without it, an older one that asked
