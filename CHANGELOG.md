@@ -7,6 +7,12 @@ notes on the GitHub releases page.
 
 ## [Unreleased]
 
+### Added
+
+- **Delete a transfer's dry run.** A dry run you don't want, also one that stopped or
+  failed, has **Delete…** on Transfers and on its own page. It leaves the list for
+  good, and no photo is touched. One with a real run stays, because Undo needs it.
+
 ## [0.1.0-beta.15] - 2026-12-31
 
 The fifteenth public beta. Transfers can pick photos and videos by Siftar's tags, and
