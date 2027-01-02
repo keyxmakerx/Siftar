@@ -23,6 +23,10 @@ trash once its copy checks out (see [Moving](#moving)).
    transfer didn't make, Siftar leaves it alone and makes a second one.
 5. **Copy or move**, then **Start dry run**.
 
+**Delete…** takes a transfer's dry run off the list for good, on Transfers or on its
+own page. No photo is touched. Stop it first if it is queued or running. Once a dry
+run has a real run, Siftar keeps both, because Undo and History need them.
+
 If an API key lacks a permission this needs, the page names it. Tick it in Immich
 and press **Check again**.
 

@@ -28,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
-from .. import carry_on, effort, steps
+from .. import carry_on, clear, effort, steps
 from ..auth import store as auth_store
 from ..config import Config
 from ..db import connect, kv_set, migrate, tx, utcnow
@@ -662,6 +662,19 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
                 audit(conn, "dismiss" if db.dismissed else "dismiss.back", r["id"])
         return JSONResponse({"job": r["id"], "dismissed": db.dismissed})
 
+    def post_delete(conn, request, body):  # noqa: ANN001, ANN202
+        """Delete a transfer's dry run for good. Real runs are never deleted here."""
+        with tx(conn):
+            # Read and deleted in one go, so it can't be written in between.
+            r = job_row(conn, _int(request, "id"))
+            if not clear.can_delete(r):
+                return _err("not_deletable", 409)
+            if clear.in_use(conn, r["id"]):
+                return _err("delete_in_use", 409)
+            clear.delete_job(conn, r["id"])
+            audit(conn, "delete.transfer", r["id"])
+        return JSONResponse({"job": r["id"], "deleted": True})
+
     # -- rules editor (see rules/edit.py) ---------------------------------------
 
     def post_rules_check(conn, request, body):  # noqa: ANN001, ANN202
@@ -723,6 +736,7 @@ def create_app(cfg: Config, *, admin_key: str | None = None) -> Starlette:
         Route("/api/jobs/{id}/continue", endpoint(post_continue), methods=["POST"]),
         Route("/api/jobs/{id}/stop", endpoint(post_stop), methods=["POST"]),
         Route("/api/jobs/{id}/dismiss", endpoint(post_dismiss), methods=["POST"]),
+        Route("/api/jobs/{id}/delete", endpoint(post_delete), methods=["POST"]),
         Route("/api/history", endpoint(get_history)),
         Route("/api/models", endpoint(get_models)),
         Route("/api/rules", endpoint(get_rules)),
