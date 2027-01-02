@@ -467,7 +467,7 @@ def test_flags_of_a_model_outside_the_mapping_count(env):
     assert "Siftar/Scene/Sky" in env.siftar_tags(1)
 
 
-def test_safety_flags_read_the_version_in_use_else_the_latest(env):
+def test_safety_flags_read_the_version_in_use_else_any(env):
     aid = env.ids[2]
 
     def flagged() -> bool:
@@ -479,8 +479,19 @@ def test_safety_flags_read_the_version_in_use_else_the_latest(env):
     with tx(env.conn):
         scores.put(env.conn, "main", aid, MODEL, "2.0.0", {"sky": 0.9, "child": 0.0})
     assert flagged()
-    # ...but it is the one that counts once the model is off.
+    # ...nor does it let go of the item once the model is off.
     _set_status(env, "tested")
+    assert flagged()
+    # A version in use that hasn't seen the item doesn't either, until it has.
+    with tx(env.conn):
+        env.conn.execute(
+            "INSERT INTO models(name, version, files, source, status, updated_at)"
+            " VALUES (?, '3.0.0', '[]', 'hf:x/y@1', 'active', ?)",
+            (MODEL, utcnow()),
+        )
+    assert flagged()
+    with tx(env.conn):
+        scores.put(env.conn, "main", aid, MODEL, "3.0.0", {"sky": 0.9, "child": 0.0})
     assert not flagged()
     assert not scores.safety_flagged(env.conn, "main", "no-such-item")
 

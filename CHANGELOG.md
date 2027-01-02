@@ -24,6 +24,9 @@ notes on the GitHub releases page.
 
 - **Keep current** now holds. Siftar forgot it within a minute or so and offered the
   new version again.
+- Child safety: switching a model off could let go of an item it had stopped, if
+  another version of the model had looked at it later and seen nothing. Now a flag
+  from any version counts until a version in use has looked at the item itself.
 
 ## [0.1.0-beta.15] - 2026-12-31
 

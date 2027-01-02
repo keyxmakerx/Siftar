@@ -254,3 +254,50 @@ def test_keep_current_holds_while_the_worker_tends(on, conn):
     msw.keep_current(conn, c2, NAME, V, undo=True, actor="test")
     msw.tend(conn, c2, store=store)
     assert ms.status(conn, NAME, V) is ModelStatus.TESTED
+
+
+@pytest.fixture
+def outvoted(on, conn):
+    """1.0.0 is on and stopped an item that 1.1.0 scored later and didn't flag."""
+    c2, store, _ = on
+    raw = store.get_manifest(NAME, V).model_copy(update={"version": "1.1.0"})
+    ms.record(conn, raw, ModelStatus.RETIRED)
+    with tx(conn):
+        conn.execute("INSERT OR IGNORE INTO instances(id) VALUES ('main')")
+        conn.execute(
+            "INSERT INTO assets(instance, asset_id, type, seen_at)"
+            " VALUES ('main', 'a1', 'image', ?)",
+            (utcnow(),),
+        )
+        scores.put(conn, "main", "a1", NAME, V, {"child": 0.99})
+        scores.put(conn, "main", "a1", NAME, "1.1.0", {"child": 0.0})
+        conn.execute("UPDATE scores SET created_at = '2020' WHERE model_version = ?", (V,))
+    assert scores.safety_flagged(conn, "main", "a1")
+    return c2, store
+
+
+def test_deleting_keeps_an_item_a_later_version_did_not_flag(outvoted, conn):
+    c2, store = outvoted
+    delete(conn, c2, live=False)
+    delete(conn, c2, live=True)
+    assert scores.safety_flagged(conn, "main", "a1")
+    md.take_deletes(store)
+    md.reap(conn, store.root)
+    assert ms.status(conn, NAME, V) is None and scores.safety_flagged(conn, "main", "a1")
+
+
+def test_switching_off_keeps_it_too(outvoted, conn):
+    c2, _ = outvoted
+    msw.switch_off(conn, c2, NAME, live=False, actor="test")
+    off = msw.switch_off(conn, c2, NAME, live=True, actor="test")["job"]
+    assert scores.safety_flagged(conn, "main", "a1")
+    msw.undo_switch(conn, c2, off, live=True, actor="test")
+    assert scores.safety_flagged(conn, "main", "a1")
+
+
+def test_undoing_the_switch_on_keeps_it_too(outvoted, conn):
+    c2, _ = outvoted
+    on_job = msw.last_switch(conn)["job"]
+    msw.undo_switch(conn, c2, on_job, live=True, actor="test")
+    assert ms.active_version(conn, NAME) is None
+    assert scores.safety_flagged(conn, "main", "a1")

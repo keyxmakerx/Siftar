@@ -114,22 +114,26 @@ def safety_flagged(conn: sqlite3.Connection, instance: str, asset_id: str) -> bo
     """True if any model's stored scores flag this item for safety.
 
     The one check behind the tag plan and the text jobs. It reads every model
-    that has scored the item, on or off, in the tag mapping or not: the version
-    in use if that has scored the item, else the latest that did. So neither
-    switching a model off, nor changing its version, nor leaving it out of the
-    mapping lets go of an item it stopped.
+    that has scored the item, on or off, deleted or not, in the tag mapping or
+    not. A version in use that has scored the item speaks for its model alone.
+    Without one, any version that flagged the item counts, however old: a later
+    version that saw nothing isn't the one that is checking. So neither
+    switching a model off, nor deleting it, nor changing its version, nor
+    leaving it out of the mapping lets go of an item it stopped.
     """
-    seen: set[str] = set()
+    decided: set[str] = set()  # models whose version in use has spoken
     for r in conn.execute(
-        "SELECT s.model, s.output FROM scores s LEFT JOIN models m ON m.name = s.model"
+        "SELECT s.model, m.name AS in_use, s.output FROM scores s"
+        " LEFT JOIN models m ON m.name = s.model"
         " AND m.version = s.model_version AND m.status = 'active'"
         " WHERE s.instance = ? AND s.asset_id = ?"
-        " ORDER BY m.name IS NULL, s.created_at DESC, s.rowid DESC",
+        " ORDER BY m.name IS NULL",
         (instance, asset_id),
     ):
-        if r["model"] in seen:
+        if r["model"] in decided:
             continue
-        seen.add(r["model"])
+        if r["in_use"] is not None:
+            decided.add(r["model"])
         body = json.loads(zlib.decompress(r["output"]))
         if safety.flagged({str(k): float(v) for k, v in body.get("s", {}).items()}):
             return True

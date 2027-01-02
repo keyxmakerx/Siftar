@@ -151,7 +151,9 @@ Switching works like every other change Siftar makes:
 **Switch off** under **Models > Your models** turns a model off, with the same dry run,
 rails and undo. The version stays downloaded and tested. Its scores make no
 more tags, but the child-safety filter still reads them: an item the model had
-stopped stays stopped. If it is the last model with the child-safety labels,
+stopped stays stopped. While no version of a model is in use, or the one in use
+hasn't looked at an item yet, a flag from any of its versions counts; once the
+version in use has looked, its own answer does. If it is the last model with the child-safety labels,
 the page says so first: new pictures won't be checked by it, and your own tags
 and detector tags wait until one is on again.
 
